@@ -465,7 +465,11 @@ def inspect_pdf(
             pdf_pages_dir.mkdir(parents=True, exist_ok=True)
 
         total_chars = 0
-        for i in range(len(doc)):
+        max_text_pages = min(len(doc), 100)
+        max_render_pages = min(len(doc), 40)
+        if len(doc) > 100:
+            report["warnings"].append(f"PDF has {len(doc)} pages; indexed first 100 pages into *_indexed_text.txt.")
+        for i in range(max_text_pages):
             page = doc[i]
             pno = i + 1
             txt = page.get_text("text") or ""
@@ -491,7 +495,7 @@ def inspect_pdf(
                         ]
 
             rendered_png = None
-            if render_pages:
+            if render_pages and i < max_render_pages:
                 pix = page.get_pixmap(dpi=150)
                 png_path = pdf_pages_dir / f"{pdf_path.stem}_page_{pno:03d}.png"
                 pix.save(str(png_path))
@@ -1280,14 +1284,8 @@ def build_draft_talk_plan_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
         "uncertainty": list(c.get("constraint_warnings") or []),
     }
     if mode == "edit" and report.get("starting_deck"):
-        skeleton["edit_operations"] = [
-            {
-                "op": "update_notes",
-                "slide_index": 1,
-                "speaker_notes": slides[0]["speaker_notes"],
-                "reason": "[FILL: Replace with actual surgical edits addressing starting_deck.diagnostics]",
-            }
-        ]
+        # Clean empty list (zero literal [FILL:] in untouched ops); append only concrete edits addressing starting_deck.diagnostics
+        skeleton["edit_operations"] = []
     return skeleton
 
 

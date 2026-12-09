@@ -32,6 +32,7 @@ Organizing an academic talk is **not** linearly compressing a paper from Abstrac
 │   ├── audience_duration_playbook.md         # 6 Audiences x 4 Duration Tiers calibration matrix
 │   ├── narrative_and_layout_guide.md         # Evidence strength ladder, 12 layouts, notes discipline
 │   ├── talk_gold_standard_template.md        # Reusable Slide-Level Gold Standard (页级金标准) rubric
+│   ├── benchmark_and_eval_guide.md           # Reusable 5-scenario benchmark & capability-boundary guide
 │   └── exception_playbook.md                 # Edge-case & graceful fallback procedures
 ├── examples/
 │   ├── illustrative_walkthrough.md           # Explicitly marked illustrative multi-audience walkthrough
@@ -42,8 +43,8 @@ Organizing an academic talk is **not** linearly compressing a paper from Abstrac
     ├── inspect_materials.py                  # Multi-format inspector + --emit-skeleton draft_talk_plan.json generator
     ├── extract_figures.py                    # High-DPI tagged figure/equation extractor (zero NumPy)
     ├── plan_and_validate_talk.py             # Fast pre-build pacing, audience, triage, Q&A & grounding gate
-    ├── build_talk_deliverables.py            # Editable .pptx + evidence_map + page_gold_standard + talk_org + script + qa_prep
-    ├── render_and_audit.py                   # Isolated LibreOffice PDF/PNG + 12-pt QA + hard-blocker status + contract-safe result.json
+    ├── build_talk_deliverables.py            # Editable .pptx (KPI strip, backup badges, <a:latin>+<a:ea>) + evidence_map + page_gold_standard + talk_org + cut_keep_rationale + script + qa_prep
+    ├── render_and_audit.py                   # Isolated LibreOffice PDF/PNG + 12-pt & PDF parity QA + hard-blocker status + contract-safe result.json
     ├── run_pipeline.py                       # 1-command orchestrator (validate -> build -> render/audit -> self_check)
     └── self_check.py                         # Standalone zero-dep verifier (deliverables, gold standard, hard blockers, [CONTRACT_GAP])
 ```
