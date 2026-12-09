@@ -1,0 +1,183 @@
+{
+  "_example_notice": "ILLUSTRATIVE MINIMAL EXAMPLE ONLY — NOT A FORMAL BENCHMARK ANSWER",
+  "diagram_type": "apparatus",
+  "title": "Illustrative In-Situ Raman Electrocatalysis Setup (Example)",
+  "subtitle": "Minimal interface example demonstrating multi-modality apparatus IR, units, and traceability",
+  "palette": "okabe_ito",
+  "language": "bilingual",
+  "direction": "horizontal",
+  "zones": [
+    {
+      "id": "z_optics",
+      "label": "光学激发与探测 / Optical Path",
+      "order": 0
+    },
+    {
+      "id": "z_reaction",
+      "label": "气路与电化学反应 / Gas & Cell",
+      "order": 1
+    },
+    {
+      "id": "z_control",
+      "label": "电控与采集 / Control & DAQ",
+      "order": 2
+    }
+  ],
+  "entities": [
+    {
+      "id": "laser_1",
+      "label": "CW Diode Laser",
+      "symbol": "laser",
+      "zone_id": "z_optics",
+      "step_number": "1",
+      "row": 0,
+      "col": 0,
+      "parameters": [
+        {"name": "wavelength", "value": "532", "unit": "nm", "raw": "532 nm"},
+        {"name": "power", "value": "20", "unit": "mW", "raw": "20 mW"}
+      ],
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.1", "quote": "532 nm CW laser at 20 mW"}
+    },
+    {
+      "id": "dichroic_1",
+      "label": "Dichroic Filter",
+      "symbol": "dichroic",
+      "zone_id": "z_optics",
+      "step_number": "2",
+      "row": 0,
+      "col": 1,
+      "parameters": [{"name": "cutoff", "value": "538", "unit": "nm", "raw": "538 nm LP"}],
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.1", "quote": "538 nm long-pass dichroic"}
+    },
+    {
+      "id": "spec_1",
+      "label": "Raman Spectrometer",
+      "symbol": "spectrometer",
+      "zone_id": "z_optics",
+      "step_number": "4",
+      "row": 1,
+      "col": 1,
+      "parameters": [{"name": "integration", "value": "10", "unit": "s", "raw": "10 s exp"}],
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.1", "quote": "CCD spectrometer, 10 s integration"}
+    },
+    {
+      "id": "mfc_1",
+      "label": "CO2 Mass Flow Controller",
+      "symbol": "mfc",
+      "zone_id": "z_reaction",
+      "step_number": "3a",
+      "row": 1,
+      "col": 2,
+      "parameters": [{"name": "flow", "value": "50", "unit": "sccm", "raw": "50 sccm"}],
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.2", "quote": "CO2 fed via MFC at 50 sccm"}
+    },
+    {
+      "id": "cell_1",
+      "label": "3-Electrode Flow Cell",
+      "symbol": "electrode_cell",
+      "zone_id": "z_reaction",
+      "step_number": "3",
+      "row": 0,
+      "col": 2,
+      "parameters": [
+        {"name": "electrolyte", "value": "0.1", "unit": "M", "raw": "0.1 M KHCO3"},
+        {"name": "temp", "value": "298", "unit": "K", "raw": "298 K"}
+      ],
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.2", "quote": "0.1 M KHCO3 at 298 K"}
+    },
+    {
+      "id": "pot_1",
+      "label": "Potentiostat",
+      "symbol": "power_supply",
+      "zone_id": "z_control",
+      "row": 0,
+      "col": 3,
+      "parameters": [{"name": "bias", "value": "-0.8", "unit": "V", "raw": "-0.8 V vs RHE"}],
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.3", "quote": "-0.8 V vs RHE"}
+    },
+    {
+      "id": "daq_1",
+      "label": "DAQ & Control PC",
+      "symbol": "daq_pc",
+      "zone_id": "z_control",
+      "row": 1,
+      "col": 3,
+      "parameters": [{"name": "sync", "value": "1", "unit": "Hz", "raw": "1 Hz sync"}],
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.3", "quote": "synchronized at 1 Hz"}
+    }
+  ],
+  "flows": [
+    {
+      "id": "f_exc",
+      "source": "laser_1",
+      "target": "dichroic_1",
+      "modality": "optical_beam",
+      "label": "532 nm, 20 mW",
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.1", "quote": "excitation beam"}
+    },
+    {
+      "id": "f_probe",
+      "source": "dichroic_1",
+      "target": "cell_1",
+      "modality": "optical_beam",
+      "label": "Excitation / Raman",
+      "bidirectional": true,
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.1", "quote": "back-scattered Raman"}
+    },
+    {
+      "id": "f_sig",
+      "source": "dichroic_1",
+      "target": "spec_1",
+      "modality": "optical_beam",
+      "label": "> 538 nm",
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.1", "quote": "routed to spectrometer"}
+    },
+    {
+      "id": "f_gas",
+      "source": "mfc_1",
+      "target": "cell_1",
+      "modality": "fluid_gas_flow",
+      "label": "CO2 50 sccm",
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.2", "quote": "CO2 feed"}
+    },
+    {
+      "id": "f_pwr",
+      "source": "pot_1",
+      "target": "cell_1",
+      "modality": "electrical_power",
+      "label": "WE / RE / CE",
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.3", "quote": "three-electrode bias"}
+    },
+    {
+      "id": "f_daq1",
+      "source": "spec_1",
+      "target": "daq_1",
+      "modality": "control_data_signal",
+      "label": "Spectra",
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.3", "quote": "USB readout"}
+    },
+    {
+      "id": "f_daq2",
+      "source": "daq_1",
+      "target": "pot_1",
+      "modality": "control_data_signal",
+      "label": "Trigger",
+      "source_ref": {"file": "example_protocol.md", "location": "Sec 2.3", "quote": "synchronized trigger"}
+    }
+  ],
+  "uncertainties": [
+    {
+      "item": "Exhaust scrubber model",
+      "reason": "Omitted in minimal example text",
+      "impact": "Not fabricated in schematic"
+    }
+  ],
+  "source_materials": [{"file": "example_protocol.md", "role": "Illustrative example"}],
+  "source_facts": [
+    {"value": "532", "unit": "nm", "raw": "532 nm"},
+    {"value": "20", "unit": "mW", "raw": "20 mW"},
+    {"value": "50", "unit": "sccm", "raw": "50 sccm"},
+    {"value": "298", "unit": "K", "raw": "298 K"}
+  ],
+  "notes": "Illustrative example schematic — replace all entries strictly from actual case input materials."
+}

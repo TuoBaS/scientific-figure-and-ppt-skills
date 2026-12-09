@@ -1,0 +1,95 @@
+{
+  "_example_notice": "ILLUSTRATIVE MINIMAL EXAMPLE ONLY — NOT A FORMAL BENCHMARK ANSWER",
+  "diagram_type": "technical_roadmap",
+  "title": "示例技术路线图 / Illustrative 3-Phase Research Roadmap (Example)",
+  "subtitle": "Minimal interface example showing phased swimlanes, numbered tasks, deliverables, and closed-loop feedback",
+  "palette": "nature_clean",
+  "language": "bilingual",
+  "direction": "horizontal",
+  "zones": [
+    {
+      "id": "p1",
+      "phase_number": "1",
+      "label": "材料设计与合成 / Material Design",
+      "objective": "筛选高活性双金属催化剂",
+      "deliverables": ["候选催化剂体系清单", "结构表征数据集"],
+      "order": 0
+    },
+    {
+      "id": "p2",
+      "phase_number": "2",
+      "label": "原位表征与评价 / In-Situ Testing",
+      "objective": "建立工况性能与机理映射",
+      "deliverables": ["原位拉曼光谱图谱", "法拉第效率曲线"],
+      "order": 1
+    },
+    {
+      "id": "p3",
+      "phase_number": "3",
+      "label": "器件放大与验证 / Scale-Up & Validation",
+      "objective": "验证连续运行稳定性",
+      "deliverables": ["100 h 稳定性测试报告", "工艺参数窗口"],
+      "order": 2
+    }
+  ],
+  "entities": [
+    {
+      "id": "t1_1",
+      "zone_id": "p1",
+      "step_number": "1.1",
+      "symbol": "milestone_card",
+      "label": "高通量DFT筛选",
+      "sublabel": "计算关键中间体吸附能与反应能垒",
+      "badges": ["DFT 能垒库"],
+      "row": 0
+    },
+    {
+      "id": "t1_2",
+      "zone_id": "p1",
+      "step_number": "1.2",
+      "symbol": "milestone_card",
+      "label": "可控湿化学合成",
+      "sublabel": "调控晶面比例与孔隙分布",
+      "parameters": ["350 °C", "2 h"],
+      "row": 1
+    },
+    {
+      "id": "t2_1",
+      "zone_id": "p2",
+      "step_number": "2.1",
+      "symbol": "milestone_card",
+      "label": "原位谱学监测",
+      "sublabel": "同步采集拉曼光谱与电流密度",
+      "parameters": ["532 nm", "298 K"],
+      "row": 0
+    },
+    {
+      "id": "t2_2",
+      "zone_id": "p2",
+      "step_number": "2.2",
+      "symbol": "decision_gate",
+      "label": "选择性 ≥ 85%?",
+      "row": 1
+    },
+    {
+      "id": "t3_1",
+      "zone_id": "p3",
+      "step_number": "3.1",
+      "symbol": "deliverable_card",
+      "label": "膜电极放大运行",
+      "sublabel": "连续流动池 100 h 耐久性考核",
+      "badges": ["工程放大方案"],
+      "row": 0
+    }
+  ],
+  "flows": [
+    {"id": "r1", "source": "t1_1", "target": "t1_2", "modality": "workflow_sequence", "label": "配方输入"},
+    {"id": "r2", "source": "t1_2", "target": "t2_1", "modality": "material_sample", "label": "样品送检"},
+    {"id": "r3", "source": "t2_1", "target": "t2_2", "modality": "workflow_sequence", "label": "性能评估"},
+    {"id": "r4", "source": "t2_2", "target": "t3_1", "modality": "workflow_sequence", "label": "达标进入放大"},
+    {"id": "r5", "source": "t2_2", "target": "t1_1", "modality": "feedback_loop", "label": "未达标: 参数反馈迭代"}
+  ],
+  "uncertainties": [],
+  "source_materials": [{"file": "example_proposal.md", "role": "Illustrative example"}],
+  "notes": "Illustrative minimal roadmap example — populate strictly from actual case input materials."
+}

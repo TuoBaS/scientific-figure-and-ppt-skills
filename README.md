@@ -27,6 +27,8 @@ All skills are pure UTF-8 text packages with zero external network dependencies,
 
 | `scientific-graphical-abstract` | Editable Scientific Graphical Abstracts (可编辑科研图形摘要) | [skills/scientific-graphical-abstract](skills/scientific-graphical-abstract) |
 
+| `experimental-setup-and-roadmap-diagram` | Experimental Setup & Technical Roadmap Diagrams (实验装置图与技术路线图) | [skills/experimental-setup-and-roadmap-diagram](skills/experimental-setup-and-roadmap-diagram) |
+
 ## Verification
 
 Each skill includes a standalone `scripts/self_check.py` and illustrative minimal examples under `examples/`.

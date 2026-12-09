@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Step 1 Case Inspector: parses /input/case.json, task.md, PDFs, text/CSV/JSON, and existing SVGs,
+and optionally emits a pre-populated Entity-Connection-Step-Flow draft_diagram_spec.json or draft_edit_ops.json."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from common import (
+    discover_font_stack,
+    extract_contract_keys,
+    extract_parameters_from_text,
+    read_json,
+    write_json,
+)
+
+
+# Keyword heuristics to pre-detect scientific apparatus symbols from real input text
+INSTRUMENT_KEYWORDS: List[Tuple[str, str]] = [
+    (r"\b(?:diode\s+laser|cw\s+laser|pulsed\s+laser|laser|激光器|光源)\b", "laser"),
+    (r"\b(?:objective\s+lens|convex\s+lens|collimating\s+lens|focusing\s+lens|lens|透镜|物镜)\b", "lens"),
+    (r"\b(?:dichroic\s+mirror|dichroic|二向色镜)\b", "dichroic"),
+    (r"\b(?:beam\s*splitter|分光镜|分束镜)\b", "beam_splitter"),
+    (r"\b(?:mirror|reflector|反射镜)\b", "mirror"),
+    (r"\b(?:prism|棱镜)\b", "prism"),
+    (r"\b(?:grating|光栅)\b", "grating"),
+    (r"\b(?:spectrometer|spectrograph|monochromator|raman|ftir|光谱仪|质谱仪)\b", "spectrometer"),
+    (r"\b(?:photodiode|detector|ccd|pmt|camera|sensor|探测器|传感器)\b", "detector"),
+    (r"\b(?:mass\s+flow\s+controller|mfc|质量流量计|流量控制器)\b", "mfc"),
+    (r"\b(?:gas\s+cylinder|cylinder|气瓶|储气罐)\b", "gas_cylinder"),
+    (r"\b(?:syringe\s+pump|注射泵)\b", "syringe_pump"),
+    (r"\b(?:vacuum\s+pump|peristaltic\s+pump|pump|真空泵|蠕动泵|泵)\b", "pump"),
+    (r"\b(?:solenoid\s+valve|check\s+valve|valve|阀门|电磁阀|减压阀)\b", "valve"),
+    (r"\b(?:cold\s+trap|filter|scrubber|membrane|冷阱|过滤器|滤膜)\b", "filter"),
+    (r"\b(?:tube\s+furnace|furnace|heater|oven|管式炉|加热炉|马弗炉)\b", "furnace"),
+    (r"\b(?:cryostat|chiller|dewar|低温恒温器|冷却器)\b", "cryostat"),
+    (r"\b(?:electrochemical\s+cell|h-cell|flow\s+cell|electrolyzer|电解池|电化学池|三电极)\b", "electrode_cell"),
+    (r"\b(?:microfluidic|微流控芯片|微流控)\b", "microfluidic_chip"),
+    (r"\b(?:reactor|reaction\s+chamber|vacuum\s+chamber|autoclave|反应器|反应腔|反应釜)\b", "reactor"),
+    (r"\b(?:sample\s+stage|stage|sample\s+holder|样品台|载物台)\b", "sample_stage"),
+    (r"\b(?:potentiostat|power\s+supply|dc\s+supply|source\s+meter|电化学工作站|稳压电源|电源)\b", "power_supply"),
+    (r"\b(?:oscilloscope|lock-in|示波器|锁相放大器)\b", "oscilloscope"),
+    (r"\b(?:daq|data\s+acquisition|controller|workstation|computer|数据采集|控制器|计算机)\b", "daq_pc"),
+    (r"\b(?:bioreactor|fermenter|生物反应器|发酵罐)\b", "bioreactor"),
+    (r"\b(?:incubator|shaker|培养箱|摇床)\b", "incubator"),
+    (r"\b(?:centrifuge|离心机)\b", "centrifuge"),
+    (r"\b(?:microscope|confocal|sem|tem|显微镜)\b", "microscope"),
+    (r"\b(?:microplate|well\s*plate|96-well|酶标板|微孔板)\b", "well_plate"),
+    (r"\b(?:hplc|chromatography|gc-ms|lc-ms|色谱柱|色谱仪)\b", "chromatography"),
+    (r"\b(?:thermocycler|pcr|qpcr|热循环仪)\b", "thermocycler"),
+    (r"\b(?:exhaust|waste|vent|fume\s+hood|尾气处理|废液|排气)\b", "waste_exhaust"),
+]
+
+
+def _extract_pdf_text(pdf_path: Path, max_pages: int = 25) -> Dict[str, Any]:
+    """Extract text page-by-page using PyMuPDF -> pypdf -> pdftotext, handling corrupt/encrypted PDFs honestly."""
+    result: Dict[str, Any] = {
+        "file": str(pdf_path),
+        "extractor": "none",
+        "ok": False,
+        "page_count": 0,
+        "pages": [],
+        "error": "",
+    }
+    if not pdf_path.exists():
+        result["error"] = "File not found"
+        return result
+
+    # Tier 1: PyMuPDF
+    try:
+        import pymupdf  # type: ignore
+
+        doc = pymupdf.open(str(pdf_path))
+        if doc.is_encrypted:
+            result["error"] = "Encrypted PDF cannot be opened without password"
+            doc.close()
+            return result
+        result["extractor"] = "pymupdf"
+        result["page_count"] = len(doc)
+        for i in range(min(len(doc), max_pages)):
+            txt = doc[i].get_text("text") or ""
+            result["pages"].append({"page": i + 1, "text": txt})
+        doc.close()
+        result["ok"] = True
+        return result
+    except Exception as exc:
+        pymupdf_err = str(exc)
+
+    # Tier 2: pypdf
+    try:
+        import pypdf  # type: ignore
+
+        reader = pypdf.PdfReader(str(pdf_path))
+        if reader.is_encrypted:
+            result["error"] = "Encrypted PDF cannot be opened without password"
+            return result
+        result["extractor"] = "pypdf"
+        result["page_count"] = len(reader.pages)
+        for i in range(min(len(reader.pages), max_pages)):
+            txt = reader.pages[i].extract_text() or ""
+            result["pages"].append({"page": i + 1, "text": txt})
+        result["ok"] = True
+        return result
+    except Exception as exc:
+        pypdf_err = str(exc)
+
+    # Tier 3: pdftotext CLI
+    if shutil.which("pdftotext"):
+        try:
+            proc = subprocess.run(
+                ["pdftotext", str(pdf_path), "-"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                result["extractor"] = "pdftotext"
+                raw_pages = proc.stdout.split("\x0c")
+                result["page_count"] = len([p for p in raw_pages if p.strip()]) or 1
+                for i, ptxt in enumerate(raw_pages[:max_pages]):
+                    if ptxt.strip():
+                        result["pages"].append({"page": i + 1, "text": ptxt})
+                result["ok"] = True
+                return result
+        except Exception as exc:
+            result["error"] = f"pdftotext failed: {exc}"
+            return result
+
+    result["error"] = f"PDF extraction failed (pymupdf: {pymupdf_err}; pypdf: {pypdf_err})"
+    return result
+
+
+def _inspect_svg(svg_path: Path) -> Dict[str, Any]:
+    """Parse an existing SVG file safely, summarizing viewBox, <g> layers, text labels, and potential issues."""
+    info: Dict[str, Any] = {
+        "file": str(svg_path),
+        "ok": False,
+        "viewBox": "",
+        "width": "",
+        "height": "",
+        "layers": [],
+        "text_elements": [],
+        "entity_ids": [],
+        "flow_ids": [],
+        "error": "",
+    }
+    try:
+        tree = ET.parse(str(svg_path))
+        root = tree.getroot()
+        info["viewBox"] = root.attrib.get("viewBox", "")
+        info["width"] = root.attrib.get("width", "")
+        info["height"] = root.attrib.get("height", "")
+
+        def _tag(el: ET.Element) -> str:
+            return el.tag.split("}")[-1] if "}" in el.tag else el.tag
+
+        for child in root:
+            if _tag(child) == "g":
+                info["layers"].append({
+                    "id": child.attrib.get("id", ""),
+                    "class": child.attrib.get("class", ""),
+                    "child_count": len(list(child)),
+                })
+
+        for el in root.iter():
+            t = _tag(el)
+            if t == "g":
+                eid = el.attrib.get("data-entity-id")
+                fid = el.attrib.get("data-flow-id")
+                if eid:
+                    info["entity_ids"].append(eid)
+                if fid:
+                    info["flow_ids"].append(fid)
+            elif t == "text":
+                txt = "".join(el.itertext()).strip()
+                if txt:
+                    info["text_elements"].append({
+                        "id": el.attrib.get("id", ""),
+                        "text": txt,
+                        "x": el.attrib.get("x", ""),
+                        "y": el.attrib.get("y", ""),
+                    })
+        info["ok"] = True
+    except Exception as exc:
+        info["error"] = f"Invalid or unreadable SVG XML: {exc}"
+    return info
+
+
+def _detect_mode_and_type(task_text: str, case_data: Dict[str, Any], svg_files: List[Path]) -> Tuple[str, str]:
+    blob = (task_text + "\n" + json.dumps(case_data, ensure_ascii=False)).lower()
+    is_edit = bool(svg_files) and any(
+        kw in blob
+        for kw in ["edit", "modify", "update", "revise", "source-preserving", "修改", "编辑", "修订", "替换", "调整现有"]
+    )
+    mode = "edit" if is_edit else "build"
+
+    if any(kw in blob for kw in ["roadmap", "technical route", "milestone", "phase 1", "技术路线", "阶段目标", "里程碑"]):
+        dtype = "technical_roadmap"
+    elif any(kw in blob for kw in ["flowchart", "protocol", "step 1", "步骤顺序", "工艺流程", "流程图"]):
+        dtype = "process_flow"
+    else:
+        dtype = "apparatus"
+    return mode, dtype
+
+
+def _extract_candidate_phases(full_text: str) -> List[Dict[str, Any]]:
+    phases: List[Dict[str, Any]] = []
+    seen = set()
+    pat = re.compile(
+        r"(?:^|\n)\s*(?:#{1,4}\s*)?((?:Phase|Stage|Step|WP|Work\s+Package)\s*\d+|第[一二三四五六七八九十\d]+[阶段步]|阶段\s*\d+)[:：.\-\s]+([^\n]{3,80})",
+        re.IGNORECASE,
+    )
+    for m in pat.finditer(full_text):
+        pnum = m.group(1).strip()
+        plbl = m.group(2).strip().rstrip("。. ")
+        key = (pnum.lower(), plbl.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        phases.append({
+            "id": f"phase_{len(phases) + 1}",
+            "phase_number": str(len(phases) + 1),
+            "label": plbl,
+            "objective": "",
+            "deliverables": [],
+            "source_ref": {"file": "extracted_text", "location": pnum, "quote": m.group(0).strip()[:120]},
+        })
+        if len(phases) >= 6:
+            break
+    return phases
+
+
+def _extract_candidate_entities(full_text: str, source_file: str) -> List[Dict[str, Any]]:
+    entities: List[Dict[str, Any]] = []
+    seen_sym = set()
+    for pattern, sym in INSTRUMENT_KEYWORDS:
+        m = re.search(pattern, full_text, re.IGNORECASE)
+        if m and sym not in seen_sym:
+            seen_sym.add(sym)
+            matched = m.group(0).strip()
+            start = max(0, m.start() - 40)
+            end = min(len(full_text), m.end() + 70)
+            ctx = " ".join(full_text[start:end].split())
+            local_params = extract_parameters_from_text(ctx, source_file=source_file, location="context")
+            entities.append({
+                "id": f"{sym}_{len(entities) + 1}",
+                "label": matched.title() if matched.isascii() else matched,
+                "symbol": sym,
+                "parameters": [{"name": "", "value": p["value"], "unit": p["unit"], "raw": p["raw"]} for p in local_params[:2]],
+                "source_ref": {"file": source_file, "location": "auto-detected", "quote": ctx[:120]},
+            })
+            if len(entities) >= 12:
+                break
+    return entities
+
+
+def inspect_case(
+    input_dir: Path,
+    work_dir: Path,
+    emit_skeleton: bool = False,
+) -> Dict[str, Any]:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    case_json_path = input_dir / "case.json"
+    task_md_path = input_dir / "task.md"
+
+    case_data: Dict[str, Any] = {}
+    warnings: List[str] = []
+    errors: List[str] = []
+
+    if case_json_path.exists():
+        try:
+            case_data = read_json(case_json_path)
+        except Exception as exc:
+            errors.append(f"Failed to parse case.json: {exc}")
+    else:
+        warnings.append("case.json not found in input directory")
+
+    task_text = ""
+    if task_md_path.exists():
+        try:
+            task_text = task_md_path.read_text(encoding="utf-8", errors="replace")
+        except Exception as exc:
+            errors.append(f"Failed to read task.md: {exc}")
+
+    # Discover all input files cleanly
+    all_files = sorted([p for p in input_dir.rglob("*") if p.is_file()]) if input_dir.exists() else []
+    pdf_reports: List[Dict[str, Any]] = []
+    svg_reports: List[Dict[str, Any]] = []
+    text_sources: List[Dict[str, Any]] = []
+    all_extracted_params: List[Dict[str, Any]] = []
+    combined_text_parts: List[str] = []
+    if task_text:
+        combined_text_parts.append(task_text)
+        all_extracted_params.extend(extract_parameters_from_text(task_text, source_file="task.md", location="task"))
+
+    for fpath in all_files:
+        rel = str(fpath.relative_to(input_dir)).replace("\\", "/")
+        ext = fpath.suffix.lower()
+        if fpath.name in ("case.json", "task.md"):
+            continue
+        if ext == ".pdf":
+            rep = _extract_pdf_text(fpath)
+            rep["relative_path"] = rel
+            pdf_reports.append(rep)
+            if not rep["ok"]:
+                warnings.append(f"PDF warning ({rel}): {rep['error']}")
+            else:
+                for pg in rep["pages"]:
+                    combined_text_parts.append(pg["text"])
+                    all_extracted_params.extend(
+                        extract_parameters_from_text(pg["text"], source_file=rel, location=f"page {pg['page']}")
+                    )
+        elif ext == ".svg":
+            srep = _inspect_svg(fpath)
+            srep["relative_path"] = rel
+            svg_reports.append(srep)
+            if not srep["ok"]:
+                warnings.append(f"SVG warning ({rel}): {srep['error']}")
+        elif ext in (".md", ".txt", ".json", ".csv", ".tsv", ".yaml", ".yml"):
+            try:
+                content = fpath.read_text(encoding="utf-8", errors="replace")
+                text_sources.append({
+                    "file": str(fpath),
+                    "relative_path": rel,
+                    "chars": len(content),
+                    "preview": content[:600],
+                })
+                combined_text_parts.append(content[:30000])
+                all_extracted_params.extend(extract_parameters_from_text(content[:30000], source_file=rel, location="text"))
+            except Exception as exc:
+                warnings.append(f"Could not read {rel}: {exc}")
+
+    svg_files = [Path(s["file"]) for s in svg_reports if s["ok"]]
+    mode, diagram_type = _detect_mode_and_type(task_text, case_data, svg_files)
+    contract_keys = extract_contract_keys(case_data)
+    fonts = discover_font_stack()
+
+    combined_text = "\n\n".join(combined_text_parts)
+    candidate_entities = _extract_candidate_entities(combined_text, source_file=all_files[0].name if all_files else "input")
+    candidate_phases = _extract_candidate_phases(combined_text)
+
+    manifest = {
+        "case_id": case_data.get("case_id") or case_data.get("id") or input_dir.name,
+        "recommended_mode": mode,
+        "recommended_diagram_type": diagram_type,
+        "output_contract_keys": contract_keys,
+        "font_environment": fonts,
+        "input_files": [str(p.relative_to(input_dir)).replace("\\", "/") for p in all_files],
+        "pdfs": [
+            {
+                "relative_path": r["relative_path"],
+                "ok": r["ok"],
+                "extractor": r["extractor"],
+                "page_count": r["page_count"],
+                "error": r["error"],
+                "excerpt": (r["pages"][0]["text"][:800] if r["pages"] else ""),
+            }
+            for r in pdf_reports
+        ],
+        "svgs": svg_reports,
+        "text_sources": text_sources,
+        "extracted_parameters": all_extracted_params[:60],
+        "candidate_entities": candidate_entities,
+        "candidate_phases": candidate_phases,
+        "warnings": warnings,
+        "errors": errors,
+    }
+
+    manifest_path = work_dir / "case_manifest.json"
+    write_json(manifest_path, manifest)
+
+    # Save full extracted text dump to work/extracted_sources.txt for easy LLM reading
+    if combined_text.strip():
+        (work_dir / "extracted_sources.txt").write_text(combined_text[:80000], encoding="utf-8")
+
+    skeleton_path = None
+    if emit_skeleton:
+        if mode == "edit" and svg_files:
+            edit_skeleton = {
+                "source_svg": str(svg_files[0]),
+                "notes": "Auto-generated edit skeleton. Fill target IDs/text strictly from verified source instructions.",
+                "preserve_untouched_layers": True,
+                "edit_ops": [
+                    {
+                        "op": "replace_text",
+                        "target_text": svg_reports[0]["text_elements"][0]["text"] if svg_reports[0]["text_elements"] else "OLD_TEXT",
+                        "new_text": "REPLACE_WITH_VERIFIED_TEXT",
+                        "reason": "Update label per revision instruction",
+                        "source_ref": {"file": "task.md", "location": "instruction"},
+                    }
+                ],
+                "source_facts": [
+                    {"value": p["value"], "unit": p["unit"], "raw": p["raw"], "source_ref": p["source_ref"]}
+                    for p in all_extracted_params[:25]
+                ],
+            }
+            skeleton_path = work_dir / "draft_edit_ops.json"
+            write_json(skeleton_path, edit_skeleton)
+        else:
+            # Build draft_diagram_spec.json pre-populated with extracted entities/phases & source facts
+            draft_flows = []
+            if len(candidate_entities) >= 2:
+                for i in range(len(candidate_entities) - 1):
+                    draft_flows.append({
+                        "id": f"flow_{i + 1}",
+                        "source": candidate_entities[i]["id"],
+                        "target": candidate_entities[i + 1]["id"],
+                        "modality": "workflow_sequence" if diagram_type != "apparatus" else "fluid_gas_flow",
+                        "label": "",
+                        "source_ref": {"file": "VERIFY_FROM_SOURCE", "location": "", "quote": ""},
+                    })
+
+            draft_spec = {
+                "diagram_type": diagram_type,
+                "title": case_data.get("title") or "VERIFY_TITLE_FROM_SOURCE",
+                "subtitle": "Draft IR skeleton — verify every entity, flow direction, and numeric/unit parameter against source materials",
+                "palette": "okabe_ito",
+                "language": "bilingual",
+                "direction": "horizontal",
+                "zones": candidate_phases,
+                "entities": candidate_entities or [
+                    {
+                        "id": "ent_1",
+                        "label": "Replace with Verified Entity 1",
+                        "symbol": "reactor" if diagram_type == "apparatus" else "milestone_card",
+                        "step_number": "1",
+                        "parameters": [],
+                        "source_ref": {"file": "task.md", "location": "", "quote": ""},
+                    }
+                ],
+                "flows": draft_flows,
+                "uncertainties": [],
+                "source_materials": [{"file": f} for f in manifest["input_files"]],
+                "source_facts": [
+                    {"value": p["value"], "unit": p["unit"], "raw": p["raw"], "source_ref": p["source_ref"]}
+                    for p in all_extracted_params[:30]
+                ],
+            }
+            skeleton_path = work_dir / "draft_diagram_spec.json"
+            write_json(skeleton_path, draft_spec)
+
+    manifest["skeleton_path"] = str(skeleton_path) if skeleton_path else ""
+    return manifest
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Inspect Harbor input case and optionally emit IR/edit skeleton.")
+    parser.add_argument("--input-dir", default="/input", help="Input directory containing case.json, task.md, PDFs, SVGs.")
+    parser.add_argument("--work-dir", default="/app/work", help="Working directory for manifest and draft skeleton.")
+    parser.add_argument("--emit-skeleton", action="store_true", help="Emit pre-populated draft_diagram_spec.json or draft_edit_ops.json.")
+    args = parser.parse_args()
+
+    res = inspect_case(Path(args.input_dir), Path(args.work_dir), emit_skeleton=args.emit_skeleton)
+    print(
+        f"[INSPECT_OK] case_id={res['case_id']} mode={res['recommended_mode']} "
+        f"diagram_type={res['recommended_diagram_type']} files={len(res['input_files'])} "
+        f"params={len(res['extracted_parameters'])} contract_keys={res['output_contract_keys']}"
+    )
+    if res["skeleton_path"]:
+        print(f"[SKELETON] {res['skeleton_path']}")
+    for w in res["warnings"]:
+        print(f"[WARN] {w}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
