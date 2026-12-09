@@ -241,11 +241,123 @@ def render_motif(
         # Clean bottom label strip inside slab (clear of atoms)
         parts.append(_plain_text(cx, slab_y + slab_h - 6.0, _label(labels, 2, "Support Interface"), max(13.0, fs - 0.5), font_stack, txt_dark, soft, "middle", f"{gid}_l2", "motif_sub", provenance, text_boxes, bold=True, max_w=w - 36))
 
+    elif mtype == "bio_signaling_cascade":
+        # BioRender-grade biological signaling diagram: bilayer receptor dimer -> kinase (P) -> causal arrow/T-bar -> nucleus
+        five_tier = (vh >= 230.0 and len(labels) >= 5)
+        mem_y = y + vh * (0.23 if five_tier else 0.28)
+        bilayer_h = min(20.0, max(12.0, vh * 0.085))
+        nuc_top = y + vh * (0.76 if five_tier else 0.72)
+
+        # Compartment tints: cytoplasm + sculpted nuclear dome
+        parts.append(
+            f'<rect x="{x + 2:.1f}" y="{mem_y:.1f}" width="{w - 4:.1f}" height="{max(10.0, y + vh - mem_y - 2):.1f}" rx="6" fill="#F8FAFC"/>'
+            f'<path d="M{x + 12:.1f},{y + vh - 3:.1f} Q{cx:.1f},{nuc_top - 14:.1f} {x + w - 12:.1f},{y + vh - 3:.1f} Z" fill="#EDE9FE" fill-opacity="0.72" stroke="#6D28D9" stroke-width="1.5" stroke-dasharray="5,3"/>'
+            f'<path d="M{x + 18:.1f},{y + vh - 3:.1f} Q{cx:.1f},{nuc_top - 8:.1f} {x + w - 18:.1f},{y + vh - 3:.1f}" fill="none" stroke="#6D28D9" stroke-opacity="0.45" stroke-width="1"/>'
+        )
+        # Subtle mitochondrion accent in lower-left cytoplasm when space allows
+        if w >= 250.0 and vh >= 180.0:
+            mx, my = x + 36.0, mem_y + (nuc_top - mem_y) * 0.56
+            parts.append(
+                f'<ellipse cx="{mx:.1f}" cy="{my:.1f}" rx="20" ry="11" transform="rotate(-18 {mx:.1f} {my:.1f})" fill="#FFEDD5" stroke="#EA580C" stroke-width="1.2"/>'
+                f'<path d="M{mx - 12:.1f},{my + 2:.1f} Q{mx - 6:.1f},{my - 5:.1f} {mx:.1f},{my + 1:.1f} T{mx + 12:.1f},{my - 2:.1f}" fill="none" stroke="#EA580C" stroke-width="1.1"/>'
+            )
+
+        # Phospholipid bilayer header strip
+        parts.append(f'<rect x="{x + 10:.1f}" y="{mem_y - bilayer_h / 2:.1f}" width="{w - 20:.1f}" height="{bilayer_h:.1f}" rx="3" fill="{soft}" fill-opacity="0.8"/>')
+        n_lip = max(10, int((w - 30) / 13))
+        dx_l = (w - 30) / max(1, n_lip - 1)
+        for i in range(n_lip):
+            lx = x + 15 + i * dx_l
+            if abs(lx - cx) < 22:
+                continue
+            parts.append(
+                f'<circle cx="{lx:.1f}" cy="{mem_y - bilayer_h / 2:.1f}" r="3.6" fill="{primary}" fill-opacity="0.82"/>'
+                f'<circle cx="{lx:.1f}" cy="{mem_y + bilayer_h / 2:.1f}" r="3.6" fill="{primary}" fill-opacity="0.82"/>'
+                f'<line x1="{lx - 1.3:.1f}" y1="{mem_y - bilayer_h / 2 + 3.5:.1f}" x2="{lx - 1.3:.1f}" y2="{mem_y + bilayer_h / 2 - 3.5:.1f}" stroke="{primary}" stroke-width="0.95" stroke-opacity="0.55"/>'
+                f'<line x1="{lx + 1.3:.1f}" y1="{mem_y - bilayer_h / 2 + 3.5:.1f}" x2="{lx + 1.3:.1f}" y2="{mem_y + bilayer_h / 2 - 3.5:.1f}" stroke="{primary}" stroke-width="0.95" stroke-opacity="0.55"/>'
+            )
+
+        # Sculpted transmembrane receptor dimer + docked extracellular ligand sphere
+        parts.append(
+            f'<rect x="{cx - 17:.1f}" y="{mem_y - bilayer_h * 0.95:.1f}" width="13" height="{bilayer_h * 1.9:.1f}" rx="6.5" fill="{sec}" stroke="#FFFFFF" stroke-width="1.2"/>'
+            f'<rect x="{cx + 4:.1f}" y="{mem_y - bilayer_h * 0.95:.1f}" width="13" height="{bilayer_h * 1.9:.1f}" rx="6.5" fill="{sec}" stroke="#FFFFFF" stroke-width="1.2"/>'
+            f'<circle cx="{cx:.1f}" cy="{mem_y - bilayer_h * 1.05:.1f}" r="5.8" fill="{primary}" stroke="#FFFFFF" stroke-width="1.3"/>'
+        )
+
+        pill_fs = max(12.5, min(14.5, fs * 0.92))
+        lig_y = y + max(16.0, (mem_y - bilayer_h - y) * 0.44)
+        parts.append(
+            f'<line x1="{cx:.1f}" y1="{lig_y + 15.0:.1f}" x2="{cx:.1f}" y2="{mem_y - bilayer_h * 1.45:.1f}" stroke="{primary}" stroke-width="1.8" marker-end="url(#arrow-primary)"/>'
+        )
+        parts.append(_pill_label(cx, lig_y, _label(labels, 0, "Extracellular Ligand"), pill_fs, font_stack, "#FFFFFF", primary, txt_dark, w * 0.66, f"{gid}_lig", provenance, text_boxes, bold=True))
+        if w >= 220.0:
+            parts.append(_pill_label(x + w * 0.80, mem_y, _label(labels, 1, "Receptor"), max(12.0, pill_fs - 0.5), font_stack, "#FEF3C7", sec, txt_dark, w * 0.34, f"{gid}_rec", provenance, text_boxes, bold=True))
+
+        def _edge_spec(e_idx: int, default_rel: str) -> Tuple[str, str, str]:
+            rel = default_rel
+            if e_idx < len(edges) and isinstance(edges[e_idx], dict):
+                rel = str(edges[e_idx].get("relation") or default_rel).lower()
+            if rel == "inhibit":
+                return (palette.get("alert_negative", "#B91C1C"), "", "url(#inhibit-tbar)")
+            if rel in ("indirect", "translocate"):
+                return ("#6D28D9", ' stroke-dasharray="4,2"', "url(#arrow-primary)")
+            if rel == "convert":
+                return (ter, "", "url(#arrow-result)")
+            return (palette["arrow_color"], "", "url(#arrow-primary)")
+
+        def _phospho_badge(bx: float, by: float) -> str:
+            return (
+                f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="9.5" fill="#F59E0B" stroke="#FFFFFF" stroke-width="1.4"/>'
+                f'<text x="{bx:.1f}" y="{by + 4.2:.1f}" text-anchor="middle" font-family="{xml_escape(font_stack)}" '
+                f'font-size="12.5" font-weight="800" fill="#FFFFFF" data-role="chart_val">P</text>'
+            )
+
+        if five_tier:
+            y1 = y + vh * 0.45
+            y2 = y + vh * 0.64
+            y3 = y + vh * 0.90
+            c0, d0, m0 = _edge_spec(0, "activate")
+            c1, d1, m1 = _edge_spec(1, "inhibit")
+            c2, d2, m2 = _edge_spec(2, "indirect")
+            parts.append(
+                f'<line x1="{cx:.1f}" y1="{mem_y + bilayer_h * 0.98:.1f}" x2="{cx:.1f}" y2="{y1 - 16:.1f}" stroke="{c0}" stroke-width="2.2"{d0} marker-end="{m0}"/>'
+                f'<line x1="{cx:.1f}" y1="{y1 + 16:.1f}" x2="{cx:.1f}" y2="{y2 - 16:.1f}" stroke="{c1}" stroke-width="2.2"{d1} marker-end="{m1}"/>'
+                f'<line x1="{cx:.1f}" y1="{y2 + 16:.1f}" x2="{cx:.1f}" y2="{y3 - 17:.1f}" stroke="{c2}" stroke-width="2.1"{d2} marker-end="{m2}"/>'
+            )
+            lbl1 = _label(labels, 2, "Kinase Cascade")
+            parts.append(_pill_label(cx, y1, lbl1, pill_fs, font_stack, "#FFFFFF", primary, txt_dark, w * 0.60, f"{gid}_k1", provenance, text_boxes, bold=True))
+            # Golden (P) phosphorylation badge perched at top-right of kinase pill
+            p1_w = min(w * 0.60, estimate_text_width(lbl1, pill_fs, True) + 14.0)
+            parts.append(_phospho_badge(cx + p1_w / 2.0 + 2.0, y1 - 11.0))
+            parts.append(_pill_label(cx, y2, _label(labels, 3, "Effector / TF"), pill_fs, font_stack, "#CCFBF1", ter, txt_dark, w * 0.60, f"{gid}_k2", provenance, text_boxes, bold=True))
+            parts.append(_pill_label(cx, y3, _label(labels, 4, "Nuclear Target Gene"), pill_fs, font_stack, "#FFFFFF", "#6D28D9", txt_dark, w * 0.66, f"{gid}_nuc", provenance, text_boxes, bold=True))
+        else:
+            y1 = y + vh * 0.54
+            y2 = y + vh * 0.85
+            c0, d0, m0 = _edge_spec(0, "activate")
+            c1, d1, m1 = _edge_spec(1 if len(edges) > 1 else 0, "indirect" if len(edges) == 0 else "inhibit")
+            if len(edges) == 1:
+                # Single explicit edge applies to kinase -> nuclear readout
+                c0, d0, m0 = (palette["arrow_color"], "", "url(#arrow-primary)")
+                c1, d1, m1 = _edge_spec(0, "inhibit")
+            parts.append(
+                f'<line x1="{cx:.1f}" y1="{mem_y + bilayer_h * 0.98:.1f}" x2="{cx:.1f}" y2="{y1 - 16:.1f}" stroke="{c0}" stroke-width="2.2"{d0} marker-end="{m0}"/>'
+                f'<line x1="{cx:.1f}" y1="{y1 + 16:.1f}" x2="{cx:.1f}" y2="{y2 - 16:.1f}" stroke="{c1}" stroke-width="2.2"{d1} marker-end="{m1}"/>'
+            )
+            lbl1 = _label(labels, 2, "Phospho-Kinase")
+            parts.append(_pill_label(cx, y1, lbl1, pill_fs, font_stack, "#FFFFFF", primary, txt_dark, w * 0.62, f"{gid}_k1", provenance, text_boxes, bold=True))
+            p1_w = min(w * 0.62, estimate_text_width(lbl1, pill_fs, True) + 14.0)
+            parts.append(_phospho_badge(cx + p1_w / 2.0 + 2.0, y1 - 11.0))
+            parts.append(_pill_label(cx, y2, _label(labels, 3, "Nuclear Transcription"), pill_fs, font_stack, "#FFFFFF", "#6D28D9", txt_dark, w * 0.68, f"{gid}_nuc", provenance, text_boxes, bold=True))
+
     elif mtype == "cell_membrane":
         # Lipid bilayer band + embedded transmembrane receptor channel + signaling flow
         band_y = y + vh * 0.48
         bilayer_h = min(28.0, vh * 0.22)
-        parts.append(f'<rect x="{x + 12:.1f}" y="{band_y - bilayer_h / 2:.1f}" width="{w - 24:.1f}" height="{bilayer_h:.1f}" rx="4" fill="{soft}" fill-opacity="0.7"/>')
+        parts.append(
+            f'<rect x="{x + 2:.1f}" y="{band_y:.1f}" width="{w - 4:.1f}" height="{max(8.0, y + vh - band_y - 2):.1f}" rx="5" fill="#F8FAFC"/>'
+            f'<rect x="{x + 12:.1f}" y="{band_y - bilayer_h / 2:.1f}" width="{w - 24:.1f}" height="{bilayer_h:.1f}" rx="4" fill="{soft}" fill-opacity="0.75"/>'
+        )
         n_lip = max(10, int((w - 36) / 14))
         dx = (w - 36) / max(1, n_lip - 1)
         for i in range(n_lip):
@@ -281,10 +393,12 @@ def render_motif(
             f'<circle cx="{scx:.1f}" cy="{cy:.1f}" r="{rad * 0.64:.1f}" fill="{primary}" fill-opacity="0.22" stroke="{primary}" stroke-width="1.3" stroke-dasharray="4,2"/>'
         )
         if mtype == "cell_organelle":
-            # Nucleus + mitochondrion inside cell
+            # Sculpted nucleus (with nucleolus) + mitochondrion (with cristae wave)
             parts.append(
-                f'<circle cx="{scx - rad * 0.15:.1f}" cy="{cy - rad * 0.08:.1f}" r="{rad * 0.34:.1f}" fill="{primary}" fill-opacity="0.65" stroke="#FFFFFF" stroke-width="1.4"/>'
-                f'<ellipse cx="{scx + rad * 0.32:.1f}" cy="{cy + rad * 0.28:.1f}" rx="{rad * 0.22:.1f}" ry="{rad * 0.12:.1f}" fill="{sec}" stroke="#FFFFFF" stroke-width="1.1"/>'
+                f'<circle cx="{scx - rad * 0.15:.1f}" cy="{cy - rad * 0.08:.1f}" r="{rad * 0.36:.1f}" fill="{primary}" fill-opacity="0.68" stroke="#FFFFFF" stroke-width="1.5"/>'
+                f'<circle cx="{scx - rad * 0.22:.1f}" cy="{cy - rad * 0.12:.1f}" r="{rad * 0.12:.1f}" fill="#FFFFFF" fill-opacity="0.55"/>'
+                f'<ellipse cx="{scx + rad * 0.30:.1f}" cy="{cy + rad * 0.28:.1f}" rx="{rad * 0.24:.1f}" ry="{rad * 0.13:.1f}" fill="{sec}" stroke="#FFFFFF" stroke-width="1.2"/>'
+                f'<path d="M{scx + rad * 0.15:.1f},{cy + rad * 0.28:.1f} Q{scx + rad * 0.24:.1f},{cy + rad * 0.20:.1f} {scx + rad * 0.30:.1f},{cy + rad * 0.28:.1f} T{scx + rad * 0.45:.1f},{cy + rad * 0.28:.1f}" fill="none" stroke="#FFFFFF" stroke-width="1.1"/>'
             )
         else:
             # Core cargo spheres + radial surface ligands
@@ -301,15 +415,18 @@ def render_motif(
             for dx_c, dy_c in [(-0.22, -0.18), (0.20, -0.15), (0.0, 0.22), (-0.18, 0.16), (0.22, 0.18)]:
                 parts.append(f'<circle cx="{scx + dx_c * rad:.1f}" cy="{cy + dy_c * rad:.1f}" r="{max(3.5, rad * 0.11):.1f}" fill="{ter}"/>')
 
-        # Right callout labels pointing cleanly to layers
+        # Right callout labels pointing cleanly from cell perimeter to label pills
         rx_lbl = x + w * 0.74
         callout_ys = [y + vh * 0.24, y + vh * 0.52, y + vh * 0.80]
+        anchor_y_offsets = [-rad * 0.62, 0.0, rad * 0.62]
         defaults = ["Surface Shell", "Core Payload", "Target Response"] if mtype != "cell_organelle" else ["Membrane", "Nucleus", "Organelle"]
         colors_c = [sec, primary, ter]
         for idx_c in range(min(3, max(2, len(labels)))):
             cy_i = callout_ys[idx_c]
+            ay_start = cy + anchor_y_offsets[idx_c]
+            ax_start = scx + math.sqrt(max(1.0, rad * rad - anchor_y_offsets[idx_c] ** 2))
             parts.append(
-                f'<line x1="{scx + rad * 0.82:.1f}" y1="{cy_i:.1f}" x2="{rx_lbl - w * 0.18:.1f}" y2="{cy_i:.1f}" stroke="{colors_c[idx_c]}" stroke-width="1.4" stroke-dasharray="3,2"/>'
+                f'<line x1="{ax_start:.1f}" y1="{ay_start:.1f}" x2="{rx_lbl - w * 0.20:.1f}" y2="{cy_i:.1f}" stroke="{colors_c[idx_c]}" stroke-width="1.4" stroke-dasharray="3,2"/>'
             )
             parts.append(_pill_label(rx_lbl, cy_i, _label(labels, idx_c, defaults[idx_c]), max(12.0, fs - 0.5), font_stack, "#FFFFFF", colors_c[idx_c], txt_dark, w * 0.44, f"{gid}_l{idx_c}", provenance, text_boxes, bold=(idx_c == 0)))
 

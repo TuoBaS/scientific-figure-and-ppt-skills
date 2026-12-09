@@ -35,7 +35,7 @@
     "layout": {
       "type": "string",
       "enum": [
-        "auto", "three_panel_horizontal", "four_stage_horizontal",
+        "auto", "three_panel_horizontal", "four_stage_horizontal", "four_panel_horizontal",
         "quadrant_square", "vertical_flow", "two_panel_comparison"
       ],
       "default": "auto"
@@ -116,8 +116,8 @@
               "type": {
                 "type": "string",
                 "enum": [
-                  "cell_membrane", "cell_organelle", "protein_complex", "dna_rna_helix",
-                  "antibody_y", "vesicle_liposome", "pathway_chain",
+                  "bio_signaling_cascade", "cell_membrane", "cell_organelle", "protein_complex",
+                  "dna_rna_helix", "antibody_y", "vesicle_liposome", "pathway_chain",
                   "benzene_molecule", "nanoparticle_core_shell", "crystal_lattice",
                   "catalyst_surface", "electrode_cell",
                   "microfluidic_chip", "sensor_probe", "spectrometer_beam",

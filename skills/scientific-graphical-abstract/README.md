@@ -25,17 +25,18 @@ submission/
 ├── references/
 │   ├── journal_specs.json             # Verified Elsevier/ACS/Nature/Cell/RSC/Wiley/Grant specs
 │   ├── palettes.json                  # Colorblind-safe & grayscale-distinguishable editorial palettes
-│   └── visual_grammar.md              # Visual narrative economy, causal arrows, and edit rules
+│   ├── visual_grammar.md              # Visual narrative economy, causal arrows, and edit rules
+│   └── benchmark_and_qa_guide.md      # 5-scenario reusable mini-benchmark & capability boundary guide
 ├── templates/
 │   ├── ga_spec_schema.json            # Canonical JSON schema for Create & Surgical Edit modes
 │   └── minimal_example_spec.json      # Synthetic illustrative example spec (non-benchmark)
 └── scripts/
     ├── ga_common.py                   # Presets, WCAG/colorblind science, CJK/Latin text wrap, normalizer
-    ├── inspect_case.py                # PDF/CSV/TSV/SVG/contract inspector + --emit-skeleton
-    ├── motif_library.py               # 19 domain scientific vector motifs + 5 source-bound mini-chart types
-    ├── build_ga_svg.py                # Deterministic layered editable SVG Graphical Abstract generator
-    ├── edit_ga_svg.py                 # Source-preserving surgical SVG editor + change_records + svg_diff
-    ├── render_and_audit.py            # Multi-backend PDF/PNG renderer, TOC/grayscale simulator & QA
+    ├── inspect_case.py                # Up-to-100-page PDF indexer, CSV/TSV/SVG/contract inspector
+    ├── motif_library.py               # 20 domain motifs (incl. bio_signaling_cascade) + 5 mini-chart types
+    ├── build_ga_svg.py                # Deterministic layered SVG builder + CSV mean_sd/mean_sem binding
+    ├── edit_ga_svg.py                 # Source-preserving surgical SVG editor + canonical XML svg_diff
+    ├── render_and_audit.py            # 5-tier PDF/PNG renderer, TOC/grayscale simulator & calibrated QA
     ├── run_pipeline.py                # 1-command E2E pipeline & zero-null result.json assembler
     └── self_check.py                  # Packaging hygiene, UTF-8, LF, privacy, and syntax validator
 ```

@@ -40,7 +40,9 @@ def _role_colors(role: str, pal: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def _choose_layout(spec: Dict[str, Any], w: int, h: int, n_panels: int) -> str:
-    req = spec.get("layout", "auto")
+    req = str(spec.get("layout") or "auto").strip().lower()
+    if req == "four_panel_horizontal":
+        req = "four_stage_horizontal"
     if req and req != "auto":
         return req
     ar = w / float(h)
@@ -112,11 +114,11 @@ def _compute_panel_rects(
         return [(ax, ay + i * (ch + vg), aw, ch) for i in range(n)], [(i, i + 1, "down") for i in range(n - 1)]
 
     # Horizontal ribbon (2, 3, or 4 panels)
-    hg = max(24.0, gutter)
+    hg = 22.0 if n >= 4 else max(24.0, gutter)
     default_w = {
         2: [0.48, 0.52],
         3: [0.27, 0.41, 0.32],
-        4: [0.22, 0.30, 0.28, 0.20],
+        4: [0.22, 0.29, 0.28, 0.21],
     }.get(n, [1.0 / n] * n)
     weights = [p["width_weight"] if p["width_weight"] > 0 else default_w[min(i, len(default_w) - 1)] for i, p in enumerate(panels)]
     tot = sum(weights)
