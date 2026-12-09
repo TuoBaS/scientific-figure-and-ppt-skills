@@ -47,6 +47,7 @@
               "properties": {
                 "id": { "type": "string" },
                 "label": { "type": "string" },
+                "zone_style": { "type": "string", "enum": ["default", "extracellular", "membrane_bilayer", "cytoplasm", "nucleus", "mitochondrion"] },
                 "parent_zone": { "type": "string" },
                 "dashed": { "type": "boolean" },
                 "source_ref": {}
@@ -63,6 +64,7 @@
                 "label": { "type": "string" },
                 "subtitle": { "type": "string" },
                 "badge": { "type": "string" },
+                "ptm_badge": { "type": ["string", "array"] },
                 "role": { "type": "string" },
                 "shape": {
                   "type": "string",

@@ -14,7 +14,7 @@ Public Repository: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tr
 
 ```text
 submission/
-├── SKILL.md                                   # Harbor v2 Agent execution protocol (Path A + Path B)
+├── SKILL.md                                   # Harbor v2 Single Golden Path protocol
 ├── SUBMISSION.md                              # Challenge report (好任务 / 好作品 / 好效果)
 ├── README.md                                  # Usage, dependencies, architecture & self-check
 ├── GITHUB_URL.txt                             # Verified public GitHub repository link
@@ -24,6 +24,7 @@ submission/
 │   ├── scientific_visual_grammar.md           # Polarity symbols, compartments & palettes
 │   ├── journal_presets.json                   # Nature/Science/Cell/Presentation presets
 │   ├── figure_gold_standard_template.md       # Reusable figure-level gold standard (图级金标准)
+│   ├── benchmark_and_evaluation_suite.md      # 5 reusable benchmark archetypes & capability boundaries
 │   └── exception_playbook.md                  # Edge cases & honest degradation guide
 ├── examples/
 │   ├── illustrative_mechanism_spec.json       # Synthetic create example (non-answer)

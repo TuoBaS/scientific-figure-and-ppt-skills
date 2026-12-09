@@ -644,6 +644,8 @@ def audit_diagram(
                 bw = box[2] - box[0]
                 for te in g.iter():
                     if strip_ns(te.tag) == "text":
+                        if te.attrib.get("data-ptm-badge") == "true":
+                            continue
                         txt = "".join(te.itertext()).strip()
                         fs_m = re.match(r"[\d.]+", te.attrib.get("font-size", "12"))
                         fs = float(fs_m.group(0)) if fs_m else 12.0

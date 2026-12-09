@@ -958,6 +958,10 @@ def _normalize_node(n: Dict[str, Any], idx: int) -> Dict[str, Any]:
             out["source_ref"] = src
         elif src:
             out["source_ref"] = str(src)
+    if "ptm_badge" not in out:
+        ptm = out.get("ptm") or out.get("modification") or out.get("ptm_badges")
+        if ptm:
+            out["ptm_badge"] = ptm
     if "pos" in out and isinstance(out["pos"], (list, tuple)) and len(out["pos"]) >= 2:
         out.setdefault("x", float(out["pos"][0]))
         out.setdefault("y", float(out["pos"][1]))
@@ -991,6 +995,15 @@ def _normalize_zone(z: Dict[str, Any], idx: int) -> Dict[str, Any]:
     out["label"] = str(out.get("label") or out.get("name") or out.get("title") or out["id"])
     if "parent_zone" not in out and out.get("parent"):
         out["parent_zone"] = str(out["parent"])
+    raw_zs = str(out.get("zone_style") or out.get("compartment_style") or out.get("compartment_type") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    zs_aliases = {
+        "membrane": "membrane_bilayer", "plasma_membrane": "membrane_bilayer", "lipid_bilayer": "membrane_bilayer", "bilayer": "membrane_bilayer",
+        "nuclear": "nucleus", "nuclear_envelope": "nucleus", "nucleus": "nucleus",
+        "mito": "mitochondrion", "mitochondria": "mitochondrion", "mitochondrion": "mitochondrion",
+        "cytosol": "cytoplasm", "cytoplasm": "cytoplasm", "extracellular": "extracellular",
+    }
+    if raw_zs:
+        out["zone_style"] = zs_aliases.get(raw_zs, raw_zs)
     return out
 
 

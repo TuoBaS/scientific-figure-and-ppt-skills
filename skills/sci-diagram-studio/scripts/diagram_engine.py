@@ -479,8 +479,8 @@ def _layout_schematic_panel(
     gap_x = 100.0
     gap_y = 54.0
     zone_pad_x = 26.0
-    zone_pad_top = 38.0
-    zone_pad_bot = 24.0
+    zone_pad_top = 44.0
+    zone_pad_bot = 26.0
     zone_gap = 40.0
 
     if all_explicit:
@@ -910,7 +910,12 @@ def _route_and_draw_edges(
             elif side == "S":
                 pt = (b["x"] + b["w"] * frac, b["y"] + b["h"])
             else:
-                pt = (b["x"] + b["w"] * frac, b["y"])
+                # If node carries top-right PTM badges, shift N-side arrival ports slightly left of the badge zone
+                if node_boxes[nid].get("has_ptm"):
+                    frac_n = 0.34 if k == 1 else (0.18 + 0.34 * rank / (k - 1))
+                else:
+                    frac_n = frac
+                pt = (b["x"] + b["w"] * frac_n, b["y"])
             port_coords[(eidx, "end")] = pt
 
     placed_label_boxes: List[Tuple[float, float, float, float]] = []
@@ -1746,6 +1751,155 @@ def _render_legend_bar(
 # CREATE MODE Main Entrypoint
 # ---------------------------------------------------------------------------
 
+def _draw_zone_compartment(
+    zg: ET.Element,
+    zb: Dict[str, Any],
+    z: Dict[str, Any],
+    z_pal: Dict[str, str],
+    font_family: str,
+) -> None:
+    """Render a compartment/zone container, supporting BioRender-grade biological styles."""
+    zstyle = str(z.get("zone_style") or "").lower()
+    x, y, w, h = zb["x"], zb["y"], zb["w"], zb["h"]
+
+    # Style-specific default colors when not explicitly overridden by user
+    bio_defaults = {
+        "membrane_bilayer": {"fill": "#FEF8E8", "stroke": "#C68B17", "title_bg": "#FBE8B8", "title_ink": "#6B4400"},
+        "nucleus": {"fill": "#F4F1FA", "stroke": "#7C63B8", "title_bg": "#E6DDF7", "title_ink": "#3B2870"},
+        "mitochondrion": {"fill": "#FDF3F4", "stroke": "#C44D5E", "title_bg": "#FADCE0", "title_ink": "#7A1F2E"},
+        "extracellular": {"fill": "#F2F8FD", "stroke": "#5B9BD5", "title_bg": "#D9ECF9", "title_ink": "#1A4D7C"},
+        "cytoplasm": {"fill": "#F7FAF8", "stroke": "#6EA38B", "title_bg": "#DCF0E6", "title_ink": "#1C543E"},
+    }
+    pal_eff = bio_defaults.get(zstyle, z_pal)
+    z_fill = str(z.get("fill") or pal_eff["fill"])
+    z_stroke = str(z.get("stroke") or pal_eff["stroke"])
+    z_title_bg = str(z.get("title_bg") or pal_eff["title_bg"])
+    z_title_ink = str(z.get("title_ink") or pal_eff["title_ink"])
+
+    if zstyle == "membrane_bilayer":
+        # Clean phospholipid bilayer band: soft membrane fill + crisp hydrophilic head & tail rim along top/bottom!
+        _add_el(zg, "rect", {
+            "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h),
+            "rx": "10", "ry": "10", "fill": z_fill, "stroke": z_stroke, "stroke-width": "1.5",
+        })
+        bilayer_g = _add_el(zg, "g", {"data-bio-accent": "phospholipid-bilayer", "opacity": "0.85"})
+        step = 13.0
+        px = x + 14.0
+        while px <= x + w - 14.0:
+            # Top leaflet heads & inward tails
+            _add_el(bilayer_g, "line", {"x1": _fmt(px - 1.4), "y1": _fmt(y + 5.2), "x2": _fmt(px - 1.8), "y2": _fmt(y + 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
+            _add_el(bilayer_g, "line", {"x1": _fmt(px + 1.4), "y1": _fmt(y + 5.2), "x2": _fmt(px + 1.8), "y2": _fmt(y + 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
+            _add_el(bilayer_g, "circle", {"cx": _fmt(px), "cy": _fmt(y + 3.2), "r": "2.9", "fill": "#F3C653", "stroke": z_stroke, "stroke-width": "0.75"})
+            # Bottom leaflet heads & inward tails
+            _add_el(bilayer_g, "line", {"x1": _fmt(px - 1.4), "y1": _fmt(y + h - 5.2), "x2": _fmt(px - 1.8), "y2": _fmt(y + h - 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
+            _add_el(bilayer_g, "line", {"x1": _fmt(px + 1.4), "y1": _fmt(y + h - 5.2), "x2": _fmt(px + 1.8), "y2": _fmt(y + h - 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
+            _add_el(bilayer_g, "circle", {"cx": _fmt(px), "cy": _fmt(y + h - 3.2), "r": "2.9", "fill": "#F3C653", "stroke": z_stroke, "stroke-width": "0.75"})
+            px += step
+    elif zstyle == "nucleus":
+        # Double-membrane nuclear envelope with subtle nuclear pore gaps!
+        _add_el(zg, "rect", {
+            "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h),
+            "rx": "16", "ry": "16", "fill": z_fill, "stroke": z_stroke,
+            "stroke-width": "1.8", "stroke-dasharray": "20,5",
+        })
+        _add_el(zg, "rect", {
+            "x": _fmt(x + 4.2), "y": _fmt(y + 4.2), "width": _fmt(max(10.0, w - 8.4)), "height": _fmt(max(10.0, h - 8.4)),
+            "rx": "12", "ry": "12", "fill": "none", "stroke": z_stroke,
+            "stroke-width": "1.1", "stroke-dasharray": "20,5", "stroke-opacity": "0.75",
+            "data-bio-accent": "nuclear-inner-envelope",
+        })
+    elif zstyle == "mitochondrion":
+        # Rounded oval-like outer membrane + delicate inner cristae folds along left/right inner rim
+        _add_el(zg, "rect", {
+            "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h),
+            "rx": "22", "ry": "22", "fill": z_fill, "stroke": z_stroke, "stroke-width": "1.8",
+        })
+        _add_el(zg, "rect", {
+            "x": _fmt(x + 5.0), "y": _fmt(y + 5.0), "width": _fmt(max(10.0, w - 10.0)), "height": _fmt(max(10.0, h - 10.0)),
+            "rx": "17", "ry": "17", "fill": "none", "stroke": z_stroke, "stroke-width": "1.0", "stroke-opacity": "0.55",
+            "data-bio-accent": "mitochondrial-inner-membrane",
+        })
+        # Subtle cristae invaginations along right edge where nodes have clearance
+        cr_x = x + w - 6.0
+        cr_parts = []
+        cy = y + 36.0
+        while cy < y + h - 24.0:
+            cr_parts.append(f"M {_fmt(cr_x)} {_fmt(cy)} C {_fmt(cr_x - 16)} {_fmt(cy + 2)}, {_fmt(cr_x - 16)} {_fmt(cy + 12)}, {_fmt(cr_x)} {_fmt(cy + 14)}")
+            cy += 22.0
+        if cr_parts:
+            _add_el(zg, "path", {
+                "d": " ".join(cr_parts), "fill": "none", "stroke": z_stroke,
+                "stroke-width": "1.1", "stroke-opacity": "0.35", "data-bio-accent": "mitochondrial-cristae",
+            })
+    else:
+        r_attr = {
+            "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h),
+            "rx": "10", "ry": "10", "fill": z_fill, "stroke": z_stroke, "stroke-width": "1.4",
+        }
+        if z.get("dashed", True):
+            r_attr["stroke-dasharray"] = "6,3"
+        _add_el(zg, "rect", r_attr)
+
+    # Header pill tab inside zone top-left (nudged slightly down on bilayer so it clears lipid heads!)
+    z_lbl = str(z.get("label", zb.get("zone", {}).get("id", "")))
+    pill_w = min(w - 20.0, estimate_text_width(z_lbl, 10.8, bold=True) + 20.0)
+    pill_y = y + (13.0 if zstyle == "membrane_bilayer" else 8.0)
+    _add_el(zg, "rect", {
+        "x": _fmt(x + 11.0), "y": _fmt(pill_y),
+        "width": _fmt(pill_w), "height": "21", "rx": "5",
+        "fill": z_title_bg, "stroke": z_stroke, "stroke-width": "0.85",
+    })
+    _add_el(zg, "text", {
+        "x": _fmt(x + 21.0), "y": _fmt(pill_y + 14.2),
+        "font-family": font_family, "font-size": "10.8", "font-weight": "700", "fill": z_title_ink,
+    }, z_lbl)
+
+
+def _draw_ptm_badges(
+    ng: ET.Element,
+    ptm_raw: Any,
+    box: Dict[str, float],
+    font_family: str,
+) -> None:
+    """Draw BioRender-style floating PTM badges (+P Ser555, Ub, Ac, Me) at top-right of a node."""
+    if not ptm_raw:
+        return
+    badges = [str(p).strip() for p in (ptm_raw if isinstance(ptm_raw, (list, tuple)) else [ptm_raw]) if str(p).strip()]
+    if not badges:
+        return
+    cursor_right = box["x"] + box["w"] - 4.0
+    for bi, btxt in enumerate(badges[:3]):
+        low = btxt.lower()
+        if any(k in low for k in ("+p", "ser", "thr", "tyr", "phos", "磷酸化")) or btxt == "P":
+            bg, bd, ink = "#FEF08A", "#B45309", "#713F12"
+        elif low.startswith("ub") or "泛素" in low:
+            bg, bd, ink = "#E9D5FF", "#7E22CE", "#4C1D95"
+        elif low.startswith("ac") or "乙酰" in low:
+            bg, bd, ink = "#CCFBF1", "#0F766E", "#134E4A"
+        elif low.startswith("me") or "甲基" in low:
+            bg, bd, ink = "#FFE4E6", "#BE123C", "#881337"
+        else:
+            bg, bd, ink = "#E0F2FE", "#0369A1", "#0C4A6E"
+        fs = 8.8
+        pw = max(20.0, estimate_text_width(btxt, fs, bold=True) + 11.0)
+        ph = 15.5
+        px = cursor_right - pw
+        py = box["y"] - ph * 0.55
+        pg = _add_el(ng, "g", {"data-ptm-badge": "true"})
+        _add_el(pg, "rect", {
+            "x": _fmt(px), "y": _fmt(py), "width": _fmt(pw), "height": _fmt(ph),
+            "rx": _fmt(ph / 2.0), "ry": _fmt(ph / 2.0),
+            "fill": bg, "stroke": bd, "stroke-width": "1.1",
+        })
+        _add_el(pg, "text", {
+            "x": _fmt(px + pw / 2.0), "y": _fmt(py + 11.0),
+            "text-anchor": "middle", "font-family": font_family,
+            "font-size": _fmt(fs), "font-weight": "700", "fill": ink,
+            "data-ptm-badge": "true",
+        }, btxt)
+        cursor_right = px - 4.0
+
+
 def build_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[str, Any]:
     """Generate a publication-grade layered editable SVG + provenance metadata from spec."""
     spec = normalize_diagram_spec(spec_raw)
@@ -1946,42 +2100,26 @@ def build_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[st
             for zi, (zid, zb) in enumerate(zone_items):
                 z = zb["zone"]
                 z_pal = palette["zones"][zi % len(palette["zones"])]
-                z_fill = str(z.get("fill") or z_pal["fill"])
-                z_stroke = str(z.get("stroke") or z_pal["stroke"])
-                z_title_bg = str(z.get("title_bg") or z_pal["title_bg"])
-                z_title_ink = str(z.get("title_ink") or z_pal["title_ink"])
                 zg = _add_el(layer_zones, "g", {
                     "id": f"zone-{zid}",
                     "data-zone-id": zid,
+                    "data-zone-style": str(z.get("zone_style", "default")),
                     "data-parent-zone": str(z.get("parent_zone", "")),
                     "data-source-ref": str(z.get("source_ref", "")),
                 })
-                r_attr = {
-                    "x": _fmt(zb["x"]), "y": _fmt(zb["y"]),
-                    "width": _fmt(zb["w"]), "height": _fmt(zb["h"]),
-                    "rx": "10", "ry": "10",
-                    "fill": z_fill, "stroke": z_stroke, "stroke-width": "1.4",
-                }
-                if z.get("dashed", True):
-                    r_attr["stroke-dasharray"] = "6,3"
-                _add_el(zg, "rect", r_attr)
-                # Header pill tab inside zone top-left
+                _draw_zone_compartment(zg, zb, z, z_pal, font_family)
                 z_lbl = str(z.get("label", zid))
-                pill_w = min(zb["w"] - 16.0, estimate_text_width(z_lbl, 10.8, bold=True) + 20.0)
-                _add_el(zg, "rect", {
-                    "x": _fmt(zb["x"] + 10), "y": _fmt(zb["y"] + 8),
-                    "width": _fmt(pill_w), "height": "21", "rx": "5",
-                    "fill": z_title_bg, "stroke": z_stroke, "stroke-width": "0.8",
-                })
-                _add_el(zg, "text", {
-                    "x": _fmt(zb["x"] + 20), "y": _fmt(zb["y"] + 22.2),
-                    "font-family": font_family, "font-size": "10.8", "font-weight": "700", "fill": z_title_ink,
-                }, z_lbl)
                 provenance_zones.append({
                     "zone_id": zid, "label": z_lbl, "panel_id": p["id"],
+                    "zone_style": str(z.get("zone_style", "default")),
                     "parent_zone": z.get("parent_zone", ""),
                     "source_ref": z.get("source_ref", ""),
                 })
+
+            # Tag nodes carrying top-right PTM badges so N-side incoming ports avoid badges
+            for n in p.get("nodes", []):
+                if n.get("ptm_badge") and n["id"] in lay["node_boxes"]:
+                    lay["node_boxes"][n["id"]]["has_ptm"] = True
 
             # Draw connectors (behind nodes)
             routed = _route_and_draw_edges(
@@ -2072,6 +2210,9 @@ def build_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[st
                         "text-anchor": "middle", "font-family": font_family,
                         "font-size": "9.0", "font-weight": "600", "fill": ink,
                     }, m["badge"])
+
+                if n.get("ptm_badge"):
+                    _draw_ptm_badges(ng, n["ptm_badge"], b, font_family)
 
                 provenance_entities.append({
                     "node_id": nid,
