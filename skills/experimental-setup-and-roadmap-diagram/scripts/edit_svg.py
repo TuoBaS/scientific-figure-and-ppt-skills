@@ -18,6 +18,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from common import (
     FLOW_MODALITIES,
     PALETTES,
+    canonical_xml_hash,
     estimate_text_width,
     normalize_modality,
     read_json,
@@ -41,8 +42,8 @@ def _svg_tag(name: str) -> str:
 
 
 def _canonical_el_hash(el: ET.Element) -> str:
-    raw = ET.tostring(el, encoding="unicode")
-    return sha256_text(re.sub(r"\s+", " ", raw).strip())
+    """Canonical XML SHA-256 invariant to attribute reordering and formatting whitespace."""
+    return canonical_xml_hash(el)
 
 
 def _parse_viewbox(root: ET.Element) -> Tuple[float, float, float, float]:

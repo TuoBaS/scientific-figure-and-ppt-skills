@@ -230,7 +230,8 @@ def _render_data_panel_svg(
     ]
     y_min = min(0.0, min(all_lo, default=0.0))
     y_max_raw = max(all_hi, default=1.0)
-    y_max = _nice_axis_max(y_max_raw * 1.15)
+    # Generous headroom so data labels never collide with error-bar caps or top border
+    y_max = _nice_axis_max(y_max_raw * 1.24)
     y_span = max(1e-6, y_max - y_min)
 
     def _y_px(val: float) -> float:
@@ -279,7 +280,7 @@ def _render_data_panel_svg(
                     lines.append(f'    <line x1="{ecx - 3.5:.1f}" y1="{e_bot:.1f}" x2="{ecx + 3.5:.1f}" y2="{e_bot:.1f}" stroke="#0F172A" stroke-width="1.3"/>')
                 if dp.get("show_values", True) and n_cats * n_ser <= 12:
                     vtxt = f"{val:.1f}" if abs(val - round(val)) >= 0.05 else f"{val:.0f}"
-                    vy = _y_px(val + err) - 5.0
+                    vy = max(plot_y + 10.0, _y_px(val + err) - (8.5 if err > 0 else 6.0))
                     lines.append(f'    <text x="{bx + bar_w / 2:.1f}" y="{vy:.1f}" text-anchor="middle" font-size="8.6" font-weight="600" fill="{palette["text_primary"]}">{vtxt}</text>')
     else:
         # Line or Scatter chart
@@ -309,6 +310,10 @@ def _render_data_panel_svg(
                     lines.append(f'    <line x1="{px - 3:.1f}" y1="{et:.1f}" x2="{px + 3:.1f}" y2="{et:.1f}" stroke="{sc}" stroke-width="1.3"/>')
                     lines.append(f'    <line x1="{px - 3:.1f}" y1="{eb:.1f}" x2="{px + 3:.1f}" y2="{eb:.1f}" stroke="{sc}" stroke-width="1.3"/>')
                 lines.append(f'    <circle cx="{px:.1f}" cy="{py:.1f}" r="4.0" fill="{sc}" stroke="#FFFFFF" stroke-width="1.3"/>')
+                if dp.get("show_values", True) and n_cats * n_ser <= 8:
+                    vtxt = f"{series_data[si][ri]:.1f}" if abs(series_data[si][ri] - round(series_data[si][ri])) >= 0.05 else f"{series_data[si][ri]:.0f}"
+                    vy = max(plot_y + 10.0, _y_px(series_data[si][ri] + err) - (9.5 if err > 0 else 7.5))
+                    lines.append(f'    <text x="{px:.1f}" y="{vy:.1f}" text-anchor="middle" font-size="8.4" font-weight="600" fill="{sc}">{vtxt}</text>')
 
     # X tick labels
     for ri, xtxt in enumerate(x_vals):

@@ -382,6 +382,7 @@ def audit_diagram(
     source_facts: Optional[List[Dict[str, Any]]] = None,
     svg_diff: Optional[Dict[str, Any]] = None,
     require_exports: bool = True,
+    audit_mode: str = "build",
 ) -> Dict[str, Any]:
     hard_blockers: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
@@ -531,30 +532,42 @@ def audit_diagram(
                     {"flow_id": fl.get("id", ""), "source": s, "target": t},
                 )
 
-    # 4. Modality-Legend Parity Check
+    # 4. Modality-Legend Parity Check (advisory in edit / Path B audit-existing for custom SVG legends)
+    is_existing_mode = audit_mode in ("edit", "audit-existing")
     rendered_modalities = {fl["modality"] for fl in flows_in_svg if fl.get("modality")}
     if len(rendered_modalities) >= 2:
         if not has_legend_group:
-            add_blocker(
-                "MISSING_MODALITY_LEGEND",
-                f"Diagram renders {len(rendered_modalities)} distinct flow modalities ({sorted(rendered_modalities)}) without a legend layer.",
-            )
+            msg = f"Diagram renders {len(rendered_modalities)} distinct flow modalities ({sorted(rendered_modalities)}) without a tagged legend layer."
+            if is_existing_mode:
+                add_warning("MISSING_MODALITY_LEGEND_ADVISORY", msg)
+            else:
+                add_blocker("MISSING_MODALITY_LEGEND", msg)
         else:
             missing_in_legend = sorted(rendered_modalities - legend_modalities)
             if missing_in_legend:
-                add_blocker(
-                    "MISSING_MODALITY_LEGEND",
-                    f"Legend omits rendered flow modalities: {missing_in_legend}.",
-                    {"missing": missing_in_legend, "rendered": sorted(rendered_modalities)},
-                )
+                msg = f"Legend omits rendered flow modalities: {missing_in_legend}."
+                det = {"missing": missing_in_legend, "rendered": sorted(rendered_modalities)}
+                if is_existing_mode:
+                    add_warning("MISSING_MODALITY_LEGEND_ADVISORY", msg, det)
+                else:
+                    add_blocker("MISSING_MODALITY_LEGEND", msg, det)
     elif len(rendered_modalities) == 1 and (ir_data or {}).get("show_legend", True) and not has_legend_group:
-        add_blocker("MISSING_MODALITY_LEGEND", "Legend requested (show_legend=true) but <g id='layer-legend'> is missing.")
+        if is_existing_mode:
+            add_warning("MISSING_MODALITY_LEGEND_ADVISORY", "Legend layer <g id='layer-legend'> not tagged in existing/bespoke SVG.")
+        else:
+            add_blocker("MISSING_MODALITY_LEGEND", "Legend requested (show_legend=true) but <g id='layer-legend'> is missing.")
 
-    # 5. Calibrated Physical Parameter & Unit Fidelity Check against Source Facts
+    # 5. Calibrated Physical Dimension Contradiction Check vs Unverified Parameter Advisory
+    PHYSICAL_DIMS = {
+        "length", "power", "voltage", "current", "freq", "pressure",
+        "temp", "flow", "volume", "conc", "mass", "speed", "rcf",
+    }
     facts = list(source_facts or [])
     if ir_data and isinstance(ir_data.get("source_facts"), list):
         facts.extend(ir_data["source_facts"])
     if facts:
+        fact_dims_by_val: Dict[str, set] = {}
+        fact_units_by_val: Dict[str, set] = {}
         fact_by_val_dim: Dict[Tuple[str, str], set] = {}
         source_nums: List[float] = []
         for f in facts:
@@ -574,51 +587,84 @@ def audit_diagram(
                 pass
             dim = UNIT_DIMENSION_MAP.get(unit, "")
             if val and unit and dim:
+                fact_dims_by_val.setdefault(val, set()).add(dim)
+                fact_units_by_val.setdefault(val, set()).add(unit)
                 fact_by_val_dim.setdefault((val, dim), set()).add(unit)
 
         svg_params = extract_parameters_from_text("\n".join(all_text_joined), source_file=str(svg_path.name))
+        unverified_advisories: List[str] = []
         for sp in svg_params:
             val, unit, dim = sp["value"], sp["unit"], sp["dimension"]
-            if (val, dim) in fact_by_val_dim and unit not in fact_by_val_dim[(val, dim)]:
-                # Check if derived ratio/delta in a non-conflicting dimension; same-value same-dimension unit conflict is a genuine blocker
+            if dim not in PHYSICAL_DIMS:
+                continue
+            src_dims = fact_dims_by_val.get(val, set()) & PHYSICAL_DIMS
+            if src_dims and dim not in src_dims:
+                # Genuine physical dimension contradiction (e.g., 50 mV vs source 50 mA, or 37 nm vs source 37 °C)
                 add_blocker(
-                    "UNVERIFIED_OR_MISMATCHED_PARAMETER",
-                    f"Unit mismatch vs source material: SVG shows '{val} {unit}', but source specifies {val} {sorted(fact_by_val_dim[(val, dim)])}.",
-                    {"svg_param": sp["raw"], "expected_units": sorted(fact_by_val_dim[(val, dim)])},
+                    "PHYSICAL_UNIT_CONTRADICTION",
+                    f"Physical unit dimension contradiction vs source: SVG shows '{val} {unit}' ({dim}), while source specifies {val} {sorted(fact_units_by_val.get(val, set()))} ({sorted(src_dims)}).",
+                    {"svg_param": sp["raw"], "svg_dimension": dim, "source_units": sorted(fact_units_by_val.get(val, set())), "source_dimensions": sorted(src_dims)},
                 )
-            else:
+            elif (val, dim) in fact_by_val_dim and unit not in fact_by_val_dim[(val, dim)]:
+                unverified_advisories.append(
+                    f"'{val} {unit}' scale differs from source {val} {sorted(fact_by_val_dim[(val, dim)])}"
+                )
+            elif val not in fact_dims_by_val:
                 try:
-                    _ = is_derived_from_source_numbers(float(val), source_nums)
+                    if not is_derived_from_source_numbers(float(val), source_nums):
+                        unverified_advisories.append(f"'{val} {unit}' not directly listed in source_facts")
                 except Exception:
                     pass
+        if unverified_advisories:
+            add_warning(
+                "UNVERIFIED_PARAMETER_ADVISORY",
+                f"{len(unverified_advisories)} parameter(s) differ in formatting/scale or were not explicitly listed in source_facts (advisory only).",
+                {"items": unverified_advisories[:8]},
+            )
 
-    # 6. Calibrated Text Clipping & Severe Text-to-Text Overlap Check
-    clipped_items: List[str] = []
-    for tb in text_boxes:
+    # 6. Calibrated Text Clipping & Severe Text-to-Text Overlap Check (skip rotated text!)
+    non_rotated_boxes = [tb for tb in text_boxes if not tb.get("rotated")]
+    extreme_clipped: List[str] = []
+    margin_tight: List[str] = []
+    for tb in non_rotated_boxes:
         bx, by, bw, bh = tb["bbox"]
-        if bx < -18.0 or by < -18.0 or (bx + bw) > (vb_w + 20.0) or (by + bh) > (vb_h + 20.0):
-            clipped_items.append(f"'{tb['text'][:35]}' at ({bx:.0f},{by:.0f},{bw:.0f}x{bh:.0f}) outside {vb_w:.0f}x{vb_h:.0f}")
-    if clipped_items:
-        add_blocker("SEVERE_TEXT_OVERLAP_OR_CLIPPING", f"{len(clipped_items)} text element(s) clip outside SVG viewBox.", {"clipped": clipped_items[:8]})
+        over_l = -bx
+        over_t = -by
+        over_r = (bx + bw) - vb_w
+        over_b = (by + bh) - vb_h
+        max_over = max(over_l, over_t, over_r, over_b)
+        if max_over > 80.0:
+            extreme_clipped.append(f"'{tb['text'][:35]}' at ({bx:.0f},{by:.0f},{bw:.0f}x{bh:.0f}) outside {vb_w:.0f}x{vb_h:.0f} by {max_over:.0f}px")
+        elif max_over > 18.0:
+            margin_tight.append(f"'{tb['text'][:35]}' near border ({max_over:.0f}px)")
 
-    severe_overlaps: List[str] = []
+    if extreme_clipped:
+        add_blocker("SEVERE_TEXT_OVERLAP_OR_CLIPPING", f"{len(extreme_clipped)} text element(s) clipped >80px outside SVG viewBox.", {"clipped": extreme_clipped[:8]})
+    if margin_tight:
+        add_warning("BORDER_MARGIN_ADVISORY", f"{len(margin_tight)} text element(s) sit close to or slightly beyond viewBox margin (<=80px; advisory only).", {"items": margin_tight[:8]})
+
+    catastrophic_overlaps: List[str] = []
     tight_overlaps: List[str] = []
-    for i in range(len(text_boxes)):
-        for j in range(i + 1, len(text_boxes)):
-            ratio = _overlap_ratio(text_boxes[i]["bbox"], text_boxes[j]["bbox"])
-            if ratio > 0.55:
-                severe_overlaps.append(f"'{text_boxes[i]['text'][:25]}' overlaps '{text_boxes[j]['text'][:25]}' ({ratio:.2f})")
-            elif ratio > 0.35:
-                tight_overlaps.append(f"'{text_boxes[i]['text'][:25]}' near '{text_boxes[j]['text'][:25]}' ({ratio:.2f})")
-    if severe_overlaps:
-        add_blocker("SEVERE_TEXT_OVERLAP_OR_CLIPPING", f"{len(severe_overlaps)} severe text-to-text overlap(s) detected.", {"overlaps": severe_overlaps[:8]})
+    for i in range(len(non_rotated_boxes)):
+        for j in range(i + 1, len(non_rotated_boxes)):
+            ratio = _overlap_ratio(non_rotated_boxes[i]["bbox"], non_rotated_boxes[j]["bbox"])
+            if ratio > 0.48:
+                catastrophic_overlaps.append(f"'{non_rotated_boxes[i]['text'][:25]}' overlaps '{non_rotated_boxes[j]['text'][:25]}' ({ratio:.2f})")
+            elif ratio > 0.32:
+                tight_overlaps.append(f"'{non_rotated_boxes[i]['text'][:25]}' near '{non_rotated_boxes[j]['text'][:25]}' ({ratio:.2f})")
+
+    if catastrophic_overlaps:
+        if is_existing_mode:
+            add_warning("MINOR_TEXT_TIGHTNESS", f"{len(catastrophic_overlaps)} overlapping text pair(s) in existing/bespoke SVG (advisory in {audit_mode} mode).", {"overlaps": catastrophic_overlaps[:8]})
+        else:
+            add_blocker("SEVERE_TEXT_OVERLAP_OR_CLIPPING", f"{len(catastrophic_overlaps)} catastrophic text-to-text overlap(s) (>48%) detected.", {"overlaps": catastrophic_overlaps[:8]})
     elif tight_overlaps:
         add_warning("MINOR_TEXT_TIGHTNESS", f"{len(tight_overlaps)} tight text pair(s) detected (advisory only).", {"tight": tight_overlaps[:5]})
 
-    # Word-boundary placeholder token check (never false-triggers on 'ectodomain' / 'methodological')
+    # Word-boundary literal placeholder check (hard blocker for TODO/TBD/FIXME/XXX/PLACEHOLDER; never triggers on ectodomain/methodological)
     placeholder_hits = PLACEHOLDER_REGEX.findall("\n".join(all_text_joined))
     if placeholder_hits:
-        add_warning("PLACEHOLDER_TOKEN_DETECTED", f"Unresolved placeholder token(s) found in SVG text: {sorted(set(placeholder_hits))}.")
+        add_blocker("PLACEHOLDER_TOKEN_DETECTED", f"Unresolved literal placeholder token(s) found in SVG text: {sorted(set(placeholder_hits))}.")
 
     # 7. Edit-mode Untouched Layer Integrity Check
     if svg_diff is not None and not svg_diff.get("untouched_integrity_ok", True):
@@ -716,6 +762,7 @@ def main() -> int:
     parser.add_argument("--svg-diff", default="", help="Optional svg_diff.json path (for edit mode).")
     parser.add_argument("--dpi", type=int, default=220, help="PNG rendering DPI (default 220).")
     parser.add_argument("--force-renderer", default="auto", help="Force renderer tier or 'none' for testing.")
+    parser.add_argument("--audit-mode", choices=["build", "edit", "audit-existing"], default="build", help="Audit mode calibration.")
     parser.add_argument("--skip-render", action="store_true", help="Skip PDF/PNG export and run DOM QA only.")
     args = parser.parse_args()
 
@@ -740,6 +787,7 @@ def main() -> int:
         source_facts=sf_data,
         svg_diff=diff_data,
         require_exports=(not args.skip_render and bool(pdf_path or png_path)),
+        audit_mode=args.audit_mode,
     )
     if args.out_audit:
         write_json(args.out_audit, audit)

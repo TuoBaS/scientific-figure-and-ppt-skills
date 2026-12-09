@@ -2,11 +2,11 @@
 
 - **Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/experimental-setup-and-roadmap-diagram
 - **Author**: 咕咕嘎嘎
-- **Version**: `2.0.0`
+- **Version**: `3.0.0`
 
 A pure-Python, zero-compiled-dependency scientific diagramming Skill for generating, surgically editing, and auditing **experimental apparatus schematics**, **biological/wet-lab mechanism & assay workflows**, **source-data-bound paired charts (CSV/TSV/JSON)**, **numbered process flowcharts**, and **phased technical roadmaps** as layered, editable SVG + vector PDF + high-DPI PNG with full source traceability and calibrated engineering QA.
 
-## Key Capabilities (v2.0)
+## Key Capabilities (v3.0)
 
 1. **Structured Intermediate Representation (Entity–Connection–Step–Flow IR)**
    - Decouples grounded source extraction from visual rendering via canonical JSON IR (`zones/phases`, `entities`, `flows`, `insets`, optional `data_panel`, `uncertainties`, `source_ref`, `source_facts`) with forgiving shorthand normalization.
@@ -25,7 +25,7 @@ A pure-Python, zero-compiled-dependency scientific diagramming Skill for generat
    - **Path B (`--mode audit-existing`)**: Allows Agents to author or directly edit bespoke SVGs for complex custom layouts while still running the complete multi-tier PDF/PNG renderer, layer-diff comparator, calibrated DOM/unit/Pillow QA, `figure_gold_standard.json/.md`, and zero-`null` Harbor `result.json` packager.
 6. **Calibrated Multi-Tier Export & QA (`scripts/render_and_audit.py`)**
    - Renderer chain: `rsvg-convert` -> `inkscape` -> `cairosvg` -> headless `chromium`/`chrome`/`msedge` -> `pymupdf` -> honest `renderer_unavailable`.
-   - Emits `"status": "completed"` on `hard_blocker_count == 0`; normalizes equivalent scientific units (`degC`/`℃`==`°C`, `uM`==`μM`, `ug/mL`==`μg/mL`, `sec`==`s`, `hr`==`h`, `fold`/`×`==`x`), handles nested `<g transform>` & rotated axis titles cleanly, uses word-boundary placeholder detection, and accepts high-pixel-width PNGs (`>= 1000 px`) cleanly.
+   - Emits `"status": "completed"` on `hard_blocker_count == 0`; uses canonical XML hashing (`ET.canonicalize`) for untouched-layer verification; hard-blocks only genuine physical dimension contradictions (`PHYSICAL_UNIT_CONTRADICTION`, e.g., `50 mV` vs `50 mA`), whole-word literal placeholders (`TODO`/`TBD`/`FIXME`), extreme clipping (`>80 px`), or catastrophic Path A overlaps (`>48%`), while demoting formatting/scale variations and custom Path B/edit legends to advisory warnings; auto-loads `/app/work/extra_contract_fields.json` and indexes PDFs up to 100 pages into `/app/work/<stem>_indexed_text.txt`.
 
 ## Package Layout
 

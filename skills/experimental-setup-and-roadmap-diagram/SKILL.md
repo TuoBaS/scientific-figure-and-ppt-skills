@@ -5,77 +5,97 @@ description: >
   biological/wet-lab workflow & mechanism diagrams, source-data-bound paired charts (CSV/TSV/JSON),
   numbered process flowcharts, and phased technical roadmaps as layered editable SVG + vector PDF +
   high-DPI PNG with structured Entity-Connection-Step-Flow IR, Path B bespoke SVG audit, calibrated
-  unit/visual QA, figure_gold_standard documentation, and zero-null Harbor result packaging.
+  QA, figure_gold_standard documentation, and zero-null Harbor result packaging.
 ---
 
-# Experimental Setup & Technical Roadmap Diagram Skill (v2.0)
+# Experimental Setup & Technical Roadmap Diagram Skill (v3.0)
 
-Turn grounded research materials (paper PDFs, equipment BOMs, experimental methods, biological protocols, source CSV/TSV/JSON tables, or existing `.svg` figures) into **editable, source-traceable, publication-ready** apparatus schematics, biological workflows, paired data charts, process flowcharts, and technical roadmaps.
+Build or surgically edit **layered, editable, source-traceable** scientific apparatus schematics, biological/wet-lab workflows, paired source-data charts, process flowcharts, and technical roadmaps as SVG + vector PDF + high-DPI PNG.
 
-## Scope & Boundaries
+- **In Scope**: Experimental setups (`apparatus`), biological assays/pathways (`bio_workflow` with `cell_culture`, `membrane_zone`, `protein_node`, `gene_locus`, `activation ->`, `inhibition -|`, `phosphorylation +P`), paired CSV/TSV/JSON charts (`data_panel`), process flowcharts (`process_flow`), phased roadmaps (`technical_roadmap`), surgical SVG edits (`edit`), and Path B bespoke SVG audits (`--audit-existing`).
+- **Out of Scope**: Statistical curve fitting; judging scientific soundness of protocols; full manuscript LaTeX/Word typesetting.
 
-- **In Scope**:
-  - **Experimental Apparatus & Bio Workflows (`apparatus` / `bio_workflow`)**: optical benches, electrocatalytic/chemical reactors, fluidic/gas manifolds, thermal/cryo rigs, wet-lab & cellular/molecular workflows (`cell_culture`, `membrane_zone`, `protein_node`, `gene_locus`, `activation ->`, `inhibition -|`, `phosphorylation +P`), local zoom insets, and **paired source-data-bound charts (`data_panel` from real `.csv`/`.tsv`/`.json`)**.
-  - **Process Flowcharts (`process_flow`) & Technical Roadmaps (`technical_roadmap`)**: numbered sequential/parallel steps, decision gates, multi-phase horizontal/vertical swimlanes, deliverables/milestones, and outer-gutter closed-loop feedback buses.
-  - **Source-Preserving SVG Editing (`edit`) & Bespoke SVG Audit (`audit-existing`)**: surgical JSON edits preserving untouched `<g>` layers via SHA-256 verification, OR Path B direct bespoke SVG authoring/editing wrapped by our full render + QA + gold-standard + Harbor `result.json` pipeline.
-- **Out of Scope**: Statistical hypothesis testing or regression fitting; judging scientific soundness of experimental protocols; full manuscript LaTeX/Word typesetting.
+## 3-Step Harbor Loop (Budget: 64 req / 900 s / 16384 tok — Always use `python -B`)
 
-## 3-Step Harbor Execution Loop
-
-Runtime: Skill at `/skills/weekly-skill`, inputs at `/input` (`case.json`, `task.md`, source PDFs/CSVs/SVGs), scratch at `/app/work`, deliverables at `/app/output` (`result.json`, `.svg`, `.pdf`, `.png`, `figure_gold_standard.json/.md`). Budget: **64 requests / 900 s / 16384 tokens**. Always invoke Python with `python -B`.
-
-### Step 1 — Inspect Case & Extract Grounded Source Facts
+### Step 1 — Inspect All Inputs & Index Full PDFs (up to 100 pages)
 
 ```bash
 python -B /skills/weekly-skill/scripts/inspect_case.py \
   --input-dir /input --work-dir /app/work --emit-skeleton
 ```
 
-1. Read `/app/work/case_manifest.json` and `/app/work/extracted_sources.txt` — actual input files are the sole ground truth (never assume content from labels or fabricate missing data).
-2. Check `recommended_mode` (`build` or `edit`), `output_contract_keys`, `extracted_parameters`, `data_tables` (discovered `.csv`/`.tsv` columns & rows), and any PDF/SVG warnings.
+Read `/app/work/case_manifest.json` and per-PDF `/app/work/<stem>_indexed_text.txt` (actual input files are the sole ground truth; never fabricate missing parts or values — disclose gaps in `uncertainties`). Check `recommended_mode`, `output_contract_keys`, `data_tables`, and `svgs`.
 
 ### Step 2 — Choose Path A (Declarative IR / Surgical Edit) or Path B (Bespoke SVG)
 
-- **Path A1 — Build from IR (`/app/work/diagram_spec.json`)**:
-  - Refine the **Entity–Connection–Step–Flow IR** (`diagram_type`, `title`, `subtitle`, `palette`, `language`, `zones`, `entities`, `flows`, `insets`, optional `data_panel` bound to real CSV/TSV/JSON `source_file`, `uncertainties`, `source_materials`, `source_facts`).
-  - Pick symbols from `references/symbol_and_modality_guide.md` (38+ apparatus, bio/wet-lab, and roadmap glyphs) and redundant color+dash/cap modalities (`optical_beam`, `fluid_gas_flow`, `material_sample`, `electrical_power`, `control_data_signal`, `thermal_link`, `mechanical_link`, `workflow_sequence`, `feedback_loop`, `waste_exhaust`, `activation`, `inhibition`, `phosphorylation`).
-  - Attach `source_ref` (`{file, location, quote}`). Disclose omitted or ambiguous source relations in `uncertainties` rather than guessing.
-- **Path A2 — Surgical Edit (`/app/work/edit_ops.json`)**:
-  - Apply declarative operations (`replace_text`, `update_parameter`, `update_style`, `switch_palette`, `add_entity`, `add_flow`, `reverse_flow`, `translate_element`, `remove_element`) targeting exact IDs/text while keeping untouched `<g>` layers SHA-256 identical.
-- **Path B — Bespoke / Directly Edited SVG Escape Hatch (`--mode audit-existing`)**:
-  - When a case demands custom geometry, bespoke biological illustration, or direct XML surgery on a complex input `.svg`, write or edit the clean layered `.svg` directly (preserving editable `<text>`, CJK font stack, and semantic `<g>` groups), then pass it to Step 3 with `--mode audit-existing` so all exports, diffs, gold standards, and `result.json` contracts are generated identically.
+#### Compact Inline Schemas (Eliminates Schema Lookups)
 
-### Step 3 — 1-Command Render, Calibrated QA, Gold Standard & Result Packaging
+- **Apparatus / Bio Workflow + Optional CSV `data_panel` (`/app/work/diagram_spec.json`)**:
+```json
+{
+  "diagram_type": "apparatus | bio_workflow",
+  "title": "...", "subtitle": "...", "palette": "okabe_ito | bio_pastel", "language": "bilingual",
+  "zones": [{"id": "z1", "label": "Zone / Compartment", "order": 0}],
+  "entities": [{"id": "e1", "zone_id": "z1", "step_number": "1", "symbol": "laser|lens|dichroic|mfc|pump|valve|reactor|electrode_cell|spectrometer|daq_pc|cell_culture|membrane_zone|protein_node|gene_locus", "label": "Name", "row": 0, "col": 0, "parameters": ["532 nm", "20 mW"], "source_ref": {"file": "paper.pdf", "location": "p.3", "quote": "..."}}],
+  "flows": [{"id": "f1", "source": "e1", "target": "e2", "modality": "optical_beam|fluid_gas_flow|material_sample|electrical_power|control_data_signal|thermal_link|waste_exhaust|activation|inhibition|phosphorylation", "label": "532 nm", "bidirectional": false}],
+  "data_panel": {"panel_label": "(b)", "main_panel_label": "(a)", "title": "Measured Data", "chart_type": "bar|line|scatter", "source_file": "/input/data.csv", "x_col": "Cond", "y_cols": ["WT", "Drug"], "err_cols": ["WT_SD", "Drug_SD"], "y_label": "Activity", "y_unit": "%", "position": "right"},
+  "uncertainties": [{"item": "...", "reason": "Not stated in source", "impact": "Omitted"}],
+  "source_facts": [{"value": "532", "unit": "nm", "raw": "532 nm"}]
+}
+```
+
+- **Technical Roadmap (`"diagram_type": "technical_roadmap"`)**:
+```json
+{
+  "diagram_type": "technical_roadmap", "title": "...", "palette": "nature_clean", "direction": "horizontal",
+  "zones": [{"id": "p1", "phase_number": "1", "label": "Phase 1 Title", "objective": "Goal", "deliverables": ["Output A"], "order": 0}],
+  "entities": [{"id": "m1", "zone_id": "p1", "step_number": "1.1", "symbol": "milestone_card|decision_gate|deliverable_card", "label": "Task", "sublabel": "Method", "badges": ["KPI"], "row": 0}],
+  "flows": [{"id": "r1", "source": "m1", "target": "m2", "modality": "workflow_sequence|feedback_loop", "label": "Input"}]
+}
+```
+
+- **Surgical Edit (`/app/work/edit_ops.json` — canonical XML SHA-256 preserves untouched `<g>` layers)**:
+```json
+{
+  "operations": [
+    {"op": "replace_text", "target_id": "entity-laser_1", "target_text": "532 nm", "new_text": "785 nm", "reason": "Rev 1"},
+    {"op": "add_entity", "near_entity": "daq_1", "dx": 220, "dy": 0, "entity": {"id": "pid_1", "label": "PID", "symbol": "power_supply", "parameters": ["298 K"]}},
+    {"op": "add_flow", "flow": {"id": "f_new", "source": "pid_1", "target": "cell_1", "modality": "thermal_link", "label": "298 K"}}
+  ],
+  "source_facts": [{"value": "785", "unit": "nm", "raw": "785 nm"}]
+}
+```
+Other `op` values: `update_style`, `switch_palette`, `reverse_flow`, `translate_element`, `remove_element`.
+
+- **Path B — Bespoke / Directly Edited SVG (`--audit-existing`)**: When a case requires custom biological illustration or direct XML surgery beyond declarative specs, write/edit the layered editable `.svg` directly (keep `<text>` editable, CJK font stack, semantic `<g>` layers) and pass it to Step 3 with `--audit-existing`.
+
+### Step 3 — 1-Command Build/Edit/Audit, Export & Zero-`null` Result Packaging
 
 ```bash
-# Path A1 — Build from IR (supports paired CSV/JSON data_panel):
+# Path A1 — Build from IR (+ optional CSV data_panel):
 python -B /skills/weekly-skill/scripts/run_pipeline.py \
   --mode build --spec /app/work/diagram_spec.json \
-  --case-json /input/case.json --out-dir /app/output --stem figure
+  --case-json /input/case.json --work-dir /app/work --out-dir /app/output --stem figure
 
 # Path A2 — Surgical Source-Preserving Edit:
 python -B /skills/weekly-skill/scripts/run_pipeline.py \
   --mode edit --source-svg /input/existing.svg --edit-ops /app/work/edit_ops.json \
-  --case-json /input/case.json --out-dir /app/output --stem figure
+  --case-json /input/case.json --work-dir /app/work --out-dir /app/output --stem figure
 
-# Path B — Audit, Render & Package a Bespoke or Directly Edited SVG:
+# Path B — Audit, Diff, Render & Package Bespoke / Directly Edited SVG:
 python -B /skills/weekly-skill/scripts/run_pipeline.py \
-  --mode audit-existing --svg /app/work/custom_figure.svg \
-  [--source-svg /input/original.svg] [--source-facts /app/work/facts.json] \
-  --case-json /input/case.json --out-dir /app/output --stem figure
+  --audit-existing --svg /app/work/custom.svg [--source-svg /input/original.svg] \
+  --case-json /input/case.json --work-dir /app/work --out-dir /app/output --stem figure
 ```
 
 #### Post-Run Checklist
-1. **Zero-`null` `output_contract` Rule**: If stdout prints `[CONTRACT_GAP] Unresolved output_contract fields: [...]`, immediately re-run with `--extra-result-fields '{"<key>": <grounded_value>}'` (or a JSON file path) until zero unresolved or `null` contract keys remain.
-2. **Calibrated Hard Blockers vs Warnings**: Exit code `0` writes `"status": "completed"` (`hard_blocker_count == 0`). Advisory warnings (`MINOR_TEXT_TIGHTNESS`, `LOW_CONTRAST_SECONDARY_TEXT`, `UNCERTAINTY_ITEMS_PRESENT`, etc.) NEVER downgrade `"completed"` to `"partial"`. Fix only genuine `[HARD_BLOCKER]` items (corrupt XML, non-editable SVG, dangling flows, same-dimension unit conflict vs `source_facts`, missing multi-modality legend, severe clipping/overlap, untouched-layer corruption, or failed export).
-3. **Visual Inspection**: Inspect `/app/output/figure.png` (if image reading is available) to verify legible CJK/Latin text, crisp arrows/T-bars, accurate data values, and clean visual balance.
-4. **Honest Partial Reporting**: Never fabricate missing scientific parameters or fake PDF/PNG binaries. If inputs are unreadable or no renderer is available, keep `"status": "partial"` with concrete `limits`.
+1. **Zero-`null` Contract**: `run_pipeline.py` auto-loads `/app/work/extra_contract_fields.json` and merges `--extra-result-fields`. If stdout shows `[CONTRACT_GAP]`, write grounded values into `/app/work/extra_contract_fields.json` (or pass `--extra-result-fields`) and re-run until zero unresolved keys remain.
+2. **Calibrated QA Verdict**: Exit `0` writes `"status": "completed"` (`hard_blocker_count == 0`). Advisory warnings (`UNVERIFIED_PARAMETER_ADVISORY`, `MINOR_TEXT_TIGHTNESS`, `BORDER_MARGIN_ADVISORY`, `MISSING_MODALITY_LEGEND_ADVISORY` in `edit`/Path B) NEVER downgrade `"completed"` to `"partial"`. Genuine blockers: malformed XML, non-editable SVG, dangling flows, `PHYSICAL_UNIT_CONTRADICTION` (e.g. `50 mV` vs `50 mA`), literal whole-word `TODO`/`TBD`/`FIXME`, untouched-layer corruption, catastrophic Path A overlap (`>48%`) or clipping (`>80px`), or failed export.
+3. **Visual Check & Honesty**: Inspect `/app/output/figure.png` when possible. Never fabricate missing parameters or fake binary exports; if blocked by corrupt input or missing renderer, keep `"status": "partial"` with concrete `limits`.
 
 ## Resources & Public Repository
 
-- **Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/experimental-setup-and-roadmap-diagram
-- Schema & shorthand aliases: `references/diagram_spec_schema.md`
-- 38+ vector symbols, 13 modalities, palettes: `references/symbol_and_modality_guide.md`
-- Calibrated QA rubric & failure playbooks: `references/qa_rubric_and_failure_modes.md`
-- Illustrative examples (non-answer templates): `examples/minimal_apparatus_spec.json`, `examples/minimal_roadmap_spec.json`
-- Standalone integrity check: `python -B /skills/weekly-skill/scripts/self_check.py`
+- **Public GitHub**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/experimental-setup-and-roadmap-diagram
+- Detailed docs: `references/diagram_spec_schema.md`, `references/symbol_and_modality_guide.md`, `references/qa_rubric_and_failure_modes.md`
+- Illustrative templates: `examples/minimal_apparatus_spec.json`, `examples/minimal_roadmap_spec.json`
+- Self-check: `python -B /skills/weekly-skill/scripts/self_check.py`

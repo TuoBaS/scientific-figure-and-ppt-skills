@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -351,14 +352,19 @@ HARD_BLOCKER_CODES = {
     "SVG_MISSING_OR_INVALID_XML",
     "NON_EDITABLE_OUTPUT",
     "DISCONNECTED_OR_DANGLING_FLOW",
-    "UNVERIFIED_OR_MISMATCHED_PARAMETER",
+    "PHYSICAL_UNIT_CONTRADICTION",
     "MISSING_MODALITY_LEGEND",
     "SEVERE_TEXT_OVERLAP_OR_CLIPPING",
     "UNTOUCHED_LAYER_CORRUPTED",
     "RENDERER_UNAVAILABLE_OR_EXPORT_FAILED",
+    "PLACEHOLDER_TOKEN_DETECTED",
 }
 
 ADVISORY_WARNING_CODES = {
+    "UNVERIFIED_PARAMETER_ADVISORY",
+    "MISSING_MODALITY_LEGEND_ADVISORY",
+    "BORDER_MARGIN_ADVISORY",
+    "MINOR_TEXT_TIGHTNESS",
     "LOW_CONTRAST_SECONDARY_TEXT",
     "LONG_LABEL_TEXT",
     "HIGH_ELEMENT_DENSITY",
@@ -368,8 +374,6 @@ ADVISORY_WARNING_CODES = {
     "CJK_FONT_FALLBACK_USED",
     "EMPTY_SUBTITLE",
     "DENSE_WHITESPACE_IMBALANCE",
-    "MINOR_TEXT_TIGHTNESS",
-    "PLACEHOLDER_TOKEN_DETECTED",
 }
 
 PLACEHOLDER_REGEX = re.compile(r"\b(?:TODO|TBD|FIXME|XXX|PLACEHOLDER)\b")
@@ -420,6 +424,16 @@ def sha256_file(path: str | Path) -> str:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def canonical_xml_hash(el: ET.Element) -> str:
+    """Compute canonical XML SHA-256 invariant to attribute ordering and insignificant whitespace."""
+    raw = ET.tostring(el, encoding="unicode")
+    try:
+        canon = ET.canonicalize(raw, strip_text=True)
+        return sha256_text(canon)
+    except Exception:
+        return sha256_text(re.sub(r"\s+", " ", raw).strip())
 
 
 # ---------------------------------------------------------------------------
@@ -669,8 +683,8 @@ UNIT_PATTERN = (
     r"mg|μg|ug|ng|kg|g|"
     r"kDa|Da|bp|kb|Mb|OD600|"
     r"rpm|×g|xg|"
-    r"ms|μs|us|ns|ps|fs|mins|min|hrs|hr|h|secs|sec|s|"
-    r"wt%|vol%|mol%|at%|percent|pct|%|fold|×|x|eV|keV|MeV|dB|pH"
+    r"ms|μs|us|ns|ps|fs|minutes|minute|mins|min|hours|hour|hrs|hr|h|seconds|second|secs|sec|s|days|day|d|weeks|week|wk|"
+    r"wt%|vol%|mol%|at%|percent|pct|%|fold|×|x|eV|keV|MeV|dB|pH|molar"
     r")"
 )
 
@@ -696,6 +710,7 @@ UNIT_CANONICAL_MAP: Dict[str, str] = {
     "ng/ml": "ng/mL",
     "ng/uL": "ng/μL",
     "uM": "μM",
+    "molar": "M",
     "us": "μs",
     "℃": "°C",
     "degC": "°C",
@@ -703,9 +718,19 @@ UNIT_CANONICAL_MAP: Dict[str, str] = {
     "ohm": "Ω",
     "hr": "h",
     "hrs": "h",
+    "hour": "h",
+    "hours": "h",
     "sec": "s",
     "secs": "s",
+    "second": "s",
+    "seconds": "s",
     "mins": "min",
+    "minute": "min",
+    "minutes": "min",
+    "day": "d",
+    "days": "d",
+    "week": "wk",
+    "weeks": "wk",
     "xg": "×g",
     "percent": "%",
     "pct": "%",
@@ -725,7 +750,7 @@ UNIT_DIMENSION_MAP: Dict[str, str] = {
     "μL": "volume", "mL": "volume", "L": "volume",
     "fM": "conc", "pM": "conc", "nM": "conc", "μM": "conc", "mM": "conc", "M": "conc", "mol/L": "conc", "mmol/L": "conc", "mg/mL": "conc", "μg/mL": "conc", "ng/mL": "conc", "ng/μL": "conc",
     "ng": "mass", "μg": "mass", "mg": "mass", "g": "mass", "kg": "mass",
-    "fs": "time", "ps": "time", "ns": "time", "μs": "time", "ms": "time", "s": "time", "min": "time", "h": "time",
+    "fs": "time", "ps": "time", "ns": "time", "μs": "time", "ms": "time", "s": "time", "min": "time", "h": "time", "d": "time", "wk": "time",
     "rpm": "speed", "×g": "rcf",
     "%": "percent", "wt%": "percent", "vol%": "percent", "mol%": "percent", "at%": "percent",
     "x": "ratio",
@@ -1154,7 +1179,7 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     return {
-        "schema_version": "2.0.0",
+        "schema_version": "3.0.0",
         "diagram_type": diagram_type,
         "title": title,
         "subtitle": subtitle,

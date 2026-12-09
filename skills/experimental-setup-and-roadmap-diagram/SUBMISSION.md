@@ -2,7 +2,7 @@
 
 - **作者**：咕咕嘎嘎
 - **Skill 名称**：`experimental-setup-and-roadmap-diagram`
-- **版本**：`2.0.0`
+- **版本**：`3.0.0`
 - **GitHub 公开作品链接**：https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/experimental-setup-and-roadmap-diagram
 
 ---
@@ -30,13 +30,13 @@
 
 | 能力维度 | 基础 Agent（无 Skill 常见表现） | 加载本 Skill（v2.0 工程机制） |
 |---|---|---|
-| **源材料与数据探查** | 凭片段记忆或标题推测装置与参数，易遗漏 PDF 页内条件或 CSV 列名 | `inspect_case.py` 多级解析真实 PDF（`pymupdf`->`pypdf`->`pdftotext`）、CSV/TSV 表格与已有 SVG，自动提取带出处的数值+单位并预填草稿骨架 |
+| **源材料与数据探查** | 凭片段记忆或标题推测装置与参数，易遗漏 PDF 深页条件或 CSV 列名 | `inspect_case.py` 支持最高 **100 页全量 PDF 分页索引**（输出 `/app/work/<stem>_indexed_text.txt`）、CSV/TSV 表格与已有 SVG 探查；编辑骨架输出干净的 `"operations": []` 与提示字段，杜绝注入字面 `TODO` 占位符 |
 | **结构化中间表示** | 直接手写零散 SVG 坐标，布局易冲突且难以核对 | 采用**实体—连接—步骤—流向**标准 IR（支持宽松别名归一化），将语义溯源与几何布图解耦 |
 | **专业图元与多模态表达** | 退化为单调矩形与统一黑线，难区分光/气/电/信号/生物调控 | 内置 **38+ 科研仪器与生物湿实验矢量图元**（含细胞培养皿、磷脂双分子层、蛋白激酶、基因位点）及 **13 种色盲安全多模态线型**（含生物激活 `->`、抑制 T 型头 `-|`、磷酸化 `+P` 徽章）与自动同步图例 |
 | **源数据联动子图** | 另开 matplotlib 易遇环境/字体报错，或仅画示意曲线 | 内置纯 Python 可编辑矢量 `data_panel`，直接读取真实 `.csv`/`.tsv`/`.json` 绘制带误差棒与数据标注的柱状/折线/散点 `(b)` 子图，与 `(a)` 装置/流程无缝同画布输出 |
-| **已有 SVG 保真编辑** | 整图重绘导致原图布局、配色与未修改层丢失 | `edit_svg.py` 支持精准替换文本/参数、增删实体与连线（自动避障并复用图例槽位）、反转流向，逐层校验未涉及 `<g>` 的 SHA-256 指纹并输出 `change_records.json` 与 `svg_diff.json` |
+| **已有 SVG 保真编辑** | 整图重绘导致原图布局、配色与未修改层丢失 | `edit_svg.py` 基于 **规范化 XML（`ET.canonicalize`）SHA-256** 校验未涉及 `<g>` 图层，彻底消除属性重排或空白差异导致的误报，并输出 `change_records.json` 与 `svg_diff.json` |
 | **极端定制图逃生能力** | 受限于固定模板，复杂生物机制图易表达受阻 | 提供 **Path B `--mode audit-existing`**：允许 Agent 按需直接编写或精修定制 SVG，仍一键享受多级 PDF/PNG 导出、图层差异比对、校准质检、金标准与 `result.json` 封装 |
-| **质检与交付契约** | 无自动化核验，或因轻微告警误标 `partial`、`output_contract` 留空 `null` | 严格区分硬阻断项与建议性警告；单位等价归一化（`degC`=`°C`、`uM`=`μM`、`ug/mL`=`μg/mL`、`fold`=`x`）并兼容精确衍生比值/差值；支持词边界占位符检查与嵌套 `transform` 坐标累计；零硬阻断返回 `status="completed"`，语义别名池 + `[CONTRACT_GAP]` 消除 `null` 契约字段 |
+| **质检与交付契约** | 无自动化核验，或因轻微告警误标 `partial`、`output_contract` 留空 `null` | 精准区分硬阻断项与建议性警告：仅对真正的物理量纲矛盾（`PHYSICAL_UNIT_CONTRADICTION`，如 `mV` vs `mA`）、字面整词占位符（`TODO`/`TBD`）或极端裁切/严重重叠阻断，格式差异与编辑/Path B 定制图例降级为建议告警；自动加载 `/app/work/extra_contract_fields.json` 并在零硬阻断时返回 `status="completed"` |
 
 ### 2.2 核心模块与可复用资产
 

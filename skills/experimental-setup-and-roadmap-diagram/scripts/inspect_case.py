@@ -70,7 +70,7 @@ INSTRUMENT_KEYWORDS: List[Tuple[str, str]] = [
 ]
 
 
-def _extract_pdf_text(pdf_path: Path, max_pages: int = 25) -> Dict[str, Any]:
+def _extract_pdf_text(pdf_path: Path, max_pages: int = 100) -> Dict[str, Any]:
     """Extract text page-by-page using PyMuPDF -> pypdf -> pdftotext, handling corrupt/encrypted PDFs honestly."""
     result: Dict[str, Any] = {
         "file": str(pdf_path),
@@ -318,17 +318,26 @@ def inspect_case(
         if fpath.name in ("case.json", "task.md"):
             continue
         if ext == ".pdf":
-            rep = _extract_pdf_text(fpath)
+            rep = _extract_pdf_text(fpath, max_pages=100)
             rep["relative_path"] = rel
-            pdf_reports.append(rep)
+            rep["indexed_text_path"] = ""
             if not rep["ok"]:
                 warnings.append(f"PDF warning ({rel}): {rep['error']}")
             else:
+                indexed_chunks: List[str] = []
+                total_pg = rep["page_count"]
                 for pg in rep["pages"]:
+                    pg_hdr = f"=== Page {pg['page']} / {total_pg} ({rel}) ==="
+                    indexed_chunks.append(f"{pg_hdr}\n{pg['text'].strip()}")
                     combined_text_parts.append(pg["text"])
                     all_extracted_params.extend(
                         extract_parameters_from_text(pg["text"], source_file=rel, location=f"page {pg['page']}")
                     )
+                safe_stem = re.sub(r"[^A-Za-z0-9_\-]+", "_", fpath.stem).strip("_") or "document"
+                idx_file = work_dir / f"{safe_stem}_indexed_text.txt"
+                idx_file.write_text("\n\n".join(indexed_chunks) + "\n", encoding="utf-8")
+                rep["indexed_text_path"] = str(idx_file)
+            pdf_reports.append(rep)
         elif ext == ".svg":
             srep = _inspect_svg(fpath)
             srep["relative_path"] = rel
@@ -393,6 +402,8 @@ def inspect_case(
                 "ok": r["ok"],
                 "extractor": r["extractor"],
                 "page_count": r["page_count"],
+                "indexed_pages": len(r["pages"]),
+                "indexed_text_path": r.get("indexed_text_path", ""),
                 "error": r["error"],
                 "excerpt": (r["pages"][0]["text"][:800] if r["pages"] else ""),
             }
@@ -413,27 +424,30 @@ def inspect_case(
 
     # Save full extracted text dump to work/extracted_sources.txt for easy LLM reading
     if combined_text.strip():
-        (work_dir / "extracted_sources.txt").write_text(combined_text[:80000], encoding="utf-8")
+        (work_dir / "extracted_sources.txt").write_text(combined_text[:200000], encoding="utf-8")
 
     skeleton_path = None
     if emit_skeleton:
         if mode == "edit" and svg_files:
+            primary_svg_rep = next((s for s in svg_reports if s["ok"]), svg_reports[0])
             edit_skeleton = {
                 "source_svg": str(svg_files[0]),
-                "notes": "Auto-generated edit skeleton. Fill target IDs/text strictly from verified source instructions.",
+                "notes": "Clean edit skeleton. Populate operations strictly from verified source revision instructions.",
                 "preserve_untouched_layers": True,
-                "edit_ops": [
-                    {
-                        "op": "replace_text",
-                        "target_text": svg_reports[0]["text_elements"][0]["text"] if svg_reports[0]["text_elements"] else "OLD_TEXT",
-                        "new_text": "REPLACE_WITH_VERIFIED_TEXT",
-                        "reason": "Update label per revision instruction",
-                        "source_ref": {"file": "task.md", "location": "instruction"},
-                    }
-                ],
+                "operations": [],
+                "_suggested_repairs_hint": {
+                    "available_layers": [lay["id"] for lay in primary_svg_rep.get("layers", []) if lay.get("id")],
+                    "available_entity_ids": primary_svg_rep.get("entity_ids", [])[:20],
+                    "available_flow_ids": primary_svg_rep.get("flow_ids", [])[:20],
+                    "sample_text_nodes": [t["text"] for t in primary_svg_rep.get("text_elements", [])[:12]],
+                    "supported_ops": [
+                        "replace_text", "update_parameter", "update_style", "switch_palette",
+                        "add_entity", "add_flow", "reverse_flow", "translate_element", "remove_element",
+                    ],
+                },
                 "source_facts": [
                     {"value": p["value"], "unit": p["unit"], "raw": p["raw"], "source_ref": p["source_ref"]}
-                    for p in all_extracted_params[:25]
+                    for p in all_extracted_params[:30]
                 ],
             }
             skeleton_path = work_dir / "draft_edit_ops.json"

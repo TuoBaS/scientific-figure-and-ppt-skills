@@ -20,6 +20,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from build_diagram import build_diagram
 from common import (
     assemble_result_json,
+    canonical_xml_hash,
     discover_font_stack,
     read_json,
     sha256_file,
@@ -32,7 +33,7 @@ from render_and_audit import audit_diagram, render_svg_outputs
 
 
 def _compute_existing_svg_diff(orig_svg: Path, edited_svg: Path) -> Dict[str, Any]:
-    """Compare original vs bespoke-edited SVG layer-by-layer via canonical SHA-256."""
+    """Compare original vs bespoke-edited SVG layer-by-layer via canonical XML SHA-256."""
     def _layer_hashes(path: Path) -> Tuple[Dict[str, str], str]:
         raw = path.read_text(encoding="utf-8", errors="replace")
         root = ET.fromstring(raw)
@@ -41,8 +42,7 @@ def _compute_existing_svg_diff(orig_svg: Path, edited_svg: Path) -> Dict[str, An
             tag = ch.tag.split("}")[-1] if "}" in ch.tag else ch.tag
             if tag == "g":
                 lid = ch.attrib.get("id") or f"__anon_g_{idx}"
-                norm = re.sub(r"\s+", " ", ET.tostring(ch, encoding="unicode")).strip()
-                out[lid] = sha256_text(norm)
+                out[lid] = canonical_xml_hash(ch)
         return out, sha256_text(raw)
 
     b_layers, b_hash = _layer_hashes(orig_svg)
@@ -371,7 +371,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         force_renderer=args.force_renderer,
     )
 
-    # Run comprehensive DOM + Physics + Visual QA
+    # Run comprehensive calibrated DOM + Physics + Visual QA
     audit = audit_diagram(
         svg_path=svg_path,
         render_info=render_info,
@@ -380,6 +380,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         source_facts=source_facts,
         svg_diff=svg_diff,
         require_exports=True,
+        audit_mode=args.mode,
     )
     write_json(audit_path, audit)
 
@@ -456,17 +457,39 @@ def run_pipeline(args: argparse.Namespace) -> int:
         },
         "export_checks": audit,
         "font_check": discover_font_stack(),
-        "version": "2.0.0",
+        "version": "3.0.0",
         "methodology": "Structured Entity-Connection-Step-Flow IR (Path A) or Bespoke SVG Audit (Path B) -> Multi-Tier Vector/Raster Export -> Calibrated DOM/Unit/Visual QA",
         "notes": (ir_data or {}).get("notes", ""),
     }
 
-    extra_fields = _load_extra_fields(args.extra_result_fields)
-    result_obj, unresolved = assemble_result_json(case_data, payload, extra_fields=extra_fields)
+    # Auto-load work_dir/extra_contract_fields.json (and fallback sibling dir) before applying CLI overrides
+    merged_extra: Dict[str, Any] = {}
+    cand_dirs: List[Path] = []
+    if getattr(args, "work_dir", ""):
+        cand_dirs.append(Path(args.work_dir))
+    for ref_arg in (args.spec, args.svg, args.edit_ops):
+        if ref_arg and Path(ref_arg).exists():
+            pdir = Path(ref_arg).resolve().parent
+            if pdir not in cand_dirs:
+                cand_dirs.append(pdir)
+    for cdir in cand_dirs:
+        ecf = cdir / "extra_contract_fields.json"
+        if ecf.exists() and ecf.is_file():
+            try:
+                loaded_ecf = read_json(ecf)
+                if isinstance(loaded_ecf, dict):
+                    merged_extra.update(loaded_ecf)
+                    break
+            except Exception:
+                pass
+    cli_extra = _load_extra_fields(args.extra_result_fields)
+    merged_extra.update(cli_extra)
+
+    result_obj, unresolved = assemble_result_json(case_data, payload, extra_fields=merged_extra)
     write_json(result_path, result_obj)
 
     if unresolved:
-        print(f"[CONTRACT_GAP] Unresolved output_contract fields: {unresolved} — pass them via --extra-result-fields")
+        print(f"[CONTRACT_GAP] Unresolved output_contract fields: {unresolved} — supply via /app/work/extra_contract_fields.json or --extra-result-fields")
 
     print(
         f"[PIPELINE] status={result_obj['status']} svg={svg_path.name} "
@@ -480,6 +503,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run end-to-end experimental setup / technical roadmap diagram pipeline.")
     parser.add_argument("--mode", choices=["build", "edit", "audit-existing"], default="build", help="Pipeline mode: build, edit, or audit-existing (Path B).")
+    parser.add_argument("--audit-existing", action="store_true", help="Shorthand alias for --mode audit-existing.")
     parser.add_argument("--spec", default="", help="Diagram IR JSON spec (required for --mode build).")
     parser.add_argument("--svg", default="", help="Existing/bespoke SVG file (required for --mode audit-existing).")
     parser.add_argument("--source-svg", default="", help="Original source SVG file (required for --mode edit; optional diff baseline for --mode audit-existing).")
@@ -487,6 +511,7 @@ def main() -> int:
     parser.add_argument("--title", default="", help="Optional figure title override (useful for --mode audit-existing).")
     parser.add_argument("--case-json", default="/input/case.json", help="Optional Harbor case.json path.")
     parser.add_argument("--case-id", default="", help="Override case_id.")
+    parser.add_argument("--work-dir", default="/app/work", help="Working directory scanned for extra_contract_fields.json.")
     parser.add_argument("--out-dir", default="/app/output", help="Output directory for deliverables & result.json.")
     parser.add_argument("--stem", default="figure", help="Output filename stem (default: figure -> figure.svg/.pdf/.png).")
     parser.add_argument("--source-facts", default="", help="Optional JSON list of source-verified physical parameters.")
@@ -494,6 +519,8 @@ def main() -> int:
     parser.add_argument("--dpi", type=int, default=220, help="PNG export DPI (default 220).")
     parser.add_argument("--force-renderer", default="auto", help="Force renderer tier or 'none' for testing.")
     args = parser.parse_args()
+    if args.audit_existing:
+        args.mode = "audit-existing"
     return run_pipeline(args)
 
 
