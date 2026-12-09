@@ -61,7 +61,7 @@
 | 布局可读性与中文排版 | 盒内文字溢出、箭头穿框、中文豆腐块或误判语言 | 中英混排宽度自动撑盒、外侧反馈走廊避让、`fc-list` 字体回退栈与仅扫描可见正文语言检测 |
 | 导出质检与契约交付 | 只交位图、遗漏 `output_contract` 字段或静默失败 | 多级 PDF/PNG 导出 + 纯 Pillow 非空白检查 + 14 项硬阻断/建议分级 QA + 零 `null` 契约与 `[CONTRACT_GAP]` 校验 |
 
-### 2. 本地 7 大测试套件实跑与 PNG 视觉复核结果（全部 0 失败通过）
+### 2. 本地 8 大测试套件实跑与 PNG 视觉复核结果（全部 0 失败通过）
 1. **Suite 1（从零新建混合生物通路 + CSV 数据绑定双子图 `(a)(b)` + 改表同步重绘 + 真实 PNG 复核）**：输入 2 页合成 AMPK–mTORC1 自噬调控论文 PDF 与 `autophagy_flux.csv`，成功输出含 3 层亚细胞分区、4 处抑制 T 型末端、外侧虚线反馈回路的机制子图 `(a)` 与带误差棒的分组柱状图 `(b)`；真实导出矢量 PDF 与 300 DPI PNG 经人工视觉复核确认零遮挡、零溢框、图例与柱组 1:1 对应，QA **0 Hard Blocker / 0 Warning**，`self_check.py` `PASS`；随后向 CSV 新增第 3 组指标（`Lysosome Index`）并修改数值重跑 Round 2，SVG 柱组、图例项与 `data_source_sha256` 自动完成 1:1 同步更新。
 2. **Suite 2（非破坏性外科手术编辑 + 零连带损伤证明 + SHA-256 安全回退 + 前后 PNG 复核）**：在预置 4 处典型缺陷（旧模块名、极性错误箭头、缺失反馈回路、重叠标注）的催化架构草图 SVG 上，预检准确推荐 `edit` 模式并捕获文本重叠；Round 1 经 6 项原子编辑修复后 **0 Hard Blocker**，`svg_diff.json` 证明 **17 个无关语义组 100% 规范 XML 无损保留**（`untouched_groups_preserved: true`、`collateral_damage: false`），视觉复核确认修订后反馈回路沿外侧顶部走廊绕行不穿分区标题、红 T 型抑制末端清晰；Round 2 切换色盲色板后执行 `--rollback-to v1_edit` 实现字节级 SHA-256 完全一致恢复。
 3. **Suite 3（中文 CJK 催化机理与多系列折线图双子图 + 真实 PNG 复核）**：从中文 Markdown 方案与中文表头 CSV 生成双子图（含酶促圆环 `-o`、疏水界面抑制 T 型末端 `-|` 与 0–100% 刻度多系列折线图），视觉复核确认中文字形清晰、零溢框、图例标记形状与折线严格对应，QA **0 Hard Blocker**。
@@ -69,3 +69,4 @@
 5. **Suite 5（边界异常与诚实降级回归）**：加密 PDF、损坏截断 PDF、纯图像扫描 PDF、损坏输入 SVG 及无本地渲染器（`--simulate-no-renderer`）全部零未捕获异常，诚实输出有效 `.svg`、`render_status: "renderer_unavailable"` 与 `status: "partial"`。
 6. **Suite 6（Harbor v2 工程加固专项）**：实测验证 14 项自定义 `output_contract` 字段缺失时精准打印 `[CONTRACT_GAP]`、注入 `--extra-result-fields` 后全部零 `null` 且 `self_check.py` `PASS`；验证宽容简写 JSON（`entities`/`relations`/`compartments`/`activates`/`inhibits`）无缝规范化；验证仅触发轻量 `small_print_font` 建议警告时仍保持 `status: "completed"` 与退出码 `0`，杜绝自伤降级。
 7. **Suite 7（Path B `--audit-existing` 逃生通道 + 零误报质检压力测试）**：针对含嵌套 `<g transform="translate">`、多行 `<tspan>`、生物术语（`ectodomain`/`cytodomain`）、等价单位变体（`ug/mL`≈`μg/mL`、`℃`≈`°C`、`2.5x`≈`2.5-fold`）、跨量纲同数值（`2 h` vs `2 mM`）、子图引用（`Fig. 3a` 匹配 `Figure 3`）及基准 `100%` 的自定义手绘 SVG，执行 `--audit-existing --starting-svg` 完整走通矢量导出、14 项 QA、SHA-256 Diff、图级金标准与零 `null` 契约装配，**0 误报 Hard Blocker**，`self_check.py` `PASS`。
+8. **Suite 8（v3 误报校准、规范 XML Diff 与边界布局回归）**：实测验证 `casual_rounding_drift` 仅触发建议警告且保持 `status: "completed"`、小图标/圆节点（`< 65px`）文本不误报硬阻断、属性重排与缩进空白重序列化下的规范 XML SHA-256 零连带损伤（`collateral_damage: false`）、自动加载 `/app/work/extra_contract_fields.json` 实现零 `null` 契约、`Fig. S1`/`Extended Data Fig. 2`/`Table S1`/`Scheme 1`/`Panel A` 引用正常通过、编辑模式骨架 `edit_operations: []` 零占位符泄漏，以及空分区/单节点/自环边安全无崩溃渲染。

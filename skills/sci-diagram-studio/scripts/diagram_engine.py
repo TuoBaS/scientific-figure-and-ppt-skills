@@ -805,7 +805,10 @@ def _route_and_draw_edges(
     zone_boxes: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Route all edges with crossing-free ports, obstacle avoidance, explicit endpoints, and path-aware label repulsion."""
-    valid_edges = [e for e in edges if e.get("source") in node_boxes and e.get("target") in node_boxes]
+    valid_edges = [
+        e for e in edges
+        if e.get("source") in node_boxes and e.get("target") in node_boxes and e.get("source") != e.get("target")
+    ]
     if not valid_edges:
         return []
 

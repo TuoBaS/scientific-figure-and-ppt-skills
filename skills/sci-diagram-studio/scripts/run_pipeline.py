@@ -110,6 +110,27 @@ def rollback_version(work_dir: Path, out_dir: Path, to_version: str, out_svg: Pa
     return {"status": "rolled_back", "to_version": to_version, "sha256": actual_sha, "out_svg": str(out_svg)}
 
 
+def _load_extra_fields(work_dir: Path, explicit_path: Optional[Path]) -> Optional[Dict[str, Any]]:
+    """Auto-load work_dir/extra_contract_fields.json if present and merge --extra-result-fields."""
+    merged: Dict[str, Any] = {}
+    auto_path = work_dir / "extra_contract_fields.json"
+    if auto_path.exists():
+        try:
+            data = read_json(auto_path)
+            if isinstance(data, dict):
+                merged.update(data)
+        except Exception:
+            pass
+    if explicit_path and explicit_path.exists():
+        try:
+            data = read_json(explicit_path)
+            if isinstance(data, dict):
+                merged.update(data)
+        except Exception:
+            pass
+    return merged or None
+
+
 def run_pipeline(
     spec_path: Path,
     work_dir: Path,
@@ -181,7 +202,7 @@ def run_pipeline(
     )
 
     # Step 6: Assemble Zero-null Harbor result.json
-    extra_fields = read_json(extra_result_fields_path) if extra_result_fields_path and extra_result_fields_path.exists() else None
+    extra_fields = _load_extra_fields(work_dir, extra_result_fields_path)
     result_obj, contract_gaps = assemble_result_json(
         out_dir=out_dir,
         svg_path=out_svg,
@@ -423,7 +444,7 @@ def run_audit_existing_pipeline(
         svg_diff=build_meta.get("svg_diff"),
     )
 
-    extra_fields = read_json(extra_result_fields_path) if extra_result_fields_path and extra_result_fields_path.exists() else None
+    extra_fields = _load_extra_fields(work_dir, extra_result_fields_path)
     result_obj, contract_gaps = assemble_result_json(
         out_dir=out_dir,
         svg_path=out_svg,

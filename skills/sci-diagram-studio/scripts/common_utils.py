@@ -105,7 +105,15 @@ def _canonicalize_elem(elem: ET.Element) -> str:
 
 
 def canonical_xml_hash(elem: ET.Element) -> str:
-    return sha256_bytes(_canonicalize_elem(elem).encode("utf-8"))
+    """Compute whitespace- and attribute-order-invariant canonical XML SHA-256 hash."""
+    try:
+        raw_xml = ET.tostring(elem, encoding="unicode")
+        canon = ET.canonicalize(raw_xml, strip_text=True)
+        # Collapse any internal formatting whitespace between tags for full indentation invariance
+        canon = re.sub(r">\s+<", "><", canon).strip()
+        return sha256_bytes(canon.encode("utf-8"))
+    except Exception:
+        return sha256_bytes(_canonicalize_elem(elem).encode("utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -714,13 +722,14 @@ NUM_UNIT_RE = re.compile(
 BARE_PCT_RE = re.compile(r"(?<![A-Za-z0-9_])(?P<val>[+-]?\d+(?:\.\d+)?)\s*(?P<unit>%)")
 
 FIG_TABLE_REF_RE = re.compile(
-    r"\b(?P<kind>Fig\.|Figure|Fig|Table|Tab\.|Eq\.|Equation|Eq|Section|Sec\.|Panel|Scheme)"
+    r"\b(?P<prefix>(?:Extended\s+Data|Supp(?:lementary)?\.?)\s+)?"
+    r"(?P<kind>Fig\.|Figure|Fig|Table|Tab\.|Eq\.|Equation|Eq|Section|Sec\.|Panel|Scheme)"
     r"(?:(?<=\.)\s*|\s*\(\s*|\s+)"
-    r"(?P<num>[Ss]?\d+(?:\.\d+)?[a-z]?)\)?\b",
+    r"(?P<num>[Ss]?\d+(?:\.\d+)?[a-z]?|[A-H](?=\b))\)?\b",
     re.IGNORECASE,
 )
 
-ZH_REF_RE = re.compile(r"(?P<kind>图|表|公式|章节)\s*(?P<num>[Ss]?\d+(?:\.\d+)?[a-zA-Z]?)")
+ZH_REF_RE = re.compile(r"(?P<kind>附图|附表|补充图|补充表|图|表|公式|章节)\s*(?P<num>[Ss]?\d+(?:\.\d+)?[a-zA-Z]?)")
 
 INHIBITION_PAT = re.compile(
     r"\b(inhibit\w*|repress\w*|suppress\w*|block\w*|downregulat\w*|antagoniz\w*|attenuat\w*|negatively\s+regulat\w*|degrad\w*|silenc\w*)\b"
@@ -794,7 +803,12 @@ def extract_numeric_tokens(text: str) -> List[Dict[str, Any]]:
 def extract_figure_table_refs(text: str) -> List[str]:
     refs: List[str] = []
     for m in FIG_TABLE_REF_RE.finditer(text or ""):
+        prefix = (m.group("prefix") or "").strip().lower()
         kind = m.group("kind").lower().rstrip(".")
+        num = m.group("num")
+        # Require digits unless kind is Panel (e.g. Panel A)
+        if kind != "panel" and not any(ch.isdigit() for ch in num):
+            continue
         canon = {
             "fig": "Fig.", "figure": "Fig.",
             "table": "Table", "tab": "Table",
@@ -802,7 +816,14 @@ def extract_figure_table_refs(text: str) -> List[str]:
             "section": "Section", "sec": "Section",
             "panel": "Panel", "scheme": "Scheme",
         }.get(kind, kind.title())
-        ref = f"{canon} {m.group('num')}"
+        if prefix.startswith("supp"):
+            if not num.lower().startswith("s"):
+                num = f"S{num}"
+            ref = f"{canon} {num}"
+        elif prefix.startswith("extended"):
+            ref = f"Extended Data {canon} {num}"
+        else:
+            ref = f"{canon} {num}"
         if ref not in refs:
             refs.append(ref)
     for m in ZH_REF_RE.finditer(text or ""):
@@ -999,7 +1020,7 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
     # Mode detection
     mode = str(spec.get("mode") or spec.get("task_mode") or "").strip().lower()
     if not mode:
-        if spec.get("starting_svg") or spec.get("source_svg") or spec.get("input_svg") or spec.get("operations") or spec.get("ops") or spec.get("edits"):
+        if spec.get("starting_svg") or spec.get("source_svg") or spec.get("input_svg") or spec.get("operations") or spec.get("edit_operations") or spec.get("ops") or spec.get("edits"):
             mode = "edit"
         else:
             mode = "create"
@@ -1050,8 +1071,8 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
     else:
         spec.setdefault("panels", [])
 
-    # Edit operations
-    raw_ops = spec.get("operations") or spec.get("ops") or spec.get("edits") or []
+    # Edit operations (support operations, edit_operations, ops, edits)
+    raw_ops = spec.get("operations") or spec.get("edit_operations") or spec.get("ops") or spec.get("edits") or []
     norm_ops: List[Dict[str, Any]] = []
     for i, op in enumerate(raw_ops):
         if not isinstance(op, dict):
@@ -1090,8 +1111,8 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
 # Multi-Tier PDF Text Extraction & Tabular File Loading
 # ---------------------------------------------------------------------------
 
-def extract_pdf_pages(pdf_path: Path | str) -> Dict[str, Any]:
-    """Extract PDF text with 3-tier fallback: pymupdf -> pypdf -> pdftotext."""
+def extract_pdf_pages(pdf_path: Path | str, max_pages: int = 100) -> Dict[str, Any]:
+    """Extract PDF text (up to max_pages=100) with 3-tier fallback: pymupdf -> pypdf -> pdftotext."""
     p = Path(pdf_path)
     result: Dict[str, Any] = {
         "path": str(p),
@@ -1143,6 +1164,8 @@ def extract_pdf_pages(pdf_path: Path | str) -> Dict[str, Any]:
                 return result
         pages = []
         for idx, page in enumerate(doc):
+            if idx >= max_pages:
+                break
             txt = page.get_text("text") or ""
             pages.append({"page": idx + 1, "text": txt, "char_count": len(txt.strip())})
         doc.close()
@@ -1180,6 +1203,8 @@ def extract_pdf_pages(pdf_path: Path | str) -> Dict[str, Any]:
                 return result
         pages = []
         for idx, page in enumerate(reader.pages):
+            if idx >= max_pages:
+                break
             txt = page.extract_text() or ""
             pages.append({"page": idx + 1, "text": txt, "char_count": len(txt.strip())})
         result["extractor"] = "pypdf"

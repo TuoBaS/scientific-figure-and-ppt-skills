@@ -461,22 +461,23 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
 
     if mode == "edit" and cons.get("starting_svg"):
         svg_info = next((s for s in report["svgs"] if s["path"] == cons["starting_svg"]), report["svgs"][0] if report["svgs"] else {})
-        starter_ops: List[Dict[str, Any]] = []
+        suggested_repairs: List[Dict[str, Any]] = []
         diag_codes = {d.get("code") for d in svg_info.get("diagnostics", [])}
         if "overlapping_text_labels" in diag_codes:
-            starter_ops.append({
+            suggested_repairs.append({
                 "op_id": "op_auto_reflow",
                 "action": "reflow_labels",
                 "reason": "Resolve overlapping text labels detected during preflight inspection.",
                 "source_ref": "preflight_svg_diagnostics",
             })
-        starter_ops.append({
-            "op_id": "op_export_norm",
-            "action": "normalize_export_compliance",
-            "journal_preset": cons["journal_preset"],
-            "reason": "Ensure installed font stack, explicit viewBox, and journal-compliant stroke/font floors.",
-            "source_ref": "journal_export_standards",
-        })
+        if "missing_viewbox" in diag_codes or "tiny_font_size" in diag_codes:
+            suggested_repairs.append({
+                "op_id": "op_export_norm",
+                "action": "normalize_export_compliance",
+                "journal_preset": cons["journal_preset"],
+                "reason": "Ensure installed font stack, explicit viewBox, and journal-compliant stroke/font floors.",
+                "source_ref": "journal_export_standards",
+            })
         return {
             "mode": "edit",
             "case_id": case_id,
@@ -485,11 +486,12 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
             "palette": cons["palette"],
             "journal_preset": cons["journal_preset"],
             "inspection_report_path": report["report_path"],
-            "operations": starter_ops,
+            "edit_operations": [],
             "data_sources": [t["path"] for t in report["tables"] if t.get("status") == "ok"],
             "provenance_notes": [
-                "Replace/extend starter operations with task-specific scientific edits verified against source files."
+                "Add only targeted, source-verified edit operations to edit_operations; keep untouched groups unmodified."
             ],
+            "_suggested_repairs_hint": suggested_repairs,
             "_inventory_hint": {
                 "node_groups": [g["id"] for g in svg_info.get("node_groups", [])[:20]],
                 "edge_groups": [g["id"] for g in svg_info.get("edge_groups", [])[:20]],
@@ -497,13 +499,12 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
             },
         }
 
-    # Create mode skeleton
+    # Create mode skeleton (zero literal placeholder trap strings!)
     panels: List[Dict[str, Any]] = []
-    # Panel A: Relationship / Mechanism Schematic
     panels.append({
         "id": "panel_a",
         "panel_label": "(a)" if report["tables"] else "",
-        "title": "Mechanism / Workflow Schematic (replace with source-grounded title)",
+        "title": "Mechanism / Workflow Schematic",
         "kind": "schematic",
         "layout": "left_to_right",
         "zones": [
@@ -518,7 +519,7 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
                 "role": "input",
                 "shape": "pill",
                 "zone_id": "zone_1",
-                "source_ref": "REPLACE_WITH_SOURCE_SECTION_OR_PAGE",
+                "source_ref": "",
             },
             {
                 "id": "n2",
@@ -527,7 +528,7 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
                 "role": "process",
                 "shape": "rounded_rect",
                 "zone_id": "zone_1",
-                "source_ref": "REPLACE_WITH_SOURCE_SECTION_OR_PAGE",
+                "source_ref": "",
             },
             {
                 "id": "n3",
@@ -536,7 +537,7 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
                 "role": "output",
                 "shape": "rounded_rect",
                 "zone_id": "zone_2",
-                "source_ref": "REPLACE_WITH_SOURCE_SECTION_OR_PAGE",
+                "source_ref": "",
             },
         ],
         "edges": [
@@ -546,7 +547,7 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
                 "target": "n2",
                 "relation_type": "activation",
                 "label": "activates",
-                "source_ref": "REPLACE_WITH_SOURCE_SECTION_OR_PAGE",
+                "source_ref": "",
             },
             {
                 "id": "e2",
@@ -554,7 +555,7 @@ def build_draft_skeleton(report: Dict[str, Any]) -> Dict[str, Any]:
                 "target": "n3",
                 "relation_type": "flow",
                 "label": "produces",
-                "source_ref": "REPLACE_WITH_SOURCE_SECTION_OR_PAGE",
+                "source_ref": "",
             },
         ],
     })
@@ -655,7 +656,7 @@ def inspect_workspace(
         if fp.name in ("case.json", "task.md"):
             continue
         if ext == ".pdf":
-            pdf_info = extract_pdf_pages(fp)
+            pdf_info = extract_pdf_pages(fp, max_pages=100)
             if pdf_info["status"] == "ok":
                 idx_lines = []
                 full_text_parts = []
