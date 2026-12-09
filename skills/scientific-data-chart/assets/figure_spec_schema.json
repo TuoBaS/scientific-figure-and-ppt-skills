@@ -65,7 +65,8 @@
             "enum": [
               "line", "bar", "grouped_bar", "stacked_bar",
               "scatter", "parity", "box", "violin",
-              "heatmap", "pie", "donut", "dual_axis", "dot_error"
+              "heatmap", "pie", "donut", "dual_axis", "dot_error",
+              "volcano", "roc", "forest", "slope", "step", "area"
             ]
           },
           "data_file": { "type": "string" },
@@ -78,6 +79,16 @@
           "yerr_col": { "type": "string" },
           "group_col": { "type": "string" },
           "label_col": { "type": "string" },
+          "ci_low_col": { "type": "string" },
+          "ci_high_col": { "type": "string" },
+          "id_col": { "type": "string" },
+          "censor_col": { "type": "string" },
+          "fc_threshold": { "type": "number", "default": 1.0 },
+          "p_threshold": { "type": "number", "default": 0.05 },
+          "y_is_pvalue": { "type": "boolean", "default": false },
+          "top_n_labels": { "type": "integer", "default": 8 },
+          "null_value": { "type": "number" },
+          "stacked": { "type": "boolean" },
           "aggregate": {
             "type": "string",
             "enum": ["none", "mean_sd", "mean_sem", "mean_ci95", "median_iqr"],

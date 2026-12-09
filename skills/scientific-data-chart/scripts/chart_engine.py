@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import textwrap
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -399,6 +400,7 @@ def render_chart_figure(
         columns: List[str],
         row_indices: List[int],
         raw_values: List[float],
+        transform: str = "",
     ) -> None:
         rec = {
             "element_id": element_id,
@@ -417,6 +419,8 @@ def render_chart_figure(
             "row_indices": row_indices,
             "raw_values": raw_values,
         }
+        if transform:
+            rec["transform"] = transform
         mapping_elements.append(rec)
         by_source_row.setdefault(tbl["filename"], {})
         for r_idx in row_indices:
@@ -581,7 +585,10 @@ def render_chart_figure(
         agg = p.get("aggregate", "none")
 
         # Validate referenced columns exist
-        for req_col in [c for c in [x_col, y_col, group_col, yerr_col, p.get("y2_col")] + list(y_cols) if c]:
+        for req_col in [c for c in [
+            x_col, y_col, group_col, yerr_col, p.get("y2_col"),
+            p.get("ci_low_col"), p.get("ci_high_col"), p.get("censor_col"), p.get("id_col"),
+        ] + list(y_cols) if c]:
             if req_col not in tbl["columns"]:
                 raise ValueError(f"Column '{req_col}' not found in '{tbl['filename']}'. Available: {tbl['columns']}")
 
@@ -1156,11 +1163,324 @@ def render_chart_figure(
                 ax.text(0, 0, f"Total\n{sum(vals):.3g}", ha="center", va="center", fontsize=preset["axis_label_size"], fontweight="bold")
             legend_labels = list(lbls)
 
+        # ---- 9. VOLCANO PLOT ----
+        elif ctype == "volcano":
+            fc_thr = float(p.get("fc_threshold", 1.0))
+            p_thr = float(p.get("p_threshold", 0.05))
+            neg_log_p_thr = -math.log10(max(p_thr, 1e-300))
+            y_is_pval = bool(p.get("y_is_pvalue", False))
+            if not y_is_pval and any(k in y_col.lower() for k in ("pval", "p_val", "p-val", "padj", "fdr", "qval")) and "log" not in y_col.lower():
+                y_is_pval = True
+            lbl_col = p.get("label_col") or (tbl["categorical_columns"][0] if tbl["categorical_columns"] else None)
+            top_n = int(p.get("top_n_labels", 8))
+
+            up_pts, down_pts, ns_pts = [], [], []
+            for r_i, r in enumerate(rows):
+                xv = parse_float(r.get(x_col))
+                yv_raw = parse_float(r.get(y_col))
+                if xv is None or yv_raw is None:
+                    continue
+                if y_is_pval:
+                    if yv_raw <= 0:
+                        continue
+                    yv = -math.log10(max(yv_raw, 1e-300))
+                    tf_tag = "neg_log10"
+                else:
+                    yv = yv_raw
+                    tf_tag = ""
+                gene_lbl = str(r.get(lbl_col, "")).strip() if lbl_col else ""
+                rec_pt = (xv, yv, yv_raw, int(r.get("_row_index", -1)), gene_lbl, tf_tag)
+                if yv >= neg_log_p_thr and xv >= fc_thr:
+                    up_pts.append(rec_pt)
+                elif yv >= neg_log_p_thr and xv <= -fc_thr:
+                    down_pts.append(rec_pt)
+                else:
+                    ns_pts.append(rec_pt)
+
+            buckets_v = [
+                (f"Up (n={len(up_pts)})", up_pts, "#D55E00", 0.85, 24),
+                (f"Down (n={len(down_pts)})", down_pts, "#0072B2", 0.85, 24),
+                (f"NS (n={len(ns_pts)})", ns_pts, "#94A3B8", 0.55, 16),
+            ]
+            for s_idx, (s_lbl, pts, col_v, alp, sz) in enumerate(buckets_v):
+                if not pts:
+                    continue
+                series_plotted.append(s_lbl)
+                sc = ax.scatter([pt[0] for pt in pts], [pt[1] for pt in pts], s=sz, color=col_v, alpha=alp, edgecolors="none", label=s_lbl, zorder=3 if s_idx < 2 else 2)
+                sc.set_gid(f"el_p{p_idx}_s{s_idx}_volcano")
+                for ei, (xv, yv, yv_raw, rid, glbl, tf_tag) in enumerate(pts):
+                    register_element(
+                        f"el_p{p_idx}_s{s_idx}_i{ei}", p["panel_id"], s_lbl, s_idx, glbl or xv,
+                        yv, None, "", 1, tbl, [x_col, y_col], [rid], [yv_raw], transform=tf_tag,
+                    )
+
+            ax.axvline(fc_thr, color="#475569", linestyle="--", linewidth=0.9, zorder=1.5)
+            ax.axvline(-fc_thr, color="#475569", linestyle="--", linewidth=0.9, zorder=1.5)
+            ax.axhline(neg_log_p_thr, color="#475569", linestyle="--", linewidth=0.9, zorder=1.5)
+
+            ax.margins(x=0.15, y=0.10)
+            x_all_v = [pt[0] for pt in up_pts + down_pts + ns_pts]
+            x_min_v, x_max_v = (min(x_all_v), max(x_all_v)) if x_all_v else (-2.0, 2.0)
+            x_span_v = max(x_max_v - x_min_v, 1.0)
+            # Label top significant hits (inward-facing near edges so labels never collide with y-axis)
+            sig_ranked = sorted(up_pts + down_pts, key=lambda pt: (pt[1] * abs(pt[0])), reverse=True)
+            labeled_cnt = 0
+            for idx_l, (xv, yv, _, _, glbl, _) in enumerate(sig_ranked):
+                if not glbl or labeled_cnt >= top_n:
+                    continue
+                near_left = (xv - x_min_v) < 0.16 * x_span_v
+                near_right = (x_max_v - xv) < 0.16 * x_span_v
+                if near_left:
+                    dx_off, ha_lbl = 6, "left"
+                elif near_right:
+                    dx_off, ha_lbl = -6, "right"
+                else:
+                    dx_off, ha_lbl = (5, "left") if xv >= 0 else (-5, "right")
+                dy_off = 4 if (labeled_cnt % 2 == 0) else -8
+                ax.annotate(
+                    glbl, (xv, yv), xytext=(dx_off, dy_off), textcoords="offset points",
+                    ha=ha_lbl, va="center",
+                    fontsize=max(preset["annotation_size"] - 0.6, 6.4), fontweight="bold", color="#111827",
+                    arrowprops=dict(arrowstyle="-", color="#64748B", lw=0.6, alpha=0.7), zorder=6,
+                )
+                labeled_cnt += 1
+            if y_is_pval and not p.get("y_label"):
+                y_label_text = f"-log10({y_col})"
+
+        # ---- 10. ROC CURVE ----
+        elif ctype == "roc":
+            groups_roc: List[Tuple[str, List[Dict[str, Any]]]] = []
+            if group_col:
+                g_ord: List[str] = []
+                for r in rows:
+                    gv = str(r.get(group_col, "")).strip()
+                    if gv and gv not in g_ord:
+                        g_ord.append(gv)
+                for gv in g_ord:
+                    groups_roc.append((gv, [r for r in rows if str(r.get(group_col, "")).strip() == gv]))
+            else:
+                groups_roc.append((p.get("series_label") or y_col, rows))
+
+            for s_idx, (s_name, s_rows) in enumerate(groups_roc):
+                pts_r = []
+                for r in s_rows:
+                    fpr = parse_float(r.get(x_col))
+                    tpr = parse_float(r.get(y_col))
+                    if fpr is not None and tpr is not None:
+                        pts_r.append((fpr, tpr, int(r.get("_row_index", -1))))
+                pts_r.sort(key=lambda t: (t[0], t[1]))
+                if not pts_r:
+                    continue
+                fprs = [t[0] for t in pts_r]
+                tprs = [t[1] for t in pts_r]
+                # Exact pure-Python trapezoidal AUC
+                auc_val = 0.0
+                for k in range(len(fprs) - 1):
+                    auc_val += (fprs[k + 1] - fprs[k]) * (tprs[k + 1] + tprs[k]) * 0.5
+                lbl_roc = f"{s_name} (AUC = {auc_val:.3f})"
+                series_plotted.append(lbl_roc)
+                col = colors[s_idx % len(colors)]
+                ls = linestyles[s_idx % len(linestyles)] if len(groups_roc) > 4 else "-"
+                ln, = ax.plot(fprs, tprs, color=col, linestyle=ls, linewidth=preset["line_width"] + 0.2, label=lbl_roc, zorder=3)
+                ln.set_gid(f"el_p{p_idx}_s{s_idx}_roc")
+                for ei, (fpr, tpr, rid) in enumerate(pts_r):
+                    register_element(f"el_p{p_idx}_s{s_idx}_i{ei}", p["panel_id"], lbl_roc, s_idx, fpr, tpr, None, "", 1, tbl, [x_col, y_col], [rid], [tpr])
+
+            ax.plot([0.0, 1.0], [0.0, 1.0], "--", color="#64748B", linewidth=1.0, label="Random (AUC = 0.50)", zorder=2)
+            auxiliary_legend_labels.append("Random (AUC = 0.50)")
+            ax.set_xlim(-0.02, 1.02)
+            ax.set_ylim(-0.02, 1.04)
+            if not p.get("legend_loc") or p.get("legend_loc") == "best":
+                p["legend_loc"] = "lower right"
+            if len(series_plotted) == 1:
+                handles, lbls_leg = ax.get_legend_handles_labels()
+                leg = ax.legend(handles, lbls_leg, loc=p.get("legend_loc", "lower right"), frameon=True, framealpha=0.88, edgecolor="#E2E8F0")
+                leg.set_gid(f"legend_p{p_idx}")
+                legend_labels = list(lbls_leg)
+
+        # ---- 11. FOREST PLOT ----
+        elif ctype == "forest":
+            ci_lo_col = p.get("ci_low_col")
+            ci_hi_col = p.get("ci_high_col")
+            null_val = float(p.get("null_value", 1.0 if re.search(r"\b(or|hr|rr|odds|hazard|ratio)\b", y_label_text, re.I) else 0.0))
+            entries_f = []
+            for r in rows:
+                lbl_f = str(r.get(x_col, "")).strip()
+                est = parse_float(r.get(y_col))
+                if not lbl_f or est is None:
+                    continue
+                lo_v = parse_float(r.get(ci_lo_col)) if ci_lo_col else None
+                hi_v = parse_float(r.get(ci_hi_col)) if ci_hi_col else None
+                if (lo_v is None or hi_v is None) and yerr_col:
+                    ev = parse_float(r.get(yerr_col))
+                    if ev is not None:
+                        lo_v, hi_v = est - ev, est + ev
+                entries_f.append((lbl_f, est, lo_v, hi_v, int(r.get("_row_index", -1))))
+
+            ys_f = np.arange(len(entries_f), dtype=float)
+            series_plotted.append(y_col)
+            ax.axvline(null_val, color="#64748B", linestyle="--", linewidth=1.0, zorder=1.5)
+            max_x_f = max([t[3] if t[3] is not None else t[1] for t in entries_f] + [null_val])
+            min_x_f = min([t[2] if t[2] is not None else t[1] for t in entries_f] + [null_val])
+            span_f = max(max_x_f - min_x_f, 0.5)
+
+            for ei, (lbl_f, est, lo_v, hi_v, rid) in enumerate(entries_f):
+                eid = f"el_p{p_idx}_s0_i{ei}"
+                col = colors[ei % len(colors)] if p.get("color_by_category") else colors[0]
+                if lo_v is not None and hi_v is not None:
+                    has_error_bars = True
+                    error_kinds_seen.add(p.get("error_type") or "95% CI")
+                    ax.errorbar(
+                        est, ys_f[ei], xerr=[[max(est - lo_v, 0.0)], [max(hi_v - est, 0.0)]],
+                        fmt="D", color=col, ecolor="#1E293B", elinewidth=1.2, capsize=3.0,
+                        markersize=preset["marker_size"], zorder=4,
+                    )
+                    if p.get("show_values", True):
+                        ax.text(max_x_f + span_f * 0.06, ys_f[ei], f"{est:.2f} [{lo_v:.2f}, {hi_v:.2f}]",
+                                va="center", ha="left", fontsize=max(preset["annotation_size"] - 0.5, 6.5), color="#1E293B")
+                else:
+                    pt = ax.scatter(est, ys_f[ei], marker="D", color=col, s=36, zorder=4)
+                    pt.set_gid(eid)
+                err_half = ((hi_v - lo_v) / 2.0) if (lo_v is not None and hi_v is not None) else None
+                register_element(eid, p["panel_id"], y_col, 0, lbl_f, est, err_half, p.get("error_type") or "95% CI", 1, tbl,
+                                 [c for c in [x_col, y_col, ci_lo_col, ci_hi_col, yerr_col] if c], [rid], [est])
+            ax.set_yticks(ys_f)
+            ax.set_yticklabels([_wrap_tick_label(t[0], 24) for t in entries_f])
+            ax.invert_yaxis()
+            if p.get("show_values", True) and not p.get("xlim"):
+                ax.set_xlim(min_x_f - span_f * 0.08, max_x_f + span_f * 0.52)
+            ax.grid(axis="x", linestyle="--", alpha=preset["grid_alpha"], linewidth=0.6)
+            ax.grid(axis="y", visible=False)
+
+        # ---- 12. PAIRED SLOPEGRAPH ----
+        elif ctype == "slope":
+            id_col = p.get("id_col") or group_col
+            x_levels: List[str] = []
+            for r in rows:
+                xv = str(r.get(x_col, "")).strip()
+                if xv and xv not in x_levels:
+                    x_levels.append(xv)
+            x_pos_map = {lv: float(i) for i, lv in enumerate(x_levels)}
+            subjects: Dict[str, List[Tuple[str, float, int]]] = {}
+            for r in rows:
+                sid = str(r.get(id_col, f"row_{r.get('_row_index')}")).strip() if id_col else f"row_{r.get('_row_index')}"
+                xv = str(r.get(x_col, "")).strip()
+                yv = parse_float(r.get(y_col))
+                if xv in x_pos_map and yv is not None:
+                    subjects.setdefault(sid, []).append((xv, yv, int(r.get("_row_index", -1))))
+
+            series_plotted.append(y_col)
+            for s_idx, (sid, pts_s) in enumerate(subjects.items()):
+                pts_s.sort(key=lambda t: x_pos_map[t[0]])
+                xs_s = [x_pos_map[t[0]] for t in pts_s]
+                ys_s = [t[1] for t in pts_s]
+                col = colors[1] if (len(ys_s) >= 2 and ys_s[-1] < ys_s[0]) else colors[0]
+                ln, = ax.plot(xs_s, ys_s, color=col, marker="o", linewidth=1.2, alpha=0.72, markersize=4.5, zorder=3)
+                ln.set_gid(f"el_p{p_idx}_s{s_idx}_slope")
+                for ei, (xv, yv, rid) in enumerate(pts_s):
+                    register_element(f"el_p{p_idx}_s{s_idx}_i{ei}", p["panel_id"], sid, s_idx, xv, yv, None, "", 1, tbl, [x_col, y_col], [rid], [yv])
+            ax.set_xticks(list(x_pos_map.values()))
+            ax.set_xticklabels([_wrap_tick_label(lv) for lv in x_levels])
+            ax.set_xlim(-0.35, max(len(x_levels) - 1, 1) + 0.35)
+
+        # ---- 13. STEP / KAPLAN-MEIER / CDF ----
+        elif ctype == "step":
+            censor_col = p.get("censor_col")
+            groups_st: List[Tuple[str, List[Dict[str, Any]]]] = []
+            if group_col:
+                g_ord = []
+                for r in rows:
+                    gv = str(r.get(group_col, "")).strip()
+                    if gv and gv not in g_ord:
+                        g_ord.append(gv)
+                for gv in g_ord:
+                    groups_st.append((gv, [r for r in rows if str(r.get(group_col, "")).strip() == gv]))
+            else:
+                groups_st.append((y_col, rows))
+
+            for s_idx, (s_name, s_rows) in enumerate(groups_st):
+                pts_k = []
+                for r in s_rows:
+                    xv = parse_float(r.get(x_col))
+                    yv = parse_float(r.get(y_col))
+                    if xv is None or yv is None:
+                        continue
+                    err_v = parse_float(r.get(yerr_col)) if yerr_col else None
+                    cens = str(r.get(censor_col, "")).strip().lower() in {"1", "true", "yes", "censored"} if censor_col else False
+                    pts_k.append((xv, yv, err_v, cens, int(r.get("_row_index", -1))))
+                pts_k.sort(key=lambda t: t[0])
+                if not pts_k:
+                    continue
+                series_plotted.append(s_name)
+                col = colors[s_idx % len(colors)]
+                xs_k = [t[0] for t in pts_k]
+                ys_k = [t[1] for t in pts_k]
+                st_ln, = ax.step(xs_k, ys_k, where="post", color=col, linewidth=preset["line_width"] + 0.15, label=s_name, zorder=3)
+                st_ln.set_gid(f"el_p{p_idx}_s{s_idx}_step")
+                if any(t[2] is not None and t[2] > 0 for t in pts_k):
+                    has_error_bars = True
+                    error_kinds_seen.add(p.get("error_type") or "95% CI")
+                    lo_k = [y - (t[2] or 0.0) for y, t in zip(ys_k, pts_k)]
+                    hi_k = [y + (t[2] or 0.0) for y, t in zip(ys_k, pts_k)]
+                    ax.fill_between(xs_k, lo_k, hi_k, step="post", color=col, alpha=0.16, linewidth=0, zorder=2)
+                c_pts = [(t[0], t[1]) for t in pts_k if t[3]]
+                if c_pts:
+                    ax.scatter([c[0] for c in c_pts], [c[1] for c in c_pts], marker="+", s=34, color=col, linewidth=1.2, zorder=4)
+                for ei, (xv, yv, ev, _, rid) in enumerate(pts_k):
+                    register_element(f"el_p{p_idx}_s{s_idx}_i{ei}", p["panel_id"], s_name, s_idx, xv, yv, ev, p.get("error_type", ""), 1, tbl,
+                                     [c for c in [x_col, y_col, group_col, yerr_col] if c], [rid], [yv])
+
+        # ---- 14. AREA / STACKED AREA ----
+        elif ctype == "area":
+            is_x_num = x_col in tbl["numeric_columns"]
+            series_a: List[Tuple[str, List[Dict[str, Any]], str]] = []
+            if group_col:
+                g_ord = []
+                for r in rows:
+                    gv = str(r.get(group_col, "")).strip()
+                    if gv and gv not in g_ord:
+                        g_ord.append(gv)
+                for gv in g_ord:
+                    series_a.append((gv, [r for r in rows if str(r.get(group_col, "")).strip() == gv], y_col))
+            elif y_cols:
+                for yc in y_cols:
+                    series_a.append((yc, rows, yc))
+            else:
+                series_a.append((y_col, rows, y_col))
+
+            stacked = bool(p.get("stacked", len(series_a) > 1))
+            base_y = None
+            for s_idx, (s_name, s_rows, sy_col) in enumerate(series_a):
+                entries_a = _aggregate_series(s_rows, x_col, sy_col, None, agg, is_x_num)
+                if not entries_a:
+                    continue
+                series_plotted.append(s_name)
+                xs_a = [float(e["x"]) if is_x_num else float(i) for i, e in enumerate(entries_a)]
+                ys_a = np.array([float(e["y"]) for e in entries_a], dtype=float)
+                col = colors[s_idx % len(colors)]
+                if stacked:
+                    if base_y is None or len(base_y) != len(ys_a):
+                        base_y = np.zeros_like(ys_a)
+                    top_y = base_y + ys_a
+                    poly = ax.fill_between(xs_a, base_y, top_y, color=col, alpha=0.65, label=s_name, zorder=2 + s_idx * 0.1)
+                    ax.plot(xs_a, top_y, color=col, linewidth=1.0, zorder=3)
+                    base_y = top_y
+                else:
+                    poly = ax.fill_between(xs_a, 0.0, ys_a, color=col, alpha=0.35, label=s_name, zorder=2)
+                    ax.plot(xs_a, ys_a, color=col, linewidth=preset["line_width"], zorder=3)
+                poly.set_gid(f"el_p{p_idx}_s{s_idx}_area")
+                for ei, ent in enumerate(entries_a):
+                    register_element(f"el_p{p_idx}_s{s_idx}_i{ei}", p["panel_id"], s_name, s_idx, ent["x"], ent["y"], None, "", ent["n"], tbl, [x_col, sy_col], ent["row_indices"], ent["raw_values"])
+            if not is_x_num and series_a:
+                first_ents = _aggregate_series(series_a[0][1], x_col, series_a[0][2], None, agg, False)
+                ax.set_xticks(list(range(len(first_ents))))
+                ax.set_xticklabels([_wrap_tick_label(str(e["x"])) for e in first_ents], rotation=p.get("x_tick_rotation", 0))
+
         else:
             raise ValueError(f"Unsupported chart_type: '{ctype}'")
 
         # Common axes labels, scales, limits, reference lines, annotations, legend
-        if ctype == "dot_error":
+        if ctype in {"dot_error", "forest"}:
             ax.set_xlabel(y_label_text)
             ax.set_ylabel(x_label_text)
         elif ctype not in {"pie", "donut"}:

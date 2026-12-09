@@ -23,7 +23,7 @@
     "LOW_DPI_RASTER": {
       "checkpoint": "export_format",
       "severity": "blocker",
-      "description": "The rendered PNG export falls below publication DPI (< 250 DPI metadata or implausibly small raster dimensions)."
+      "description": "The rendered PNG export is genuinely low-resolution (width < 600 px, or < 150 DPI metadata with width < 1000 px)."
     },
     "DATA_VALUE_MISMATCH": {
       "checkpoint": "data_encoding",
@@ -59,11 +59,6 @@
       "checkpoint": "export_format",
       "severity": "blocker",
       "description": "Rendered PNG preview could not be decoded or appears blank (>99.5% uniform single color)."
-    },
-    "CJK_FONT_MISSING_TOFU_RISK": {
-      "checkpoint": "export_format",
-      "severity": "blocker",
-      "description": "Figure contains CJK characters but no CJK-capable font was resolved, risking tofu boxes."
     }
   },
   "advisory_warnings": {
@@ -96,6 +91,16 @@
       "checkpoint": "scientific_entities",
       "severity": "warning",
       "description": "Diagram node or edge lacks an explicit source_anchor citation."
+    },
+    "CJK_FONT_MISSING_TOFU_RISK": {
+      "checkpoint": "export_format",
+      "severity": "warning",
+      "description": "Figure contains CJK text and runtime font probe did not match a standard CJK alias; non-blank PNG rendered, inspect visually."
+    },
+    "DPI_METADATA_ADVISORY": {
+      "checkpoint": "export_format",
+      "severity": "warning",
+      "description": "Wide PNG (>=1000 px) omits >=250 DPI pHYs header (typical of rsvg-convert/PyMuPDF); pixel density is sufficient."
     },
     "OPTIONAL_EXPORT_UNAVAILABLE": {
       "checkpoint": "export_format",

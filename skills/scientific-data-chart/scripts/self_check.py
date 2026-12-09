@@ -50,10 +50,16 @@ def check_packaging() -> Tuple[bool, List[str]]:
     if total_bytes > 2 * 1024 * 1024:
         issues.append(f"Total size {total_bytes} bytes exceeds 2 MB limit")
 
-    # Verify required root files and SKILL.md YAML frontmatter
-    for req in ("SKILL.md", "README.md", "SUBMISSION.md"):
+    # Verify required root files, GITHUB_URL.txt, and SKILL.md YAML frontmatter
+    for req in ("SKILL.md", "README.md", "SUBMISSION.md", "GITHUB_URL.txt"):
         if not (SKILL_ROOT / req).exists():
             issues.append(f"Missing required root file: {req}")
+
+    gh_file = SKILL_ROOT / "GITHUB_URL.txt"
+    if gh_file.exists():
+        first_line = gh_file.read_text(encoding="utf-8").strip().splitlines()[0].strip() if gh_file.read_text(encoding="utf-8").strip() else ""
+        if not first_line.startswith("https://github.com/"):
+            issues.append(f"GITHUB_URL.txt first line must be a valid https://github.com/ URL (got: {first_line!r})")
 
     skill_md = SKILL_ROOT / "SKILL.md"
     if skill_md.exists():

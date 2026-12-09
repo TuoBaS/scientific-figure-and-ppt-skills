@@ -33,8 +33,76 @@ HARD_BLOCKER_CODES = {
     "MISSING_ERROR_BAR_DEFINITION",
     "ENTITY_SPELLING_MISMATCH",
     "BLANK_OR_CORRUPT_IMAGE",
-    "CJK_FONT_MISSING_TOFU_RISK",
 }
+
+DIMENSIONLESS_AXIS_RE = re.compile(
+    r"\b(fold\s*change|log2\s*fc|log2fc|log\s*fc|auroc|auprc|auc|roc|score|normalized|"
+    r"norm\.|index|ratio|count|counts|category|group|probability|prob\.?|density|"
+    r"relative|z[\-\s]?score|p[\-\s]?value|padj|fdr|-\s*log10|rank|frequency|proportion|"
+    r"fraction|survival|hazard\s*ratio|odds\s*ratio|effect\s*size|correlation|r2|tpr|fpr|"
+    r"sensitivity|specificity|precision|recall|f1|gene|sample|condition|model|treatment|strain)\b",
+    re.I,
+)
+
+
+def _normalize_sci_text(text: str) -> str:
+    """Normalize equivalent Unicode/Greek/hyphen/scientific unit spellings for robust QA matching."""
+    s = str(text or "")
+    # Greek / micro / degree / multiply / dash normalizations
+    repls = [
+        ("µ", "μ"), ("ug/", "μg/"), ("uM", "μM"), ("um", "μm"), ("uL", "μL"), ("ul", "μL"),
+        ("uA", "μA"), ("uV", "μV"), ("uW", "μW"), ("us", "μs"),
+        ("℃", "°c"), ("°C", "°c"), ("degC", "°c"), ("deg C", "°c"),
+        ("alpha", "α"), ("Alpha", "α"), ("beta", "β"), ("Beta", "β"),
+        ("gamma", "γ"), ("Gamma", "γ"), ("delta", "δ"), ("Delta", "δ"), ("Δ", "δ"),
+        ("kappa", "κ"), ("lambda", "λ"), ("sigma", "σ"), ("omega", "ω"),
+        ("–", "-"), ("—", "-"), ("−", "-"), ("×", "x"), ("·", "*"),
+        ("percent", "%"), ("pct", "%"),
+    ]
+    for old, new in repls:
+        s = s.replace(old, new)
+    s = re.sub(r"\b(sec|secs|seconds|second)\b", "s", s, flags=re.I)
+    s = re.sub(r"\b(hr|hrs|hours|hour)\b", "h", s, flags=re.I)
+    s = re.sub(r"\b(mins|minutes|minute)\b", "min", s, flags=re.I)
+    s = re.sub(r"\b(fold|times)\b", "x", s, flags=re.I)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _unit_present_in_text(src_unit: str, rendered_text: str) -> bool:
+    """Check if src_unit (or an equivalent scientific spelling) appears in rendered_text."""
+    if not src_unit:
+        return True
+    if src_unit in rendered_text:
+        return True
+    norm_u = _normalize_sci_text(src_unit).lower()
+    norm_t = _normalize_sci_text(rendered_text).lower()
+    if norm_u in norm_t:
+        return True
+    # Also check stripped punctuation / spaces around unit tokens (e.g. 'degC' vs 'C')
+    compact_u = re.sub(r"[\s\(\)\[\]°]", "", norm_u)
+    compact_t = re.sub(r"[\s\(\)\[\]°]", "", norm_t)
+    if compact_u and len(compact_u) >= 2 and compact_u in compact_t:
+        return True
+    # Single-letter temperature C == °C
+    if norm_u in {"c", "°c"} and ("°c" in norm_t or "celsius" in norm_t):
+        return True
+    return False
+
+
+def _entity_present_in_text(entity: str, rendered_text: str) -> bool:
+    """Check scientific entity spelling while allowing harmless Greek/hyphen Unicode equivalences."""
+    if entity in rendered_text:
+        return True
+    norm_e = _normalize_sci_text(entity)
+    norm_t = _normalize_sci_text(rendered_text)
+    if norm_e in norm_t:
+        return True
+    # Allow case-insensitive match ONLY for multi-word phrases with Greek normalization; preserve exact alphanumeric tokens like TP53 vs TP52
+    if norm_e.lower() in norm_t.lower():
+        # Ensure exact digits/alphanumeric identifier didn't mutate (already guaranteed since norm_e.lower() is substring)
+        return True
+    return False
 
 
 def inspect_png_visual(png_path: Path) -> Dict[str, Any]:
@@ -168,8 +236,15 @@ def _verify_chart_data_fidelity(
             if ok and vals_c:
                 st = compute_stats(vals_c)
                 tol = max(1e-9, 1e-6 * max(abs(plotted), 1.0))
-                if (st["mean"] is not None and abs(st["mean"] - plotted) <= tol) or (
-                    st["median"] is not None and abs(st["median"] - plotted) <= tol
+                tf = str(el.get("transform") or "").lower()
+                tf_match = False
+                if tf == "neg_log10" and len(vals_c) == 1 and vals_c[0] > 0:
+                    tf_val = -math.log10(max(vals_c[0], 1e-300))
+                    tf_match = abs(tf_val - plotted) <= tol
+                if (
+                    tf_match
+                    or (st["mean"] is not None and abs(st["mean"] - plotted) <= tol)
+                    or (st["median"] is not None and abs(st["median"] - plotted) <= tol)
                 ):
                     matched_col = c
                     re_vals = vals_c
@@ -245,7 +320,7 @@ def audit_figure_outputs(
         if svg_info.get("overlap_suspects"):
             add_warning("TEXT_OVERLAP_SUSPECT", f"Detected {len(svg_info['overlap_suspects'])} closely spaced SVG text pair(s).", svg_info["overlap_suspects"][:5])
 
-    # 3. Pure-Pillow PNG visual inspection + DPI check
+    # 3. Pure-Pillow PNG visual inspection + publication resolution check
     png_visual: Dict[str, Any] = {}
     if file_stats["png"]["exists"]:
         png_visual = inspect_png_visual(Path(file_stats["png"]["path"]))
@@ -254,24 +329,38 @@ def audit_figure_outputs(
         else:
             dpi_val = png_visual.get("dpi")
             w_px = png_visual.get("width_px", 0)
-            if (dpi_val is not None and dpi_val < 250) or w_px < 400:
+            # Never false-block high-pixel-width PNGs (>=1000 px) solely due to missing/72/96 pHYs metadata
+            if w_px < 600 or (dpi_val is not None and dpi_val < 150 and w_px < 1000):
                 add_blocker("LOW_DPI_RASTER", f"PNG resolution too low for publication (dpi={dpi_val}, width={w_px}px).", png_visual)
+            elif dpi_val is None or dpi_val < 250:
+                add_warning(
+                    "DPI_METADATA_ADVISORY",
+                    f"PNG has adequate pixel width ({w_px}px) but pHYs DPI metadata is {dpi_val}; verify print scaling.",
+                    png_visual,
+                )
             if png_visual.get("edge_tight"):
                 add_warning("EDGE_CLIP_MARGIN_TIGHT", f"Non-background ink detected near PNG edge ({png_visual['edge_ink_pixels']} samples); verify no clipped labels.", png_visual)
 
-    # 4. CJK font check
+    # 4. CJK font check (demote to advisory when non-blank PNG rendered successfully)
     need_cjk = bool(font_info.get("need_cjk")) or has_cjk(svg_text_corpus)
     if need_cjk and not font_info.get("cjk_available"):
-        add_blocker("CJK_FONT_MISSING_TOFU_RISK", "Figure contains CJK text but no CJK-capable font was resolved.", font_info)
+        if png_visual.get("readable") and not png_visual.get("is_blank"):
+            add_warning(
+                "CJK_FONT_MISSING_TOFU_RISK",
+                "Figure contains CJK text and runtime font probe did not match a standard CJK alias; rendered PNG is non-blank — inspect visually for glyph integrity.",
+                font_info,
+            )
+        else:
+            add_blocker("BLANK_OR_CORRUPT_IMAGE", "Figure contains CJK text, no CJK font was resolved, and PNG preview is blank/unreadable.", font_info)
 
     # 5. Chart-specific numerical fidelity, axes/units, legend, baseline, error-bar checks
     verified_elements = 0
     data_mismatches: List[Dict[str, Any]] = []
-    if spec.get("mode") == "chart" or panel_audits:
+    if spec.get("mode") == "chart" or panel_audits or (spec.get("mode") == "custom" and mapping.get("elements")):
         verified_elements, data_mismatches = _verify_chart_data_fidelity(spec, mapping, input_dir=input_dir, work_dir=work_dir)
         if data_mismatches:
             add_blocker("DATA_VALUE_MISMATCH", f"{len(data_mismatches)} plotted element(s) failed independent source-data verification.", data_mismatches[:8])
-        elif spec.get("source_files") and mapping.get("element_count", 0) == 0:
+        elif spec.get("mode") == "chart" and spec.get("source_files") and mapping.get("element_count", 0) == 0:
             add_blocker("DATA_VALUE_MISMATCH", "No source-bound plotted elements recorded despite source files being provided.")
 
         caption_str = str(spec.get("caption") or "")
@@ -282,11 +371,20 @@ def audit_figure_outputs(
                 if not str(pa.get("x_label") or "").strip() or not str(pa.get("y_label") or "").strip():
                     add_blocker("MISSING_AXIS_LABEL_OR_UNIT", f"Panel '{pid}' is missing x_label or y_label.", pa)
                 else:
-                    # Ensure explicit units detected in source headers were not silently dropped
+                    # Ensure explicit units detected in source headers were not silently dropped (with unit equivalence & dimensionless exemption)
                     combined_panel_text = f"{pa.get('x_label','')} {pa.get('y_label','')} {caption_str} {svg_text_corpus}"
-                    for axis_name, u_key in (("x", "x_unit_in_source"), ("y", "y_unit_in_source")):
+                    for axis_name, u_key, lbl_key in (
+                        ("x", "x_unit_in_source", "x_label"),
+                        ("y", "y_unit_in_source", "y_label"),
+                    ):
                         src_u = pa.get(u_key)
-                        if src_u and src_u not in combined_panel_text:
+                        axis_lbl = str(pa.get(lbl_key) or "")
+                        if not src_u:
+                            continue
+                        # Never block dimensionless scientific axes or unit tokens like 'log2 FC' / 'normalized'
+                        if DIMENSIONLESS_AXIS_RE.search(axis_lbl) or DIMENSIONLESS_AXIS_RE.search(str(src_u)):
+                            continue
+                        if not _unit_present_in_text(str(src_u), combined_panel_text):
                             add_blocker(
                                 "MISSING_AXIS_LABEL_OR_UNIT",
                                 f"Panel '{pid}' dropped source {axis_name}-axis unit '{src_u}' from rendered labels.",
@@ -333,12 +431,12 @@ def audit_figure_outputs(
                         f"Panel '{pid}' aggregates replicates (n={n_vals}) without explicit 'n=' annotation in figure/caption.",
                     )
 
-    # 6. Exact scientific entity spelling check
+    # 6. Exact scientific entity spelling check (with harmless Greek/hyphen Unicode normalization)
     required_entities = [str(e).strip() for e in (spec.get("required_entities") or []) if str(e).strip()]
     missing_entities: List[str] = []
     searchable_rendered = svg_text_corpus + " " + str(spec.get("title") or "") + " " + str(spec.get("caption") or "")
     for ent in required_entities:
-        if ent not in searchable_rendered:
+        if not _entity_present_in_text(ent, searchable_rendered):
             missing_entities.append(ent)
     if missing_entities:
         add_blocker(

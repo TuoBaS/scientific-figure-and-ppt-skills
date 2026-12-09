@@ -151,3 +151,42 @@ python -B /skills/weekly-skill/scripts/run_pipeline.py \
   "qa_checks": {"passed": true, "hard_blocker_count": 0, "warning_count": 0}
 }
 ```
+
+---
+
+## Example 4: Path B Custom Bespoke Matplotlib + `--audit-existing`
+
+Use Path B when a case requires specialized plotting (e.g., contour fields, inset zooms, custom composite panels) outside Path A's 19 declarative chart types.
+
+### Illustrative Custom Script (`/app/output/plot_reproduce.py`)
+```python
+import sys
+from pathlib import Path
+sys.path.insert(0, "/skills/weekly-skill/scripts")
+import matplotlib.pyplot as plt
+import sci_style
+
+ctx = sci_style.apply_journal_style(journal="nature", palette="okabe_ito", need_cjk=False)
+fig, ax = plt.subplots(figsize=(5.2, 3.6))
+ax.plot([0, 1, 2, 3], [1.0, 2.4, 3.9, 5.1], marker="o", color=ctx["colors"][0], label="Measured")
+sci_style.despine(ax)
+ax.set_xlabel("Time (h)")
+ax.set_ylabel("Concentration (μg/mL)")
+ax.set_title("Custom Bespoke Response Curve")
+ax.legend(frameon=False)
+
+sci_style.save_publication_figure(fig, "/app/output", "figure_main", dpi=300)
+sci_style.write_source_mapping("/app/output", ["/input/data.csv"], elements=[])
+```
+
+### Audit & Package Command
+```bash
+python -B /skills/weekly-skill/scripts/run_pipeline.py --audit-existing \
+  --svg /app/output/figure_main.svg --pdf /app/output/figure_main.pdf \
+  --png /app/output/figure_main.png --script /app/output/plot_reproduce.py \
+  --mapping /app/output/source_data_mapping.json \
+  --title "Custom Bespoke Response Curve" \
+  --required-entities "Measured" \
+  --input-dir /input --work-dir /app/work --output-dir /app/output
+```
+
