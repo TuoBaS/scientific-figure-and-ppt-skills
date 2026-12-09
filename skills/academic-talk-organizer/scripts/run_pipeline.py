@@ -55,6 +55,7 @@ def main() -> int:
     ap.add_argument("--starting-deck", type=str, default=None, help="Optional starting_deck.pptx (auto-discovered from inspection_report.json)")
     ap.add_argument("--pptx-name", type=str, default="presentation.pptx", help="Filename for output .pptx under out-dir")
     ap.add_argument("--no-pptx", action="store_true", help="Skip .pptx creation (structured deliverables only)")
+    ap.add_argument("--audit-existing", type=str, default=None, help="Path B escape hatch: audit/render/package an already-built bespoke .pptx without overwriting it")
     ap.add_argument("--existing-pdf", type=str, default=None, help="Optional pre-rendered PDF path")
     ap.add_argument("--extra-result-fields", type=str, default=None, help="Optional JSON path or inline JSON object to merge into result.json")
     args = ap.parse_args()
@@ -86,15 +87,19 @@ def main() -> int:
         if not starting_deck_path and isinstance(insp.get("starting_deck"), dict) and insp["starting_deck"].get("status") == "ok":
             starting_deck_path = insp["starting_deck"].get("path")
 
-    # Standard deliverable paths
-    pptx_path = None if args.no_pptx else str(out_dir / args.pptx_name)
-    pdf_path = str(out_dir / Path(args.pptx_name).with_suffix(".pdf").name)
+    # Standard deliverable paths (Path B --audit-existing preserves a bespoke pre-built .pptx!)
+    audit_existing_path = str(Path(args.audit_existing)) if args.audit_existing else None
+    skip_pptx_build = bool(args.no_pptx or audit_existing_path)
+    pptx_path = audit_existing_path if audit_existing_path else (None if args.no_pptx else str(out_dir / args.pptx_name))
+    pdf_stem = Path(pptx_path).stem if pptx_path else Path(args.pptx_name).stem
+    pdf_path = str(out_dir / f"{pdf_stem}.pdf")
     preview_dir = str(out_dir / "previews")
     ev_json = str(out_dir / "evidence_map.json")
     ev_md = str(out_dir / "evidence_map.md")
     gold_json = str(out_dir / "page_gold_standard.json")
     gold_md = str(out_dir / "page_gold_standard.md")
     org_md = str(out_dir / "talk_organization.md")
+    triage_md = str(out_dir / "cut_keep_rationale.md")
     script_md = str(out_dir / "speaker_script.md")
     qa_md = str(out_dir / "qa_prep.md")
     qa_json = str(out_dir / "qa_report.json")
@@ -113,7 +118,7 @@ def main() -> int:
         print(p_val.stderr or p_val.stdout, file=sys.stderr)
         return p_val.returncode
 
-    # 2. Build all deliverables (PPTX + evidence_map + page_gold_standard + org + script + qa_prep)
+    # 2. Build all deliverables (PPTX unless --no-pptx/--audit-existing + evidence_map + page_gold_standard + org + triage + script + qa_prep)
     b_args = [
         "--plan", args.plan,
         "--out-evidence-json", ev_json,
@@ -121,17 +126,18 @@ def main() -> int:
         "--out-gold-json", gold_json,
         "--out-gold-md", gold_md,
         "--out-org-md", org_md,
+        "--out-triage-md", triage_md,
         "--out-script-md", script_md,
         "--out-qa-md", qa_md,
         "--out-manifest", build_manifest_json,
     ]
-    if args.no_pptx:
+    if skip_pptx_build:
         b_args.append("--no-pptx")
     elif pptx_path:
         b_args.extend(["--out-pptx", pptx_path])
-    if starting_deck_path and Path(starting_deck_path).exists():
+    if not skip_pptx_build and starting_deck_path and Path(starting_deck_path).exists():
         b_args.extend(["--starting-deck", starting_deck_path])
-    if template_path and Path(template_path).exists():
+    if not skip_pptx_build and template_path and Path(template_path).exists():
         b_args.extend(["--template", template_path])
     if assets_path:
         b_args.extend(["--assets-manifest", str(assets_path)])
@@ -140,7 +146,7 @@ def main() -> int:
         print(p_bld.stderr or p_bld.stdout, file=sys.stderr)
         return p_bld.returncode
 
-    # 3. Render PDF/PNG, run 12-point QA & assemble result.json
+    # 3. Render PDF/PNG, run 12-point + PDF parity QA & assemble result.json
     r_args = [
         "--plan", args.plan,
         "--evidence-map", ev_json,
@@ -148,6 +154,7 @@ def main() -> int:
         "--gold-json", gold_json,
         "--gold-md", gold_md,
         "--org-md", org_md,
+        "--triage-md", triage_md,
         "--script-md", script_md,
         "--qa-md", qa_md,
         "--build-manifest", build_manifest_json,

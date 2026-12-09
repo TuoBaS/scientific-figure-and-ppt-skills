@@ -220,6 +220,20 @@
             ]
           },
           "allocated_seconds": { "type": "number", "minimum": 0 },
+          "kpis": {
+            "type": "array",
+            "maxItems": 4,
+            "description": "Optional 2-4 headline quantitative KPI stat cards rendered above main content.",
+            "items": {
+              "type": "object",
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string" },
+                "label": { "type": "string" },
+                "delta": { "type": "string" }
+              }
+            }
+          },
           "bullets": {
             "type": "array",
             "items": {

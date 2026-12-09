@@ -52,6 +52,7 @@ def run_self_check(out_dir: Path, case_json: Optional[Path] = None) -> Dict[str,
         "page_gold_standard.json",
         "page_gold_standard.md",
         "talk_organization.md",
+        "cut_keep_rationale.md",
         "speaker_script.md",
         "qa_prep.md",
     ]

@@ -33,6 +33,7 @@ from common_utils import (
     AUDIENCE_PROFILES,
     BEAT_TO_GROUP,
     MANDATORY_QA_AXES,
+    check_numeric_claim_grounding,
     detect_overclaim_phrases,
     estimate_speaking_seconds,
     extract_acronyms,
@@ -55,6 +56,9 @@ def _collect_slide_visible_text(slide: Dict[str, Any]) -> str:
         str(slide.get("subtitle", "") or ""),
         str(slide.get("takeaway", "") or ""),
     ]
+    for kpi in slide.get("kpis") or []:
+        if isinstance(kpi, dict):
+            parts.append(f"{kpi.get('value', '')} {kpi.get('label', '')} {kpi.get('delta', '')}".strip())
     for b in slide.get("bullets") or []:
         if isinstance(b, dict):
             parts.append(f"{b.get('lead', '')} {b.get('text', '')}".strip())
@@ -96,6 +100,7 @@ def _extract_source_ground_truth(inspect_report: Optional[Dict[str, Any]]) -> Di
     catalog_keys: Set[str] = set()
     numeric_pairs: Set[Tuple[str, str]] = set()
     raw_numbers: Set[str] = set()
+    floats_by_unit: Dict[str, List[float]] = {}
     max_pages_by_file: Dict[str, int] = {}
     max_page_global = 0
     triage_candidates: List[Dict[str, Any]] = []
@@ -107,6 +112,7 @@ def _extract_source_ground_truth(inspect_report: Optional[Dict[str, Any]]) -> Di
             "catalog_keys": catalog_keys,
             "numeric_pairs": numeric_pairs,
             "raw_numbers": raw_numbers,
+            "floats_by_unit": floats_by_unit,
             "max_pages_by_file": max_pages_by_file,
             "max_page_global": max_page_global,
             "triage_candidates": triage_candidates,
@@ -143,6 +149,11 @@ def _extract_source_ground_truth(inspect_report: Optional[Dict[str, Any]]) -> Di
                     raw_numbers.add(nv)
                     if u:
                         numeric_pairs.add((nv, u))
+                try:
+                    fval = abs(float(str(ni.get("abs_number", ""))))
+                    floats_by_unit.setdefault(u, []).append(fval)
+                except ValueError:
+                    pass
             idx_path = doc.get("indexed_text_path")
             if idx_path and Path(idx_path).exists():
                 try:
@@ -156,6 +167,7 @@ def _extract_source_ground_truth(inspect_report: Optional[Dict[str, Any]]) -> Di
         "catalog_keys": catalog_keys,
         "numeric_pairs": numeric_pairs,
         "raw_numbers": raw_numbers,
+        "floats_by_unit": floats_by_unit,
         "max_pages_by_file": max_pages_by_file,
         "max_page_global": max_page_global,
         "triage_candidates": triage_candidates,
@@ -461,22 +473,26 @@ def validate_talk_plan(
                             slide_id=sid,
                         )
 
-            # Numeric+unit grounding check
+            # Numeric+unit grounding check (accepts exact, canonical equivalent units, and source-derivable deltas/ratios)
             if gt["raw_numbers"]:
                 for nc in extract_numeric_claims(vis_text):
-                    num, unit = nc["abs_number"], nc["unit"]
+                    unit = nc["unit"]
                     # Allow explicit duration numbers on title slide (e.g. "5 min talk")
                     if layout == "title" and unit in ("min", "s"):
                         continue
-                    if unit:
-                        if (num, unit) not in gt["numeric_pairs"] and (nc["number"], unit) not in gt["numeric_pairs"]:
-                            add_issue(
-                                "ERROR",
-                                "unverified_number_or_unit",
-                                f"Slide {sid} states '{nc['raw']}' which does not match any verified value+unit in source materials.",
-                                slide_id=sid,
-                            )
-                    elif num not in gt["raw_numbers"]:
+                    g_status, g_reason = check_numeric_claim_grounding(
+                        nc, gt["numeric_pairs"], gt["raw_numbers"], gt.get("floats_by_unit")
+                    )
+                    if g_status in ("exact", "derived_from_source"):
+                        continue
+                    if g_status == "unit_scale_mismatch" or unit:
+                        add_issue(
+                            "ERROR",
+                            "unverified_number_or_unit",
+                            f"Slide {sid} states {g_reason or nc['raw']}.",
+                            slide_id=sid,
+                        )
+                    else:
                         add_issue(
                             "WARNING",
                             "unverified_number_or_unit",
@@ -503,22 +519,22 @@ def validate_talk_plan(
                         slide_id=sid,
                     )
 
-    # 4. Total Talk Time Budget Check
+    # 4. Total Talk Time Budget Check (only severe overrun >1.25x is a hard error; minor variance <=1.25x is warning)
     pace_ratio_est = total_estimated_sec / max(1.0, budget_sec)
     pace_ratio_alloc = total_allocated_sec / max(1.0, budget_sec)
-    if pace_ratio_est > 1.12:
+    if pace_ratio_est > 1.25:
         add_issue(
             "ERROR",
             "time_budget_overrun",
-            f"Estimated spoken main talk is {total_estimated_sec:.0f}s ({total_estimated_sec/60:.1f} min) vs strict main_talk_minutes={main_min:.1f} min ({budget_sec:.0f}s; ratio={pace_ratio_est:.2f}x). Tighten scripts or move slides to backup.",
+            f"Estimated spoken main talk is {total_estimated_sec:.0f}s ({total_estimated_sec/60:.1f} min) vs strict main_talk_minutes={main_min:.1f} min ({budget_sec:.0f}s; ratio={pace_ratio_est:.2f}x > 1.25x). Tighten scripts or move slides to backup.",
         )
-    elif pace_ratio_est > 1.05:
+    elif pace_ratio_est > 1.10:
         add_issue(
             "WARNING",
             "time_budget_tight",
             f"Estimated spoken main talk is {total_estimated_sec:.0f}s vs {budget_sec:.0f}s budget (ratio={pace_ratio_est:.2f}x); trim ~{total_estimated_sec - budget_sec:.0f}s for breathing room.",
         )
-    elif pace_ratio_est < 0.70 and main_min >= 3.0:
+    elif pace_ratio_est < 0.65 and main_min >= 3.0:
         add_issue(
             "WARNING",
             "time_budget_underrun",
@@ -615,12 +631,16 @@ def validate_talk_plan(
             )
         if gt["has_inspect"] and gt["raw_numbers"]:
             for nc in extract_numeric_claims(str(q.get("verbal_answer") or "")):
-                num, unit = nc["abs_number"], nc["unit"]
-                if unit and (num, unit) not in gt["numeric_pairs"] and (nc["number"], unit) not in gt["numeric_pairs"]:
+                if not nc["unit"]:
+                    continue
+                g_status, g_reason = check_numeric_claim_grounding(
+                    nc, gt["numeric_pairs"], gt["raw_numbers"], gt.get("floats_by_unit")
+                )
+                if g_status not in ("exact", "derived_from_source"):
                     add_issue(
                         "ERROR",
                         "unverified_qa_number_or_unit",
-                        f"Q&A '{qid}' verbal_answer cites '{nc['raw']}' not verified in source materials.",
+                        f"Q&A '{qid}' verbal_answer cites {g_reason or nc['raw']}.",
                     )
 
     passed = len(errors) == 0

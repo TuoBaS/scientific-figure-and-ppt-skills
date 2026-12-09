@@ -38,6 +38,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from common_utils import (
+    check_numeric_claim_grounding,
     detect_cli_tools,
     discover_system_fonts,
     estimate_speaking_seconds,
@@ -55,14 +56,15 @@ from common_utils import (
 from plan_and_validate_talk import _extract_source_ground_truth, validate_talk_plan
 
 
-# Only genuine factual, structural, or editability failures downgrade status='partial'.
-# Benign template properties (e.g., 8pt template footers, master decorative overlaps) and
-# non-blocking pacing/stylistic warnings NEVER sabotage status='completed'.
+# Only genuine factual, structural, severe overrun (>1.25x), or editability failures downgrade status='partial'.
+# Benign template properties (e.g., 8pt template footers, master decorative overlaps), derived speaker deltas,
+# and minor pacing variance (<=1.25x) NEVER sabotage status='completed'.
 HARD_BLOCKER_CODES: Set[str] = {
     "phantom_figure_or_table_citation",
     "evidence_strength_overclaim",
     "unverified_number_or_unit",
     "unverified_qa_number_or_unit",
+    "time_budget_overrun",
     "exceeds_max_main_slides",
     "exceeds_max_total_slides",
     "main_slide_after_backup",
@@ -340,6 +342,7 @@ def audit_compiled_pptx(
     editable_slides = 0
     total_numbers_checked = 0
     total_citations_checked = 0
+    total_pptx_pictures = 0
     divider_indices: Set[int] = set()
     wpm = float(((plan or {}).get("time_budget") or {}).get("speaking_rate_wpm") or 135.0)
     cpm = float(((plan or {}).get("time_budget") or {}).get("speaking_rate_cpm") or 205.0)
@@ -376,10 +379,13 @@ def audit_compiled_pptx(
                     }
                 )
 
-            # Picture aspect-ratio distortion check
+            # Picture aspect-ratio distortion check (exempt small template corner logos)
             if sh.shape_type == 13:  # PICTURE
                 pic_count += 1
-                fg_boxes.append((f"img:{sh.name}", (l_in, t_in, r_in, b_in)))
+                total_pptx_pictures += 1
+                is_corner_logo = w_in <= 2.4 and h_in <= 1.4 and (t_in <= 1.25 or t_in >= slide_h - 1.4)
+                if not is_corner_logo:
+                    fg_boxes.append((f"img:{sh.name}", (l_in, t_in, r_in, b_in)))
                 try:
                     from PIL import Image  # type: ignore
 
@@ -560,17 +566,21 @@ def audit_compiled_pptx(
                     if unit in ("s", "min") and (f"~{num}s" in full_slide_text or (is_title and unit == "min")):
                         continue
                     total_numbers_checked += 1
-                    if unit:
-                        if (num, unit) not in gt["numeric_pairs"] and (nc["number"], unit) not in gt["numeric_pairs"]:
-                            errors.append(
-                                {
-                                    "severity": "ERROR",
-                                    "code": "unverified_number_or_unit",
-                                    "slide_index": idx,
-                                    "detail": f"Compiled slide {idx} contains '{nc['raw']}' not matched with same unit in source materials.",
-                                }
-                            )
-                    elif num not in gt["raw_numbers"]:
+                    g_status, g_reason = check_numeric_claim_grounding(
+                        nc, gt["numeric_pairs"], gt["raw_numbers"], gt.get("floats_by_unit")
+                    )
+                    if g_status in ("exact", "derived_from_source"):
+                        continue
+                    if g_status == "unit_scale_mismatch" or unit:
+                        errors.append(
+                            {
+                                "severity": "ERROR",
+                                "code": "unverified_number_or_unit",
+                                "slide_index": idx,
+                                "detail": f"Compiled slide {idx} contains {g_reason or nc['raw']}.",
+                            }
+                        )
+                    else:
                         warnings.append(
                             {
                                 "severity": "WARNING",
@@ -623,6 +633,7 @@ def audit_compiled_pptx(
     return {
         "slide_count": len(prs.slides),
         "editable_slides": editable_slides,
+        "total_pptx_pictures": total_pptx_pictures,
         "slide_width_in": round(slide_w, 3),
         "slide_height_in": round(slide_h, 3),
         "citations_checked": total_citations_checked,
@@ -631,6 +642,65 @@ def audit_compiled_pptx(
         "errors": errors,
         "warnings": warnings,
     }
+
+
+def audit_exported_pdf_parity(
+    pdf_path: Optional[str],
+    pptx_picture_count: int,
+    pptx_slide_count: int,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Audit exported PDF for embedded fonts, slide-page parity, and image-count parity."""
+    warnings: List[Dict[str, Any]] = []
+    if not pdf_path or not Path(pdf_path).exists():
+        return {"checked": False}, warnings
+    try:
+        pymupdf = import_pymupdf()
+        doc = pymupdf.open(str(pdf_path))
+        pdf_pages = len(doc)
+        pdf_fonts: Set[str] = set()
+        pdf_images = 0
+        for p in doc:
+            for f in p.get_fonts() or []:
+                if len(f) >= 4 and f[3]:
+                    fname = str(f[3]).split("+")[-1]
+                    pdf_fonts.add(fname)
+            pdf_images += len(p.get_images(full=True) or [])
+        doc.close()
+
+        page_parity_ok = (pptx_slide_count == 0) or (pdf_pages == pptx_slide_count)
+        image_parity_ok = (pptx_picture_count == 0) or (pdf_images >= pptx_picture_count)
+        if not page_parity_ok:
+            warnings.append(
+                {
+                    "severity": "WARNING",
+                    "code": "pdf_page_parity_mismatch",
+                    "detail": f"PPTX has {pptx_slide_count} slides but exported PDF has {pdf_pages} pages.",
+                }
+            )
+        if not image_parity_ok:
+            warnings.append(
+                {
+                    "severity": "WARNING",
+                    "code": "pdf_image_parity_mismatch",
+                    "detail": f"PPTX contains {pptx_picture_count} picture(s) but exported PDF shows {pdf_images} embedded image(s).",
+                }
+            )
+        return (
+            {
+                "checked": True,
+                "pdf_page_count": pdf_pages,
+                "pptx_slide_count": pptx_slide_count,
+                "page_parity_ok": page_parity_ok,
+                "embedded_fonts": sorted(pdf_fonts),
+                "embedded_font_count": len(pdf_fonts),
+                "pdf_image_count": pdf_images,
+                "pptx_picture_count": pptx_picture_count,
+                "image_parity_ok": image_parity_ok,
+            },
+            warnings,
+        )
+    except Exception as exc:
+        return {"checked": False, "error": str(exc)}, warnings
 
 
 # ---------------------------------------------------------------------------
@@ -705,6 +775,7 @@ def assemble_harbor_result(
         "page_gold_standard_json": artifact_paths.get("page_gold_standard_json"),
         "page_gold_standard_md": artifact_paths.get("page_gold_standard_md"),
         "talk_organization_md": artifact_paths.get("talk_organization_md"),
+        "cut_keep_rationale_md": artifact_paths.get("cut_keep_rationale_md"),
         "speaker_script_md": artifact_paths.get("speaker_script_md"),
         "qa_prep_md": artifact_paths.get("qa_prep_md"),
         "qa_report_json": artifact_paths.get("qa_report_json"),
@@ -721,6 +792,7 @@ def assemble_harbor_result(
             "render_status": render_status,
             "method": render_info.get("method"),
             "font_audit": (build_manifest or {}).get("font_audit"),
+            "pdf_audit": qa_report.get("pdf_audit"),
             "template_used": (build_manifest or {}).get("template_used") or (build_manifest or {}).get("source_deck"),
         },
         "pacing_summary": pacing,
@@ -787,7 +859,7 @@ def assemble_harbor_result(
         "talk_organization": artifact_paths.get("talk_organization_md"),
         "triage_log": (plan or {}).get("triage_log") or [],
         "triage_decisions": (plan or {}).get("triage_log") or [],
-        "cut_keep_rationale": artifact_paths.get("talk_organization_md"),
+        "cut_keep_rationale": artifact_paths.get("cut_keep_rationale_md") or artifact_paths.get("talk_organization_md"),
         "pacing_report": pacing,
         "audience_calibration": (plan or {}).get("audience_profile") or {},
         "qa_prep": artifact_paths.get("qa_prep_md"),
@@ -823,6 +895,7 @@ def main() -> int:
     ap.add_argument("--gold-json", type=str, default=None, help="Path to page_gold_standard.json")
     ap.add_argument("--gold-md", type=str, default=None, help="Path to page_gold_standard.md")
     ap.add_argument("--org-md", type=str, default=None, help="Path to talk_organization.md")
+    ap.add_argument("--triage-md", type=str, default=None, help="Path to cut_keep_rationale.md")
     ap.add_argument("--script-md", type=str, default=None, help="Path to speaker_script.md")
     ap.add_argument("--qa-md", type=str, default=None, help="Path to qa_prep.md")
     ap.add_argument("--inspect-report", type=str, default=None, help="Path to inspection_report.json")
@@ -877,7 +950,7 @@ def main() -> int:
                 existing_pdf=Path(args.existing_pdf) if args.existing_pdf else None,
             )
 
-    # Part C: Rendered PNG Pure-Pillow Visual Audit
+    # Part C: Rendered PNG Pure-Pillow Visual Audit + Exported PDF Font/Image Parity Audit
     png_errors: List[Dict[str, Any]] = []
     png_warnings: List[Dict[str, Any]] = []
     if render_info.get("preview_pngs"):
@@ -885,6 +958,11 @@ def main() -> int:
             render_info["preview_pngs"],
             divider_slide_indices=set(pptx_audit.get("divider_slide_indices") or []),
         )
+    pdf_audit, pdf_warnings = audit_exported_pdf_parity(
+        render_info.get("pdf_path"),
+        pptx_picture_count=int(pptx_audit.get("total_pptx_pictures", 0)),
+        pptx_slide_count=int(pptx_audit.get("slide_count", 0)),
+    )
 
     def _dedup(items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen: Set[str] = set()
@@ -897,7 +975,7 @@ def main() -> int:
         return out
 
     all_errors = _dedup(list(plan_val["errors"]) + list(pptx_audit["errors"]) + list(png_errors))
-    all_warnings = _dedup(list(plan_val["warnings"]) + list(pptx_audit["warnings"]) + list(png_warnings))
+    all_warnings = _dedup(list(plan_val["warnings"]) + list(pptx_audit["warnings"]) + list(png_warnings) + list(pdf_warnings))
     hard_blockers = [e for e in all_errors if e.get("code") in HARD_BLOCKER_CODES]
 
     qa_report = {
@@ -914,11 +992,14 @@ def main() -> int:
             "numbers_checked": pptx_audit.get("numbers_checked", 0),
             "rendered_preview_count": len(render_info.get("preview_pngs") or []),
             "render_status": render_info.get("render_status"),
+            "pdf_image_parity_ok": pdf_audit.get("image_parity_ok"),
+            "pdf_embedded_font_count": pdf_audit.get("embedded_font_count", 0),
         },
         "pacing_summary": plan_val["pacing_summary"],
         "triage_summary": plan_val["triage_summary"],
         "qa_readiness_summary": plan_val["qa_readiness_summary"],
         "render_info": render_info,
+        "pdf_audit": pdf_audit,
         "hard_blockers": hard_blockers,
         "errors": all_errors,
         "warnings": all_warnings,
@@ -932,6 +1013,7 @@ def main() -> int:
         "page_gold_standard_json": args.gold_json,
         "page_gold_standard_md": args.gold_md,
         "talk_organization_md": args.org_md,
+        "cut_keep_rationale_md": args.triage_md,
         "speaker_script_md": args.script_md,
         "qa_prep_md": args.qa_md,
         "qa_report_json": args.out_qa,

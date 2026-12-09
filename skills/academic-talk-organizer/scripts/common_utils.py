@@ -725,7 +725,8 @@ def extract_citations(text: str) -> List[Dict[str, str]]:
 
 _UNIT_ALT = (
     r"mA/cm²|mA/cm2|mA\s*cm⁻²|mA\s*cm-2|mV/dec|kcal/mol|kJ/mol|W/mK|mAh/g|"
-    r"TFLOPs|GFLOPs|FLOPs|params|days|fold|mmol|μmol|umol|hrs|min|fps|FPS|"
+    r"μg/mL|ug/mL|μg/L|ug/L|mg/mL|mg/L|ng/mL|deg\s*C|degC|"
+    r"TFLOPs|GFLOPs|FLOPs|params|days|-fold|fold|mmol|μmol|umol|msec|mins|hrs|min|sec|fps|FPS|"
     r"kPa|MPa|GPa|Pa|Torr|bar|atm|meV|keV|MeV|GeV|eV|GHz|MHz|kHz|Hz|bps|pp|"
     r"ms|μs|us|ns|ps|fs|nm|μm|um|mm|cm|km|mg|kg|μg|ug|ng|mol|mM|μM|uM|"
     r"kJ|MJ|mW|kW|mV|μV|uV|mA|ohm|KB|MB|GB|TB|S/cm|F/g|°C|℃|%|Å|Ω|×|倍|"
@@ -747,13 +748,21 @@ UNIT_CANONICAL_MAP: Dict[str, str] = {
     "×": "x",
     "倍": "x",
     "fold": "x",
+    "-fold": "x",
     "℃": "°C",
+    "degC": "°C",
+    "deg C": "°C",
     "um": "μm",
     "us": "μs",
+    "msec": "ms",
+    "sec": "s",
+    "mins": "min",
     "uv": "μV",
     "uV": "μV",
     "uM": "μM",
     "ug": "μg",
+    "ug/mL": "μg/mL",
+    "ug/L": "μg/L",
     "umol": "μmol",
     "mA/cm2": "mA/cm²",
     "mA cm-2": "mA/cm²",
@@ -762,6 +771,76 @@ UNIT_CANONICAL_MAP: Dict[str, str] = {
     "hrs": "h",
     "FPS": "fps",
 }
+
+UNIT_SCALE_FAMILIES: Dict[str, str] = {
+    "fs": "time", "ps": "time", "ns": "time", "μs": "time", "ms": "time", "s": "time", "min": "time", "h": "time", "d": "time",
+    "nm": "length", "μm": "length", "mm": "length", "cm": "length", "m": "length", "km": "length",
+    "ng": "mass", "μg": "mass", "mg": "mass", "g": "mass", "kg": "mass",
+    "μV": "voltage", "mV": "voltage", "V": "voltage",
+    "mA": "current", "A": "current",
+    "mW": "power", "W": "power", "kW": "power",
+    "meV": "energy", "eV": "energy", "keV": "energy", "MeV": "energy", "GeV": "energy",
+    "Pa": "pressure", "kPa": "pressure", "MPa": "pressure", "GPa": "pressure",
+    "Hz": "freq", "kHz": "freq", "MHz": "freq", "GHz": "freq",
+    "KB": "bytes", "MB": "bytes", "GB": "bytes", "TB": "bytes",
+    "ng/mL": "conc", "μg/mL": "conc", "mg/mL": "conc",
+}
+
+
+def check_numeric_claim_grounding(
+    nc: Dict[str, str],
+    source_numeric_pairs: Set[Tuple[str, str]],
+    source_raw_numbers: Set[str],
+    source_floats_by_unit: Optional[Dict[str, List[float]]] = None,
+) -> Tuple[str, Optional[str]]:
+    """Classify a numeric claim as 'exact', 'derived_from_source', 'unit_scale_mismatch', or 'unverified'."""
+    num = nc["abs_number"]
+    signed = nc["number"]
+    unit = nc["unit"]
+
+    # 1. Exact match (same number + same canonical unit, or unitless exact number)
+    if unit:
+        if (num, unit) in source_numeric_pairs or (signed, unit) in source_numeric_pairs:
+            return "exact", None
+    else:
+        if num in source_raw_numbers or signed in source_raw_numbers:
+            return "exact", None
+
+    # 2. Check for explicit unit-scale mismatch (e.g. 3.2 s when source has 3.2 ms)
+    if unit and unit in UNIT_SCALE_FAMILIES:
+        fam = UNIT_SCALE_FAMILIES[unit]
+        for (s_num, s_unit) in source_numeric_pairs:
+            if s_num in (num, signed) and s_unit != unit and UNIT_SCALE_FAMILIES.get(s_unit) == fam:
+                return "unit_scale_mismatch", f"'{nc['raw']}' uses unit '{unit}', while source reports '{s_num} {s_unit}'"
+
+    # 3. Check if legitimately derived arithmetic delta or ratio (e.g. +4.1 pp = 94.5% - 90.4%, or 1.5x = 4.2x / 2.8x)
+    if source_floats_by_unit and unit in ("pp", "%", "x"):
+        try:
+            val = abs(float(num))
+            # For pp / %, check pairwise differences among source '%' values
+            if unit in ("pp", "%"):
+                pct_vals = source_floats_by_unit.get("%", [])
+                for i in range(len(pct_vals)):
+                    for j in range(i + 1, len(pct_vals)):
+                        if abs(abs(pct_vals[i] - pct_vals[j]) - val) <= 0.12:
+                            return "derived_from_source", None
+                # Also allow exact complement (100 - a) if a is in source (e.g. 100 - 86.2 = 13.8%)
+                for a in pct_vals:
+                    if abs((100.0 - a) - val) <= 0.12:
+                        return "derived_from_source", None
+            # For x / fold ratios, check pairwise ratios among source 'x' or '%' or unitless values
+            if unit == "x":
+                for pool_u in ("x", "%", "ms", "s"):
+                    pool = source_floats_by_unit.get(pool_u, [])
+                    for i in range(len(pool)):
+                        for j in range(len(pool)):
+                            if i != j and pool[j] > 1e-6:
+                                if abs((pool[i] / pool[j]) - val) <= 0.08:
+                                    return "derived_from_source", None
+        except ValueError:
+            pass
+
+    return "unverified", f"'{nc['raw']}' not matched verbatim in source materials"
 
 
 def normalize_unit(unit: str) -> str:
@@ -1193,6 +1272,22 @@ def normalize_talk_plan(raw_plan: Dict[str, Any]) -> Dict[str, Any]:
         if alloc is None:
             alloc = s.get("duration_seconds") if s.get("duration_seconds") is not None else s.get("seconds")
         s["allocated_seconds"] = float(alloc) if alloc is not None else (0.0 if role == "backup_divider" else default_sec)
+
+        # Normalize KPIs shorthand (kpis / metrics / stats)
+        raw_kpis = s.get("kpis") if s.get("kpis") is not None else (s.get("metrics") or s.get("stats"))
+        if isinstance(raw_kpis, list):
+            nk = []
+            for k in raw_kpis[:4]:
+                if isinstance(k, dict) and (k.get("value") or k.get("label")):
+                    nk.append(
+                        {
+                            "value": str(k.get("value") or "").strip(),
+                            "label": str(k.get("label") or "").strip(),
+                            "delta": str(k.get("delta") or k.get("sub") or "").strip(),
+                        }
+                    )
+            if nk:
+                s["kpis"] = nk
 
         # Normalize bullets shorthand (accepts strings or {lead/title, text/content})
         if "bullets" in s and isinstance(s["bullets"], list):

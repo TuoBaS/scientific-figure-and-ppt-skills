@@ -1,7 +1,8 @@
 # Academic Talk Organizer Skill (`academic-talk-organizer`)
 
-- **Challenge**: Bohrium Playground Bohrium AI Product Challenge — `challenge-20870c35` (*学术汇报内容组织：按听众与时长组织学术汇报的 Skill*)
+- **Challenge**: Bohrium Playground — `challenge-20870c35` (*学术汇报内容组织：按听众与时长组织学术汇报的 Skill*)
 - **Author**: 咕咕嘎嘎
+- **Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/academic-talk-organizer
 - **Packaging**: Pure UTF-8 text Skill package (`<= 50` files, zero binaries, zero symlinks, zero external network calls, zero NumPy dependency).
 
 ---

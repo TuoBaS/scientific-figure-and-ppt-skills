@@ -2,7 +2,7 @@
 
 - **赛题 ID**：`challenge-20870c35`（学术汇报内容组织：按听众与时长组织学术汇报的 Skill）
 - **作者**：咕咕嘎嘎
-- **GitHub 公开链接**：*(发布至公开仓库后，请在提交目录根路径放置 `GITHUB_URL.txt`，第一行填入无需登录即可访问的公开作品 URL)*
+- **GitHub 公开链接**：https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/academic-talk-organizer（已同步写入提交目录根路径 `GITHUB_URL.txt` 第一行，无需登录即可直接访问）
 
 ---
 
@@ -35,15 +35,15 @@
   - 模板 `.pptx` 母版/版式/占位符/主题色/字体兼容性审计，以及已有初稿 `starting_deck.pptx` 的 7 类缺陷自动诊断。
 - `scripts/extract_figures.py`：高 DPI（`220–260 DPI`）图注引导裁剪与显式 `bbox_norm` 提取，纯 Pillow 自动裁切白边并标注 `asset_kind` 与 `attribution`。
 - `scripts/plan_and_validate_talk.py`（**核心创新：亚秒级预编译门禁**）：在真正编译与渲染 PPTX 前（`< 0.3s`）拦截 9 大类汇报组织错误：Schema 与主副页排序、双语语速超时/欠时、听众×叙事节拍占比失衡、跨学科未解释缩略语超标、泛化标题与**证据强度越界宣称**、取舍台账悬空引用、幻觉引用/数值单位偏差、复读备注以及 4 轴 Q&A 覆盖与口径一致性。
-- `scripts/build_talk_deliverables.py`：支持 **`create`** 与 **`edit`** 双模式，内置 **12 类 100% 原生可编辑 OOXML 学术版式**（含专属 Q&A 备用答辩卡 `qa_backup_card`），同步自动产出全套可核验产物：`evidence_map.json/.md`、**`page_gold_standard.json/.md`（页级金标准）**、`talk_organization.md`、`speaker_script.md` 与 `qa_prep.md`。
-- `scripts/render_and_audit.py`：隔离临时 profile 调用无头 LibreOffice 导出 `.pdf`/`.png` 预览，执行 **12 项自动化质检**（含纯 Pillow 零 NumPy 视觉检测）；严格区分**硬事实/结构阻塞项（`HARD_BLOCKER_CODES`）**与良性模板属性（如模板自带 7.5–8.5pt 页脚/页码、母版装饰元素），杜绝因模板样式误将 `status` 降级为 `partial`；完整支持全语义别名映射、`--extra-result-fields` 合并及未映射键 `[CONTRACT_GAP]` 显式告警，杜绝 `output_contract` 必填键返回 `null`。
-- `scripts/run_pipeline.py` 与 `scripts/self_check.py`：提供 **1 命令全链路编排**（校验 → 编译含页级金标准 → 渲染质检与 `result.json` 装配 → 独立自检），以及零外部依赖的独立交付复核工具 `self_check.py`。
+- `scripts/build_talk_deliverables.py`：支持 **`create`** 与 **`edit`** 双模式，内置 **12 类 100% 原生可编辑 OOXML 学术版式**（含专属 Q&A 备用答辩卡 `qa_backup_card`、2–4 栏 **KPI 量化指标条**、累计时间戳与证据强度角标、醒目 **`BACKUP B# — Q&A DEFENSE`** 备用页标识、模板角标 Logo 避让及双槽 `<a:latin>`+`<a:ea>` 字体 XML），同步自动产出全套可核验产物：`evidence_map.json/.md`、**`page_gold_standard.json/.md`（页级金标准）**、`talk_organization.md`、**`cut_keep_rationale.md`（独立取舍理由台账）**、`speaker_script.md` 与 `qa_prep.md`。
+- `scripts/render_and_audit.py`：隔离临时 profile 调用无头 LibreOffice 导出 `.pdf`/`.png` 预览，执行 **12 项自动化质检 + 导出 PDF 嵌字与图片一致度核查（`pdf_audit`）**；严格区分**硬事实/结构阻塞项（`HARD_BLOCKER_CODES`）**与良性模板属性（如模板自带 7.5–8.5pt 页脚/页码、母版装饰元素）、可由原文精确推导的演讲差值/比值以及轻微语速浮动（`<= 1.25x`），杜绝误将 `status` 降级为 `partial`；完整支持全语义别名映射、`--extra-result-fields` 合并及未映射键 `[CONTRACT_GAP]` 显式告警，杜绝 `output_contract` 必填键返回 `null`。
+- `scripts/run_pipeline.py` 与 `scripts/self_check.py`：提供 **1 命令全链路编排**（含 Path B **`--audit-existing`** 逃生通道，可在保留定制 `.pptx` 的同时输出全套证据映射/页级金标准/取舍台账/PDF 质检与零 `null` `result.json`），以及零外部依赖的独立交付复核工具 `self_check.py`。
 - `references/` 与 `examples/`：提供 `talk_plan.schema.json`、`evidence_map.schema.json`、听众×时长手册、叙事与版式规范、**可复用页级金标准模板（`talk_gold_standard_template.md`）**、异常处理手册及显式标注为示例的最小可运行范例。
 
 ### 2. 输入、输出与适用边界
 - **输入**：研究论文 PDF（数字版/扫描版）或 Markdown/纯文本研究笔记、可选 `.pptx` 模板或已有初稿 `starting_deck.pptx`、任务约束（`case.json` / `task.md`）。
-- **输出**：原生可编辑 `.pptx`（主报告页 + 可选 Q&A 备用页 + 内嵌结构化演讲备注）、`evidence_map.json/.md`、`page_gold_standard.json/.md`、`talk_organization.md`、`speaker_script.md`、`qa_prep.md`、渲染导出 `.pdf` 与逐页 `.png` 预览、`qa_report.json`、`result.json`（完整保留 `case_id`、`output_contract` 全部非空字段、`status`、`sources`、`uncertainty` 与 `change_records`）。
-- **边界与依赖**：全包 20 个纯 UTF-8 文本文件，零外网调用、零 NumPy 依赖；遇加密/损坏 PDF、缺失约束、矛盾约束或无 LibreOffice 环境均优雅降级并诚实披露 `uncertainty`。
+- **输出**：原生可编辑 `.pptx`（主报告页 + 可选 Q&A 备用页 + 内嵌结构化演讲备注）、`evidence_map.json/.md`、`page_gold_standard.json/.md`、`talk_organization.md`、`cut_keep_rationale.md`、`speaker_script.md`、`qa_prep.md`、渲染导出 `.pdf` 与逐页 `.png` 预览、`qa_report.json`、`result.json`（完整保留 `case_id`、`output_contract` 全部非空字段、`status`、`sources`、`uncertainty` 与 `change_records`）。
+- **边界与依赖**：全包 21 个纯 UTF-8 文本文件（含 `GITHUB_URL.txt`），零外网调用、零 NumPy 依赖；遇加密/损坏 PDF、缺失约束、矛盾约束或无 LibreOffice 环境均优雅降级并诚实披露 `uncertainty`。
 
 ---
 
@@ -60,10 +60,10 @@
 | 问答与备用页闭环 | 缺少追问预案或备用页混入主讲页数 | 主副页分离 + 4 轴 Q&A 防御库（绑定主/备用页、原文依据、一致口径与诚实边界声明） |
 | 改稿与导出可靠性 | 破坏母版、残留占位符、缺渲染器崩溃 | 支持 `edit` 模式输出 `change_records`、纯 Pillow 视觉质检与缺失渲染器诚实 `partial` 降级 |
 
-### 2. 本地 10 组全链路与边界回归测试实测记录（全部通过）
-在独立 `local_test/` 测试套件中对全部 8 个脚本执行端到端与异常回归验证，**10/10 组测试 100% 通过**：
+### 2. 本地 11 组全链路与边界回归测试实测记录（全部通过）
+在独立 `local_test/` 测试套件中对全部 8 个脚本执行端到端与异常回归验证，**11/11 组测试 100% 通过**：
 - **Test 0（最小示例端到端与 Schema 校验）**：`examples/illustrative_talk_plan.json` 与生成的 `evidence_map.json` 均 0 错误通过 JSON Schema 校验；12 项 QA **0 Error / 0 Warning**，预估语速拟合比 `0.829`，无 LibreOffice 环境下诚实返回 `render_status: "renderer_unavailable"` 与 `status: "partial"`。
-- **Test 1A（5 分钟跨学科快讲端到端 + 真实 PDF/PNG 渲染与视觉检查）**：自动从 5 页 PDF 提取 3 张高 DPI 标注图，套用定制模板生成 5 页主报告 + 1 分隔页 + 1 张 Q&A 备用卡，节拍占比精准贴合跨学科策略（Setup `28.6%` / Method `22.3%` / Evidence `23.1%` / Closing `25.9%`），语速拟合比 `0.829`；真实导出 PDF 并渲染 7 张 PNG 经纯 Pillow 视觉扫描及人工逐页审图确认排版清晰无重叠，**0 Error**，`output_contract` 10 项必填字段 100% 满足，`status: "completed"`。
+- **Test 1A（5 分钟跨学科快讲端到端 + KPI 指标条 + 真实 PDF/PNG 渲染与一致度核查）**：自动从 5 页 PDF 提取 3 张高 DPI 标注图，生成含 3 栏 KPI 指标条、累计时间戳角标与 `BACKUP B1 — Q&A DEFENSE` 备用卡的 7 页可编辑文稿及 `cut_keep_rationale.md`，真实导出 PDF 嵌字 4 种且 `image_parity_ok == true`，7 张 PNG 视觉审图清晰无重叠，**0 Error**，`status: "completed"`。
 - **Test 1B（同一篇论文 → 10 分钟学位答辩委员会对照测试）**：在完全相同的源论文 PDF 上切换听众与时长，主报告自动扩展为 9 页，证据节拍占比由 `23.1%` 提升至 `37.9%`，将完整 4 基线 `Table 1` 与 `Fig. 3` 消融实验提拔至主舞台，**0 Error**。
 - **Test 2（`edit` 模式外科手术式重构超载缺陷初稿）**：预检自动捕获 9 页超载初稿中全部 **7/7 类缺陷**；经 `edit` 模式执行 15 条 `change_records` 裁减至 5 页并修复全部缺陷，复检 **0 Error**。
 - **Test 3（中文 CJK 组会报告 + 非 PDF Markdown 研究笔记输入）**：直接解析中文 Markdown 笔记，自动识别 CJK 文本与字体，正确处理中文语速计时及 `4.2 倍 <-> 4.2x`、`24.0% <-> 24%` 精确等价核验，**0 Error / 0 Warning**。
@@ -71,4 +71,5 @@
 - **Test 5（异常与极端边界测试）**：加密/损坏/纯图像扫描 PDF 均安全识别无崩溃；无正文占位符的 4:3 极简模板与 2 分钟 3 页极限快讲 **0 Error** 通过；缺失约束与“2 分钟 12 页”矛盾约束均准确预警。
 - **Test 6（模板 8pt 页脚零误报验证）**：在成品每页注入 8.0pt 模板页脚文字并配合真实 PDF 渲染验证——`hard_blocker_count == 0`、`error_count == 0`、`status == "completed"`，证实良性模板页脚绝不会误触发 `partial` 降级。
 - **Test 7（26 字段 `output_contract` 语义映射、`--extra-result-fields` 与 `[CONTRACT_GAP]` 验证）**：25 项内置别名与自定义字段均非 `null` 填充，蓄意未映射键精准触发 `[CONTRACT_GAP]` 标准输出告警；补齐后实现零 `null`、零告警通过。
-- **Test 8（`--emit-skeleton` + 宽容简写 JSON + 1 命令 `run_pipeline.py` + `page_gold_standard` + `self_check.py`）**：预检骨架成功预填 5 页主线与 4 轴 Q&A 槽位；纯简写 JSON 经 1 命令编排自动生成 5 页 `page_gold_standard.json/.md` 及全套产物，`hard_blocker_count == 0`、`self_check_pass == true`、`status == "completed"`。
+- **Test 8（`--emit-skeleton` + 宽容简写 JSON + 1 命令 `run_pipeline.py` + `page_gold_standard` + `self_check.py`）**：预检骨架成功预填 5 页主线与 4 轴 Q&A 槽位；纯简写 JSON 经 1 命令编排自动生成 5 页 `page_gold_standard.json/.md`、`cut_keep_rationale.md` 及全套产物，`hard_blocker_count == 0`、`self_check_pass == true`、`status == "completed"`。
+- **Test 9（Path B `--audit-existing` 定制 `.pptx` 逃生通道 + 推导差值与等价单位校准）**：在完全不覆写定制 `.pptx` 前提下完成全套证据/金标准/取舍台账/PDF 一致度质检与零 `null` `result.json` 装配；验证合法推导差值（`+4.1 pp`、`-11.9 pp`、`1.5x`）与等价单位（`ug/mL == μg/mL`、`degC == °C`、`4.2-fold == 4.2x`）零误报，同时仍精准拦截量级错误（`10 mg/mL` vs `10 μg/mL`），`hard_blocker_count == 0`、`status == "completed"`。

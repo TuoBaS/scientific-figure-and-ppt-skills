@@ -97,6 +97,54 @@ def resolve_palette(prs: Any) -> Dict[str, str]:
     return pal
 
 
+# Module-level East Asian font resolved once per build for dual-slot <a:latin> + <a:ea> XML typography
+_EA_FONT_NAME: str = "Noto Sans CJK SC"
+
+
+def _apply_dual_font_xml(run: Any, latin_font: str, ea_font: Optional[str] = None) -> None:
+    """Write explicit <a:latin> and <a:ea> typeface attributes for rock-solid bilingual rendering."""
+    run.font.name = latin_font
+    ea = ea_font or _EA_FONT_NAME
+    try:
+        from pptx.oxml.xmlchemy import OxmlElement  # type: ignore
+        from pptx.oxml.ns import qn  # type: ignore
+
+        rPr = run._r.get_or_add_rPr()
+        for tag, face in (("a:latin", latin_font), ("a:ea", ea)):
+            existing = rPr.find(qn(tag))
+            if existing is not None:
+                existing.set("typeface", face)
+            else:
+                el = OxmlElement(tag)
+                el.set("typeface", face)
+                rPr.append(el)
+    except Exception:
+        pass
+
+
+def _inspect_slide_template_header(slide: Any, slide_w: float, slide_h: float) -> Dict[str, Any]:
+    """Detect corner logos on template master/layout so titles and pacing pills avoid overlapping logos."""
+    logo_boxes: List[Tuple[float, float, float, float]] = []
+    containers = [slide.slide_layout]
+    try:
+        containers.append(slide.slide_layout.slide_master)
+    except Exception:
+        pass
+    for cont in containers:
+        try:
+            for sh in cont.shapes:
+                if sh.shape_type == 13:  # PICTURE
+                    l_in = float(sh.left) / 914400.0
+                    t_in = float(sh.top) / 914400.0
+                    w_in = float(sh.width) / 914400.0
+                    h_in = float(sh.height) / 914400.0
+                    if w_in <= 2.8 and h_in <= 1.5 and (t_in <= 1.25 or t_in >= slide_h - 1.4):
+                        logo_boxes.append((l_in, t_in, l_in + w_in, t_in + h_in))
+        except Exception:
+            continue
+    return {"logo_boxes_in": logo_boxes}
+
+
 def _rgb(hex_str: str) -> Any:
     from pptx.dml.color import RGBColor  # type: ignore
 
@@ -223,7 +271,7 @@ def add_textbox(
         for rspec in runs:
             r = p.add_run()
             r.text = str(rspec.get("text", ""))
-            r.font.name = str(rspec.get("font_name", font_name))
+            _apply_dual_font_xml(r, str(rspec.get("font_name", font_name)))
             r.font.size = Pt(float(rspec.get("size_pt", default_size_pt)))
             r.font.bold = bool(rspec.get("bold", False))
             r.font.italic = bool(rspec.get("italic", False))
@@ -454,6 +502,42 @@ BEAT_DISPLAY = {
 }
 
 
+def render_kpi_strip(
+    slide: Any,
+    kpis: Sequence[Dict[str, Any]],
+    left_in: float,
+    top_in: float,
+    width_in: float,
+    height_in: float,
+    font_title: str,
+    font_body: str,
+    palette: Dict[str, str],
+) -> None:
+    """Render 2-4 crisp horizontal KPI callout cards with colored top accent borders."""
+    items = [k for k in kpis if isinstance(k, dict) and (k.get("value") or k.get("label"))][:4]
+    if not items:
+        return
+    gap = 0.20
+    n = len(items)
+    card_w = (width_in - gap * (n - 1)) / n
+    accents = [palette["primary"], palette["secondary"], palette["accent"], palette["primary"]]
+    for idx, kpi in enumerate(items):
+        cx = left_in + idx * (card_w + gap)
+        acc = accents[idx % len(accents)]
+        add_rect(slide, cx, top_in, card_w, height_in, fill_hex=palette["card_bg"], border_hex=palette["card_border"], rounded=True)
+        add_rect(slide, cx, top_in, card_w, 0.06, fill_hex=acc)
+        val_txt = str(kpi.get("value") or "").strip()
+        lbl_txt = str(kpi.get("label") or "").strip()
+        delta_txt = str(kpi.get("delta") or "").strip()
+        paras: List[Dict[str, Any]] = [
+            {"text": val_txt, "bold": True, "size_pt": 19.0 if len(val_txt) <= 14 else 15.5, "color": acc, "align": "center", "space_after_pt": 1.0},
+            {"text": lbl_txt, "bold": True, "size_pt": 10.5, "color": palette["text_dark"], "align": "center", "space_after_pt": 1.0},
+        ]
+        if delta_txt:
+            paras.append({"text": delta_txt, "size_pt": 9.5, "color": palette["text_muted"], "align": "center"})
+        add_textbox(slide, cx + 0.08, top_in + 0.08, card_w - 0.16, height_in - 0.12, paras, font_name=font_body, valign="middle", margin_in=0.02)
+
+
 def render_content_chrome(
     slide: Any,
     sl_spec: Dict[str, Any],
@@ -463,56 +547,96 @@ def render_content_chrome(
     font_body: str,
     palette: Dict[str, str],
     slide_num: int,
+    clock_window: str = "",
 ) -> Tuple[float, float, float, float]:
-    """Draw consistent academic header (beat pill + single-claim title + rule) & provenance footer.
+    """Draw academic header (eyebrow tag / backup pill + pacing indicator + single-claim title + hairline)
+    respecting template corner logo zones, plus provenance footer.
     Returns usable content rectangle (left, top, width, height) in inches.
     """
+    hdr_info = _inspect_slide_template_header(slide, slide_w, slide_h)
+    logo_boxes = hdr_info["logo_boxes_in"]
+
     margin_x = 0.50
-    top_bar_h = 0.07
-    # Top accent stripe
-    bar_color = palette["accent"] if sl_spec.get("slide_role") == "backup" else palette["primary"]
+    is_backup = sl_spec.get("slide_role") == "backup"
+    top_bar_h = 0.08 if is_backup else 0.07
+    bar_color = palette["accent"] if is_backup else palette["primary"]
     add_rect(slide, 0.0, 0.0, slide_w, top_bar_h, fill_hex=bar_color)
+
+    # Respect top-left / top-right corner logo exclusion zones if present on template master
+    title_left = margin_x
+    title_right = slide_w - margin_x
+    for (lx0, ly0, lx1, ly1) in logo_boxes:
+        if ly0 < 1.15:
+            if lx0 < slide_w * 0.35:
+                title_left = max(title_left, lx1 + 0.18)
+            elif lx1 > slide_w * 0.65:
+                title_right = min(title_right, lx0 - 0.18)
+    title_w = max(4.5, title_right - title_left)
 
     beat = str(sl_spec.get("narrative_beat") or "")
     sid = str(sl_spec.get("slide_id") or f"S{slide_num}")
-    beat_label = f"{sid}  |  {BEAT_DISPLAY.get(beat, beat.upper())}"
     ev_str = STRENGTH_BADGE_LABELS.get(str(sl_spec.get("evidence_strength") or ""), "")
     alloc_s = int(round(float(sl_spec.get("allocated_seconds") or 0)))
 
-    # Meta eyebrow row
-    eyebrow_top = 0.14
-    add_textbox(
-        slide,
-        margin_x,
-        eyebrow_top,
-        slide_w * 0.55,
-        0.24,
-        [{"text": beat_label, "bold": True, "size_pt": 10.0, "color": palette["secondary"]}],
-        font_name=font_body,
-        margin_in=0.0,
-    )
-
-    right_meta_parts = []
-    if ev_str and ev_str != "Framing":
-        right_meta_parts.append(f"Evidence: {ev_str}")
-    if alloc_s > 0 and sl_spec.get("slide_role") == "main":
-        right_meta_parts.append(f"~{alloc_s}s")
-    if right_meta_parts:
+    eyebrow_top = 0.13
+    if is_backup:
+        # Unmistakable visual Backup badge distinguishing Q&A Defense deck from Main Stage!
+        badge_label = f"BACKUP {sid}  —  Q&A DEFENSE"
+        bw = min(3.4, max(2.2, len(badge_label) * 0.095 + 0.30))
         add_textbox(
             slide,
-            slide_w - margin_x - 3.6,
+            title_left,
             eyebrow_top,
-            3.6,
-            0.24,
-            [{"text": "  •  ".join(right_meta_parts), "bold": True, "size_pt": 9.5, "color": palette["text_muted"], "align": "right"}],
+            bw,
+            0.26,
+            [{"text": badge_label, "bold": True, "size_pt": 9.5, "color": "#FFFFFF", "align": "center"}],
+            font_name=font_body,
+            valign="middle",
+            margin_in=0.02,
+            fill_hex=palette["accent"],
+        )
+    else:
+        beat_label = f"{sid}  |  {BEAT_DISPLAY.get(beat, beat.upper())}"
+        add_textbox(
+            slide,
+            title_left,
+            eyebrow_top,
+            min(title_w * 0.52, 4.8),
+            0.25,
+            [{"text": beat_label, "bold": True, "size_pt": 10.0, "color": palette["secondary"]}],
             font_name=font_body,
             margin_in=0.0,
+            valign="middle",
+        )
+
+    # Right-aligned Narrative Pacing & Evidence Pill (clear of right corner logos)
+    right_meta_parts = []
+    if clock_window and not is_backup:
+        right_meta_parts.append(clock_window)
+    elif alloc_s > 0 and not is_backup:
+        right_meta_parts.append(f"~{alloc_s}s")
+    if ev_str and ev_str != "Framing":
+        right_meta_parts.append(ev_str)
+    if right_meta_parts:
+        pill_txt = "  |  ".join(right_meta_parts)
+        pill_w = min(4.2, max(2.0, len(pill_txt) * 0.082 + 0.35))
+        add_textbox(
+            slide,
+            title_right - pill_w,
+            eyebrow_top,
+            pill_w,
+            0.25,
+            [{"text": pill_txt, "bold": True, "size_pt": 9.5, "color": palette["primary"] if not is_backup else palette["accent"], "align": "center"}],
+            font_name=font_body,
+            margin_in=0.02,
+            valign="middle",
+            fill_hex=palette["limit_bg"] if is_backup else palette["card_bg"],
+            border_hex=palette["accent"] if is_backup else palette["card_border"],
         )
 
     # Single-claim title (auto-fitted cleanly so never wraps over content)
     title_text = str(sl_spec.get("title") or "")
-    title_w = slide_w - 2 * margin_x
-    title_h = 0.72
+    title_h = 0.70
     pref_title_pt = 21.0 if len(title_text) > 54 else 22.5
     title_pt, _ = choose_fitted_font_size(
         [title_text],
@@ -524,8 +648,8 @@ def render_content_chrome(
     )
     add_textbox(
         slide,
-        margin_x,
-        0.38,
+        title_left,
+        0.41,
         title_w,
         title_h,
         [{"text": title_text, "bold": True, "size_pt": title_pt, "color": palette["primary"], "line_spacing": 1.10}],
@@ -534,9 +658,9 @@ def render_content_chrome(
         valign="middle",
     )
 
-    # Subtle divider rule
-    rule_y = 1.14
-    add_rect(slide, margin_x, rule_y, title_w, 0.02, fill_hex=palette["card_border"])
+    # Crisp hairline divider rule
+    rule_y = 1.15
+    add_rect(slide, margin_x, rule_y, slide_w - 2 * margin_x, 0.02, fill_hex=palette["accent"] if is_backup else palette["card_border"])
 
     # Provenance footer
     footer_h = 0.30
@@ -578,8 +702,8 @@ def render_content_chrome(
     )
 
     content_top = rule_y + 0.14
-    content_h = max(2.5, footer_y - content_top - 0.12)
-    return margin_x, content_top, title_w, content_h
+    content_h = max(2.4, footer_y - content_top - 0.12)
+    return margin_x, content_top, slide_w - 2 * margin_x, content_h
 
 
 def render_slide_content(
@@ -593,6 +717,7 @@ def render_slide_content(
     font_body: str,
     palette: Dict[str, str],
     slide_num: int,
+    clock_window: str = "",
 ) -> Dict[str, Any]:
     """Render any of the 12 native editable slide layouts."""
     layout = str(sl_spec.get("layout") or "bullets")
@@ -712,7 +837,17 @@ def render_slide_content(
         return rec
 
     # Standard Content Chrome for Layouts 3..12
-    cx, cy, cw, ch = render_content_chrome(slide, sl_spec, slide_w, slide_h, font_title, font_body, palette, slide_num)
+    cx, cy, cw, ch = render_content_chrome(
+        slide, sl_spec, slide_w, slide_h, font_title, font_body, palette, slide_num, clock_window=clock_window
+    )
+
+    # Optional KPI Callout Strip for headline quantitative stats
+    kpis = sl_spec.get("kpis") or []
+    if kpis and layout not in ("section_divider", "title"):
+        kpi_h = 0.98
+        render_kpi_strip(slide, kpis, cx, cy, cw, kpi_h, font_title, font_body, palette)
+        cy += kpi_h + 0.14
+        ch = max(2.0, ch - kpi_h - 0.14)
 
     def _draw_takeaway_strip(text: str, y_bottom: float) -> float:
         strip_h = 0.62
@@ -1971,6 +2106,38 @@ def render_page_gold_standard_md(gold: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_cut_keep_rationale_md(plan: Dict[str, Any]) -> str:
+    """Emit standalone auditable Cut / Keep / Move-to-Backup Triage Rationale Ledger."""
+    gc = plan.get("goal_contract") or {}
+    ap = plan.get("audience_profile") or {}
+    tb = plan.get("time_budget") or {}
+    triage = list(plan.get("triage_log") or [])
+    counts = {"keep_main": 0, "move_to_backup": 0, "merge_into_slide": 0, "cut": 0}
+    for t in triage:
+        d = str(t.get("decision") or "")
+        if d in counts:
+            counts[d] += 1
+
+    lines = [
+        f"# Auditable Cut / Keep / Move-to-Backup Rationale (`{plan.get('case_id', '')}`)",
+        "",
+        f"- **Talk Type**: `{gc.get('talk_type', '')}` | **Audience**: `{ap.get('audience_type', '')}` | **Main Budget**: `{tb.get('main_talk_minutes', 0)} min` (Q&A Buffer: `{tb.get('qa_buffer_minutes', 0)} min`)",
+        f"- **Decision Summary**: Keep Main (`{counts['keep_main']}`), Move to Backup (`{counts['move_to_backup']}`), Merge into Slide (`{counts['merge_into_slide']}`), Cut (`{counts['cut']}`)",
+        "",
+        "| Item ID | Decision | Source Unit | Source Locator | Target Slide / QA | Explicit Rationale |",
+        "|---|---|---|---|---|---|",
+    ]
+    for t in triage:
+        unit = str(t.get("source_unit") or "").replace("|", "\\|")
+        rat = str(t.get("rationale") or "").replace("|", "\\|")
+        tgt = f"`{t['target_slide_id']}`" if t.get("target_slide_id") else "—"
+        lines.append(
+            f"| `{t.get('item_id')}` | **`{t.get('decision')}`** | {unit} | {t.get('source_locator', '')} | {tgt} | {rat} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
 def render_qa_prep_md(plan: Dict[str, Any]) -> str:
     lines = [
         f"# Anticipated Academic Q&A Defense Bank (`{plan.get('case_id', '')}`)",
@@ -2012,6 +2179,7 @@ def main() -> int:
     ap.add_argument("--out-gold-json", type=str, default=None, help="Output path for page_gold_standard.json (defaults next to evidence_map.json)")
     ap.add_argument("--out-gold-md", type=str, default=None, help="Output path for page_gold_standard.md (defaults next to evidence_map.md)")
     ap.add_argument("--out-org-md", type=str, required=True, help="Output path for talk_organization.md")
+    ap.add_argument("--out-triage-md", type=str, default=None, help="Output path for cut_keep_rationale.md (defaults next to talk_organization.md)")
     ap.add_argument("--out-script-md", type=str, required=True, help="Output path for speaker_script.md")
     ap.add_argument("--out-qa-md", type=str, required=True, help="Output path for qa_prep.md")
     ap.add_argument("--out-manifest", type=str, required=True, help="Output path for build_manifest.json")
@@ -2027,8 +2195,9 @@ def main() -> int:
 
     out_gold_json = args.out_gold_json or str(Path(args.out_evidence_json).with_name("page_gold_standard.json"))
     out_gold_md = args.out_gold_md or str(Path(args.out_evidence_md).with_name("page_gold_standard.md"))
+    out_triage_md = args.out_triage_md or str(Path(args.out_org_md).with_name("cut_keep_rationale.md"))
 
-    # Always generate structured evidence map + page gold standard + organization + script + Q&A markdown
+    # Always generate structured evidence map + page gold standard + organization + cut/keep rationale + script + Q&A markdown
     ev_map = build_evidence_map(plan, asset_lookup)
     gold_std = build_page_gold_standard(plan, ev_map)
     save_json(args.out_evidence_json, ev_map)
@@ -2036,6 +2205,7 @@ def main() -> int:
     save_json(out_gold_json, gold_std)
     save_text(out_gold_md, render_page_gold_standard_md(gold_std))
     save_text(args.out_org_md, render_talk_organization_md(plan))
+    save_text(out_triage_md, render_cut_keep_rationale_md(plan))
     save_text(args.out_script_md, render_speaker_script_md(plan))
     save_text(args.out_qa_md, render_qa_prep_md(plan))
 
@@ -2053,6 +2223,10 @@ def main() -> int:
     font_info = discover_system_fonts()
     installed = font_info.get("families", [])
 
+    # Resolve both Latin and East Asian fonts for dual-slot <a:latin> + <a:ea> XML typography
+    global _EA_FONT_NAME
+    ea_font_res = resolve_font_family("Noto Sans CJK SC", installed, needs_cjk=True)
+    _EA_FONT_NAME = ea_font_res["resolved"]
     title_font_res = resolve_font_family("Noto Sans CJK SC" if needs_cjk else "Calibri", installed, needs_cjk=needs_cjk)
     body_font_res = resolve_font_family("Noto Sans CJK SC" if needs_cjk else "Calibri", installed, needs_cjk=needs_cjk)
     font_title = title_font_res["resolved"]
@@ -2066,6 +2240,7 @@ def main() -> int:
         "font_audit": {
             "title_font": title_font_res,
             "body_font": body_font_res,
+            "ea_font": ea_font_res,
             "system_fonts_checked": font_info.get("available", False),
         },
         "deliverables": {
@@ -2074,6 +2249,7 @@ def main() -> int:
             "page_gold_standard_json": out_gold_json,
             "page_gold_standard_md": out_gold_md,
             "talk_organization_md": args.out_org_md,
+            "cut_keep_rationale_md": out_triage_md,
             "speaker_script_md": args.out_script_md,
             "qa_prep_md": args.out_qa_md,
         },
@@ -2112,15 +2288,21 @@ def main() -> int:
             base_layout = select_clean_layout(prs, prefer_blank=True)
 
             slide_num = 0
+            cum_sec = 0.0
             for sl_spec in plan.get("slides") or []:
                 role = str(sl_spec.get("slide_role") or "main")
                 if not include_backup and role in ("backup_divider", "backup"):
                     continue
                 slide_num += 1
+                alloc = float(sl_spec.get("allocated_seconds") or 0.0)
+                clk_win = ""
+                if role == "main" and alloc > 0:
+                    clk_win = f"{_fmt_mmss(cum_sec)}–{_fmt_mmss(cum_sec + alloc)}"
+                    cum_sec += alloc
                 slide = prs.slides.add_slide(base_layout)
                 remove_empty_placeholders(slide)
                 rec = render_slide_content(
-                    slide, sl_spec, plan, asset_lookup, slide_w, slide_h, font_title, font_body, palette, slide_num
+                    slide, sl_spec, plan, asset_lookup, slide_w, slide_h, font_title, font_body, palette, slide_num, clock_window=clk_win
                 )
                 attach_speaker_notes(slide, sl_spec.get("speaker_notes"))
                 manifest["slides_built"].append(rec)
