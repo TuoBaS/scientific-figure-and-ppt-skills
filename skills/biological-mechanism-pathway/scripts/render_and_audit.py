@@ -318,18 +318,30 @@ def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
     if len(text_elements) == 0:
         add_err("svg_not_editable", "SVG contains zero editable <text> elements.", str(svg_path))
 
-    # Placeholder scan + text viewBox bounds check
+    # Build parent map so ancestor SVG transforms are respected (crucial for bespoke handcrafted SVGs!)
+    parent_map = {child: parent for parent in root.iter() for child in parent}
+
+    def _has_ancestor_transform(el: ET.Element) -> bool:
+        cur: Optional[ET.Element] = el
+        while cur is not None:
+            if cur.attrib.get("transform"):
+                return True
+            cur = parent_map.get(cur)
+        return False
+
+    # Placeholder scan + text viewBox bounds check (skipping raw local coords inside transformed <g>)
     for tel in text_elements:
         txt = "".join(tel.itertext()).strip()
         if PLACEHOLDER_RE.search(txt):
             add_err("leftover_placeholder_prompt", f"Unfilled placeholder text rendered in SVG: {txt[:80]}", tel.attrib.get("id", "text"))
-        try:
-            tx = float(tel.attrib.get("x", "0"))
-            ty = float(tel.attrib.get("y", "0"))
-            if tx < -5 or tx > w + 5 or ty < -5 or ty > h + 5:
-                add_err("text_clipped_outside_viewbox", f"Text '{txt[:40]}' anchored outside viewBox ({tx},{ty}) vs ({w}x{h}).", tel.attrib.get("id", "text"))
-        except ValueError:
-            pass
+        if not _has_ancestor_transform(tel) and ("x" in tel.attrib or "y" in tel.attrib):
+            try:
+                tx = float(tel.attrib.get("x", "0"))
+                ty = float(tel.attrib.get("y", "0"))
+                if tx < -5 or tx > w + 5 or ty < -5 or ty > h + 5:
+                    add_err("text_clipped_outside_viewbox", f"Text '{txt[:40]}' anchored outside viewBox ({tx},{ty}) vs ({w}x{h}).", tel.attrib.get("id", "text"))
+            except ValueError:
+                pass
 
     # Edge polarity & dashed-hypothesized DOM audit
     drawn_interactions: Set[str] = set()
@@ -380,6 +392,8 @@ def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
     for el in root.iter():
         eid_attr = el.attrib.get("id", "")
         if el.tag.split("}")[-1] == "g" and el.attrib.get("data-entity-id") and not eid_attr.startswith(("databadge-", "databage-", "ptm-")):
+            if _has_ancestor_transform(el):
+                continue
             bb = _node_bbox_from_svg_group(el)
             if bb:
                 node_boxes.append((el.attrib["data-entity-id"], bb))
@@ -430,11 +444,15 @@ def audit_png_and_pdf(png_path: Optional[str], pdf_path: Optional[str]) -> Dict[
             from PIL import Image  # type: ignore
 
             with Image.open(png_path) as im:
+                dpi_meta = im.info.get("dpi")
                 rgb = im.convert("RGB")
                 pw, ph = rgb.size
                 metrics["png_checked"] = True
                 metrics["png_width"] = pw
                 metrics["png_height"] = ph
+                # High-pixel-width PNGs (>= 1000 px) pass resolution quality regardless of optional pHYs DPI chunk!
+                metrics["png_dpi_metadata"] = list(dpi_meta) if isinstance(dpi_meta, tuple) else dpi_meta
+                metrics["png_resolution_ok"] = pw >= 1000 or ph >= 1000
                 # Sample downscaled thumbnail for fast pure-Pillow pixel diversity check
                 thumb = rgb.resize((min(240, pw), min(180, ph)))
                 pixels = list(thumb.getdata())

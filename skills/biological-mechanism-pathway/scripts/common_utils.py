@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "2.0.0"
 
 # ---------------------------------------------------------------------------
 # Subcellular Compartments & Ordering (Top-to-Bottom Biological Hierarchy)
@@ -679,6 +679,7 @@ CANONICAL_SYNONYM_GROUPS: List[Tuple[str, Set[str]]] = [
     ("ERBB2", {"ERBB2", "HER2", "NEU"}),
     ("PIK3CA", {"PIK3CA", "P110ALPHA", "P110A"}),
     ("PTEN", {"PTEN", "MMAC1", "TEP1"}),
+    ("NFKB", {"NFKB", "NF-KB", "NFKAPPAB", "NF-KAPPAB", "NFKB1", "RELA", "P50", "P65"}),
     ("RELA", {"RELA", "P65", "NFKB3"}),
     ("NFKB1", {"NFKB1", "P50", "P105"}),
     ("STAT3", {"STAT3", "APRF"}),
@@ -1028,14 +1029,46 @@ def xml_escape(text: str) -> str:
 # Nomenclature, Canonicalization & Biological Regex Extractors
 # ---------------------------------------------------------------------------
 PTM_SITE_RE = re.compile(
-    r"\b(?:Ser|Thr|Tyr|Lys|Arg|His|Cys|Asn|Asp|S|T|Y|K)\s*-?\s*(\d{1,4})\b",
+    r"\b(?:p-?)?(?:Ser|Thr|Tyr|Lys|Arg|His|Cys|Asn|Asp|S|T|Y|K)\s*-?\s*(\d{1,4})\b",
     re.IGNORECASE,
 )
 FULL_PTM_RESIDUE_RE = re.compile(
-    r"\b((?:Ser|Thr|Tyr|Lys|Arg|His|Cys|Asn|Asp)\s*-?\s*\d{1,4}|[STYK]\d{2,4})\b"
+    r"\b(?:p-?)?((?:Ser|Thr|Tyr|Lys|Arg|His|Cys|Asn|Asp)\s*-?\s*\d{1,4}|[STYK]\d{2,4})\b"
 )
 CANONICAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:/-]{1,40}$")
-PLACEHOLDER_RE = re.compile(r"\[FILL\b|\[TODO\b|\bTBD\b|PLACEHOLDER_ENTITY", re.IGNORECASE)
+# Strict word-boundary matching so biological words like ectodomain/cytodomain/autodomain NEVER false-trigger!
+PLACEHOLDER_RE = re.compile(r"\[FILL\b|\[TODO\b|\bTODO\b|\bTBD\b|\bPLACEHOLDER_ENTITY\b", re.IGNORECASE)
+
+_GREEK_TO_LATIN: List[Tuple[str, str]] = [
+    ("α", "alpha"), ("Α", "alpha"),
+    ("β", "beta"), ("Β", "beta"),
+    ("γ", "gamma"), ("Γ", "gamma"),
+    ("δ", "delta"), ("Δ", "delta"),
+    ("ε", "epsilon"), ("Ε", "epsilon"),
+    ("κ", "kappa"), ("Κ", "kappa"),
+    ("λ", "lambda"), ("Λ", "lambda"),
+    ("μ", "u"), ("µ", "u"),
+    ("σ", "sigma"), ("Σ", "sigma"),
+    ("τ", "tau"), ("Τ", "tau"),
+    ("ω", "omega"), ("Ω", "omega"),
+]
+
+
+def canonicalize_bio_text(text: str) -> str:
+    """Normalize equivalent biological/scientific symbols, Greek letters, dashes, and units."""
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFKC", str(text))
+    # Normalize unicode dashes/minus to ASCII hyphen-minus
+    s = re.sub(r"[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]", "-", s)
+    # Normalize common temperature and multiplication units
+    s = s.replace("℃", "degC").replace("°C", "degC").replace("°c", "degC")
+    s = s.replace("×", "x")
+    for gr, lat in _GREEK_TO_LATIN:
+        s = s.replace(gr, lat)
+    # Normalize micro-units (e.g. ug/mL, uM, uL, um)
+    s = re.sub(r"\bmicro\s*(g|m|l)\b", r"u\1", s, flags=re.IGNORECASE)
+    return s
 
 
 def canonicalize_compartment(raw: Optional[str], default: str = "cytoplasm") -> str:
@@ -1076,9 +1109,42 @@ def canonicalize_interaction(raw: Optional[str], default: str = "activation") ->
 
 def normalize_bio_symbol(name: str) -> str:
     """Normalize a biological symbol for synonym/grounding comparison."""
-    s = re.sub(r"^(?:p-|phospho-|ac-|ub-|me-|cleaved[\s-]+)", "", (name or "").strip(), flags=re.IGNORECASE)
+    s = canonicalize_bio_text(name or "").strip()
+    s = re.sub(r"^(?:p-|phospho-|ac-|ub-|me-|cleaved[\s-]+)", "", s, flags=re.IGNORECASE)
     s = re.sub(r"\s*\([^)]*\)", "", s).strip()
     return s.upper()
+
+
+def _expand_synonym_candidates(label: str, aliases: Sequence[str] = ()) -> List[str]:
+    """Expand a biological symbol with normalized Greek/hyphen/PTM-stripped & canonical synonym forms."""
+    out: List[str] = []
+    seen: Set[str] = set()
+
+    def _add(tok: str) -> None:
+        t = (tok or "").strip()
+        if t and t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+
+    for raw in [label] + list(aliases or []):
+        if not raw:
+            continue
+        _add(raw)
+        canon_txt = canonicalize_bio_text(raw)
+        _add(canon_txt)
+        stripped = re.sub(r"^(?:p-|phospho-|ac-|ub-|me-|cleaved[\s-]+)", "", canon_txt, flags=re.IGNORECASE).strip()
+        _add(stripped)
+        no_paren = re.sub(r"\s*\([^)]*\)", "", stripped).strip()
+        _add(no_paren)
+        # Canonical synonym family expansion (e.g. p-AKT <-> AKT1 <-> PKB; NF-kappaB <-> NFKB)
+        canon_key = lookup_canonical_synonym(raw)
+        if canon_key:
+            for cname, grp in CANONICAL_SYNONYM_GROUPS:
+                if cname == canon_key:
+                    _add(cname)
+                    for member in grp:
+                        _add(member)
+    return out
 
 
 def lookup_canonical_synonym(name: str) -> Optional[str]:
@@ -1404,43 +1470,60 @@ def infer_quote_polarity(quote: str) -> Optional[str]:
 
 
 def text_contains_symbol(corpus: str, label: str, aliases: Sequence[str] = ()) -> bool:
-    """Check whether an entity symbol or any alias appears in the source corpus."""
+    """Check whether an entity symbol or equivalent synonym/Greek/unit form appears in corpus."""
     if not corpus:
         return True  # No corpus provided -> defer rather than false-fail
-    corpus_lower = corpus.lower()
-    candidates = [label] + list(aliases or [])
+    norm_corpus = canonicalize_bio_text(corpus)
+    corpus_lower = norm_corpus.lower()
+    corpus_compact = re.sub(r"[\s\-_]+", "", corpus_lower)
+    candidates = _expand_synonym_candidates(label, aliases)
     for cand in candidates:
-        c = (cand or "").strip()
+        c = canonicalize_bio_text(cand).strip()
         if not c:
             continue
         # Direct substring for CJK or multi-word labels
         if has_cjk(c) or " " in c or "/" in c:
             if c.lower() in corpus_lower:
                 return True
-            # Also check primary tokens of multi-word/slash labels like "PI3K (p85/p110)" or "Proliferation & Survival"
             parts = [p.strip() for p in re.split(r"[\s/()&,+\-]+", c) if len(p.strip()) >= 3]
-            if parts and any(p.lower() in corpus_lower for p in parts):
+            if parts and any(
+                re.search(rf"(?<![A-Za-z0-9]){re.escape(p)}(?![A-Za-z0-9])", norm_corpus, flags=re.IGNORECASE)
+                if not has_cjk(p) else (p.lower() in corpus_lower)
+                for p in parts
+            ):
                 return True
         else:
-            # Whole-token match (allows p-AKT, AKT1, Ser473, etc.)
             core = re.sub(r"^(?:p-|phospho-)", "", c, flags=re.IGNORECASE)
-            if re.search(rf"(?<![A-Za-z0-9]){re.escape(c)}(?![A-Za-z0-9])", corpus, flags=re.IGNORECASE):
+            if re.search(rf"(?<![A-Za-z0-9]){re.escape(c)}(?![A-Za-z0-9])", norm_corpus, flags=re.IGNORECASE):
                 return True
-            if core and re.search(rf"(?<![A-Za-z0-9]){re.escape(core)}(?![A-Za-z0-9])", corpus, flags=re.IGNORECASE):
+            if core and re.search(rf"(?<![A-Za-z0-9]){re.escape(core)}(?![A-Za-z0-9])", norm_corpus, flags=re.IGNORECASE):
                 return True
+            # Hyphen-insensitive match for hyphenated bio symbols (e.g. NF-kappaB <-> NFkappaB, IL-6 <-> IL6)
+            if "-" in core:
+                dehyph = core.replace("-", "")
+                if len(dehyph) >= 3 and re.search(rf"(?<![A-Za-z0-9]){re.escape(dehyph)}(?![A-Za-z0-9])", norm_corpus, flags=re.IGNORECASE):
+                    return True
+            # Also match hyphenated corpus form when label omits hyphen (e.g. BCL2 <-> BCL-2, IL6 <-> IL-6)
+            if len(core) >= 4 and not "-" in core and re.match(r"^[A-Za-z]+[0-9A-Za-z]*$", core):
+                # Check if compact alphanumeric token exists bounded by non-alphanumerics (e.g. "IL-6" -> "il6")
+                if re.search(rf"(?<![a-z0-9]){re.escape(core.lower())}(?![a-z0-9])", re.sub(r"(?<=[a-z])-(?=[a-z0-9])", "", corpus_lower)):
+                    return True
     return False
 
 
 def text_contains_ptm_site(corpus: str, site: str) -> bool:
-    """Check whether a PTM site like Ser473 / S473 appears in the source corpus."""
+    """Check whether PTM site(s) like Ser473 / S473 / Thr308/Ser473 appear in the source corpus."""
     if not corpus or not site:
         return True
-    norm_target = normalize_ptm_residue(site)
-    # Match exact string first
-    if site.lower() in corpus.lower():
+    norm_corpus = canonicalize_bio_text(corpus)
+    corpus_residues = {normalize_ptm_residue(r) for r in extract_ptm_residues(norm_corpus)}
+    parts = [p.strip() for p in re.split(r"[/,;+&]+", site) if p.strip()]
+    if not parts:
         return True
-    # Match normalized residues extracted from corpus
-    for found in extract_ptm_residues(corpus):
-        if normalize_ptm_residue(found) == norm_target:
-            return True
-    return False
+    for part in parts:
+        if part.lower() in norm_corpus.lower():
+            continue
+        if normalize_ptm_residue(part) in corpus_residues:
+            continue
+        return False
+    return True

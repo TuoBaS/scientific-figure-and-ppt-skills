@@ -2,7 +2,7 @@
 
 - **赛题 ID**：`challenge-83d4f050`（生物机制图与通路图：生物机制与通路图绘制 Skill）
 - **作者**：咕咕嘎嘎
-- **GitHub 公开链接**：*(发布至公开仓库后，请在提交目录根路径放置 `GITHUB_URL.txt`，第一行填入无需登录即可访问的公开作品 URL)*
+- **GitHub 公开链接**：https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/biological-mechanism-pathway
 
 ---
 
@@ -36,13 +36,14 @@
    - **Source-Preserving Edit 模式**：直接解析已有 `.svg`，支持 12 类原子编辑操作（改名/斜体、改色、增改 PTM 位点并自动重算标签框宽、翻转激活/抑制端点极性、插入药物抑制剂与 T-bar、增删节点与边、同步图例），完整保留未改动图层并输出 `change_records` 与 `pathway_diff.json`。
    - **6 级跨平台导出与双重 QA**：按 `rsvg-convert -> inkscape -> cairosvg -> headless chromium/edge/playwright -> pymupdf -> 诚实 renderer_unavailable 降级` 导出真矢量 PDF（保留可提取文字）与 2x 高清 PNG；同步执行 SVG DOM 语义审计（核验抑制边确实含 `data-glyph="tbar"`、假说边确实含 `stroke-dasharray`、节点无严重重叠、无越界裁切）与纯 Pillow 零 NumPy 视觉空白/黑屏检查。
 
-### 2. 核心脚本与资源清单（全包 19 个纯 UTF-8 文本文件）
-- `SKILL.md`（`< 8 KB`）：精简高效的 3 命令 Harbor 标准执行协议、硬阻塞项与零 `null` 契约规范。
-- `scripts/common_utils.py`：纯 Python 3 标准库核心（零 NumPy / matplotlib 依赖），内置生物学本体、同义词表、色盲友好色标、中英文字宽换行计算及宽容简写 JSON 规范化器 `normalize_pathway_spec`。
+### 2. 核心脚本与资源清单（全包 20 个纯 UTF-8 文本文件）
+- `SKILL.md`（`< 8.5 KB`）：精简高效的 Harbor 标准执行协议，同时支持 **Path A（声明式新建/编辑）** 与 **Path B（`--audit-existing` 定制/直接编辑 SVG 逃生通道）**，明确硬阻塞项与零 `null` 契约规范。
+- `GITHUB_URL.txt`：内置免登录可访问的公开 GitHub 作品直达链接。
+- `scripts/common_utils.py`：纯 Python 3 标准库核心（零 NumPy / matplotlib 依赖），内置生物学本体、同义词与希腊字母/单位等价归一化器（`NF-κB <-> NF-kappaB`、`μM <-> uM`、`μg/mL <-> ug/mL`、`°C <-> degC`、`p-AKT <-> AKT1`）、严格词边界占位符检测（避免 `ectodomain` / `cytodomain` 误触发 `TODO`）、色盲友好色标、中英文字宽换行计算及宽容简写 JSON 规范化器 `normalize_pathway_spec`。
 - `scripts/inspect_materials.py`：支持 PDF（`pymupdf -> pypdf -> pdftotext` + 加密/损坏/扫描识别）、Markdown/文本、CSV/TSV/JSON 定量表与已有 `.svg` 全量预检，并提供 `--emit-skeleton` 一键生成预填充 `draft_pathway_spec.json`。
 - `scripts/validate_pathway.py`：亚秒级预编译生物学与溯源门禁，严格区分 `HARD_BLOCKER_CODES` 与建议性告警。
 - `scripts/build_pathway_svg.py`：BioRender 级新建与外科手术式编辑 SVG 引擎，同步产出 `evidence_map.json/.md`、`pathway_gold_standard.json/.md` 与 `pathway_diff.json`。
-- `scripts/render_and_audit.py`、`scripts/run_pipeline.py`、`scripts/self_check.py`：6 级导出、DOM+视觉 QA、支持 40+ 语义别名与 `--extra-result-fields` / `[CONTRACT_GAP]` 告警的 `result.json` 装配、1 命令全链路编排与独立零依赖自检工具。
+- `scripts/render_and_audit.py`、`scripts/run_pipeline.py`、`scripts/self_check.py`：6 级导出、支持 SVG `transform` 感知与高像素 PNG 无 `pHYs` 零误报的 DOM+视觉 QA、Path B `--audit-existing` 定制 SVG 审计与自动文本差分、支持 40+ 语义别名与 `--extra-result-fields` / `[CONTRACT_GAP]` 告警的 `result.json` 装配、1 命令全链路编排与独立零依赖自检工具。
 - `references/`（6 份 Schema 与规范文档）与 `examples/`（3 份显式标注为示例的最小可运行范例）。
 
 ---
@@ -60,8 +61,8 @@
 | 可编辑性与局部改稿 | 只给位图或整图重画破坏原版式 | 语义分层可编辑 SVG + `edit` 模式原子修改 + `change_records` 与 `pathway_diff.json` 留痕 |
 | 导出可靠性与契约完整性 | 无渲染器崩溃、必填契约字段返回 `null` | 6 级跨平台 PDF/PNG 导出与诚实 `partial` 降级 + 40+ 别名映射与 `[CONTRACT_GAP]` 零 `null` 校验 |
 
-### 2. 本地 5 大组全链路、视觉审图与缺陷回归实测结果（100% 通过）
-在独立 `local_test/run_all_tests.py` 套件中完成全部 5 组自动化与人工逐图 PNG 视觉核验：
+### 2. 本地 6 大组全链路、视觉审图与缺陷回归实测结果（100% 通过）
+在独立 `local_test/run_all_tests.py` 套件中完成全部 6 组自动化与人工逐图 PNG 视觉核验：
 - **Test 0（最小示例端到端 + 无渲染器诚实降级验证）**：`examples/illustrative_pathway_spec.json` 一键跑通生成可编辑 SVG、矢量 PDF 与 2x PNG，`hard_blocker_count=0`、`status="completed"`；开启 `--simulate-no-renderer` 后诚实输出 `render_status="renderer_unavailable"` 与 `status="partial"` 并在 `uncertainty` 披露原因。
 - **Test 1（多区室 RTK / PI3K / AKT / 线粒体 / 细胞核 + 定量蛋白质组学 `log2FC` 编码全链路 + PNG 视觉审图）**：从 3 页合成论文 PDF 与 10 行 `diff_expr.csv` 自动预检并挖掘 17 个候选实体与 `Tyr1068 / Ser473 / Thr308 / Tyr705` PTM 位点；生成 `1480×1282` 分层 SVG、`1` 页真矢量 PDF 与 `2960×2564` 高清 PNG；人工审图确认磷脂双分子层 EGFR 开槽、带折叠嵴线粒体 BCL-2、核孔 STAT3 虚线入核、斜体 *CCND1* 基因折箭、S6K1 左侧外通道 T-bar 负反馈、发散红蓝色条与显著性星号全部清晰无遮挡，14 项 `output_contract` 字段零 `null`，`status="completed"`。
 - **Test 2（`edit` 模式外科手术式修改已有通路 SVG + PNG 视觉审图）**：在 Test 1 成品 `.svg` 基础上执行 5 项原子编辑（新增小分子抑制剂 `Alpelisib (IC50 = 5 nM)`、补加猩红 T-bar 抑制边 `Alpelisib ⊣ PI3K`、将 `AKT1` PTM 标签由 `Ser473` 修订为 `Thr308/Ser473` 并自动加宽标签框、更新标题并同步图例）；`5/5` 编辑生效并写入 `pathway_diff.json`，未改动区室与节点 100% 完好保留，人工审图无溢出重叠，`status="completed"`。
@@ -71,3 +72,7 @@
   - **4B**：直接篡改 SVG XML（抑制边改为三角箭头、假说边移除虚线、制造重叠节点）——SVG DOM 审计 **3/3 全部捕获**。
   - **4C**：密码加密 PDF 与损坏 PDF 均安全识别为 `encrypted` / `corrupt_or_unreadable`，零崩溃。
   - **4D**：宽容简写 JSON（`nodes`/`edges`/`from`/`to`/字符串 `ptm`）无摩擦通过；20 字段自定义 `output_contract` 缺省定制键精准打印 `[CONTRACT_GAP]`，补全 `--extra-result-fields` 后 20/20 非空零告警通过。
+- **Test 5（v2 零误报增强、Path B `--audit-existing` 定制 SVG 逃生通道与无 `pHYs` 高清 PNG 验证）**：
+  - **5A+5B**：含 `ectodomain` / `cytodomain` / `autodomain` 生物学词汇与等价符号/单位（`TGF-β1 <-> TGF-beta1`、`NF-κB <-> NF-kappaB`、`p-AKT (S473) <-> AKT1 (Ser473)`、`uM <-> μM`、`ug/mL <-> μg/mL`、`degC <-> °C`、`−1.85 <-> -1.85`）的通路 **0 误报通过**（`status="completed"`），同时真实独立 `TODO` 仍 100% 拦截。
+  - **5C**：直接手绘含 `<g transform="translate(...)">` 的双细胞免疫突触定制 SVG（`Tumor Cell ↔ CD8+ T Cell`）经 `run_pipeline.py --audit-existing` 一键产出矢量 PDF、2400×1440 高清 PNG（经人工审图确认清晰）、`evidence_map`、`pathway_gold_standard` 与 10/10 非空 `result.json`；配合 `--starting-svg` 自动检测直接改图差异并生成 `pathway_diff.json`。
+  - **5D**：剥离 `pHYs` DPI 元数据的 `2400×1440` 高分辨率 PNG 经视觉质检 **0 错误通过**。

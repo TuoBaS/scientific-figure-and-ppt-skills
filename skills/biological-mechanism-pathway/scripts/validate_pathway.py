@@ -24,6 +24,7 @@ from common_utils import (  # noqa: E402
     ENTITY_TYPES,
     INTERACTION_SPECS,
     PLACEHOLDER_RE,
+    canonicalize_bio_text,
     format_species_gene_protein_advisory,
     infer_quote_polarity,
     load_json,
@@ -54,14 +55,25 @@ HARD_BLOCKER_CODES: Set[str] = {
 def _number_in_corpus(corpus: str, val: Any) -> bool:
     if not corpus:
         return True
-    try:
-        fv = float(val)
-    except (TypeError, ValueError):
+    norm_corpus = canonicalize_bio_text(corpus)
+    norm_val_str = canonicalize_bio_text(str(val or "")).strip()
+    if not norm_val_str:
         return True
+    # Direct normalized string+unit match (e.g. "10 uM" <-> "10 μM", "5 ug/mL" <-> "5 μg/mL", "37 degC" <-> "37 °C")
+    if re.search(rf"(?<![A-Za-z0-9]){re.escape(norm_val_str)}(?![A-Za-z0-9])", norm_corpus, flags=re.IGNORECASE):
+        return True
+    # Extract leading numeric value (also works for unit-suffixed strings like "5 nM", "10 uM")
+    try:
+        fv = float(norm_val_str)
+    except (TypeError, ValueError):
+        m_num = re.search(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", norm_val_str)
+        if not m_num:
+            return True
+        fv = float(m_num.group(0))
     # Try exact formatting variants: 2.4, 2.40, +2.4, -1.8, 0.001, 1e-3
     s_clean = f"{fv:g}"
     candidates = {
-        str(val).strip(),
+        norm_val_str,
         s_clean,
         f"{fv:.1f}",
         f"{fv:.2f}",
@@ -73,10 +85,10 @@ def _number_in_corpus(corpus: str, val: Any) -> bool:
     for cand in candidates:
         if not cand:
             continue
-        if re.search(rf"(?<![0-9]){re.escape(cand)}(?![0-9])", corpus):
+        if re.search(rf"(?<![0-9]){re.escape(cand)}(?![0-9])", norm_corpus):
             return True
     # Also handle scientific notation p-values like 1.2e-4 vs 0.00012
-    for m in re.finditer(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", corpus):
+    for m in re.finditer(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", norm_corpus):
         try:
             cval = float(m.group(0))
             if abs(cval - fv) <= max(1e-6, abs(fv) * 0.01):

@@ -4,15 +4,17 @@ A self-contained, zero-NumPy Agent Skill for creating and surgically editing **p
 
 - **Challenge**: Bohrium Playground `challenge-83d4f050` (生物机制图与通路图)
 - **Author**: 咕咕嘎嘎
+- **Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/biological-mechanism-pathway
 - **License / Reusability**: Modular pure-Python standard library core (optional `pymupdf` / `pypdf` / `Pillow` / `rsvg-convert` / `inkscape` / `cairosvg` / `chromium` for PDF/PNG rendering).
 
 ## Package Layout
 
 ```text
 .
-├── SKILL.md                                  # Harbor Agent execution protocol (<= 8.5 KB)
+├── SKILL.md                                  # Harbor Agent execution protocol (<= 8.5 KB, Path A + Path B)
 ├── SUBMISSION.md                             # Challenge submission writeup (好任务 / 好作品 / 好效果)
 ├── README.md                                 # Usage, architecture, dependencies & limits
+├── GITHUB_URL.txt                            # Verified public GitHub link (+5 bonus)
 ├── references/
 │   ├── pathway_spec.schema.json              # Declarative pathway IR schema (create & edit modes)
 │   ├── evidence_map.schema.json              # Entity/edge/data provenance ledger schema
@@ -46,12 +48,21 @@ python -B scripts/inspect_materials.py \
 
 # 2. Refine /app/work/draft_pathway_spec.json -> /app/work/pathway_spec.json
 
-# 3. Validate, build/edit SVG, export PDF/PNG, run DOM+visual QA & self-check
+# 3A. Path A (Declarative): Validate, build/edit SVG, export PDF/PNG, run DOM+visual QA & self-check
 python -B scripts/run_pipeline.py \
   --spec /app/work/pathway_spec.json \
   --work-dir /app/work \
   --out-dir /app/output \
   --case-json /input/case.json
+
+# 3B. Path B (Escape Hatch for bespoke/directly edited SVG): Audit, export PDF/PNG, provenance & QA
+python -B scripts/run_pipeline.py \
+  --audit-existing \
+  --svg /app/output/pathway_diagram.svg \
+  --work-dir /app/work \
+  --out-dir /app/output \
+  --case-json /input/case.json \
+  --provenance-json /app/work/provenance.json
 ```
 
 ## Runtime Dependencies & Graceful Fallbacks

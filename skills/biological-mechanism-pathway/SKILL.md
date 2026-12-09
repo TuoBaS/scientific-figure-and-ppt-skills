@@ -1,13 +1,14 @@
 ---
 name: biological-mechanism-pathway
-description: Create or surgically edit publication-grade, layered editable SVG biological mechanism and signaling pathway diagrams (with vector PDF and high-DPI PNG exports) strictly grounded in source papers, notes, quantitative source tables, or existing SVG diagrams. Enforces species-correct gene/protein nomenclature, authentic subcellular compartments (phospholipid bilayer, transmembrane receptors, organelles, double-membrane nuclear envelope with DNA loci), SBGN-aligned activation vs T-bar inhibition vs PTM/translocation/hypothesized semantics, self-consistent legends & data encodings, provenance evidence maps, pathway gold standard checklists, and automated DOM+visual QA. Use when creating, editing, auditing, or exporting biological mechanism or signaling pathway diagrams from research materials.
+description: Create or surgically edit publication-grade, layered editable SVG biological mechanism and signaling pathway diagrams (with vector PDF and high-DPI PNG exports) strictly grounded in source papers, notes, quantitative source tables, or existing SVG diagrams. Enforces species-correct gene/protein nomenclature, authentic subcellular compartments (phospholipid bilayer, transmembrane receptors, organelles, double-membrane nuclear envelope with DNA loci), SBGN-aligned activation vs T-bar inhibition vs PTM/translocation/hypothesized semantics, self-consistent legends & data encodings, provenance evidence maps, pathway gold standard checklists, Path B bespoke SVG auditing (--audit-existing), and automated DOM+visual QA. Use when creating, editing, auditing, or exporting biological mechanism or signaling pathway diagrams from research materials.
 ---
 
 # Biological Mechanism & Pathway Diagrammer (`biological-mechanism-pathway`)
 
 Convert research papers (PDF), biological notes (`.md`/`.txt`), quantitative source tables (`.csv`/`.tsv`/`.json`), or existing pathway `.svg` files into **verifiable, BioRender-grade, layered editable SVG mechanism diagrams** (+ vector `.pdf` and high-DPI `.png` previews) where every entity, PTM site, compartment, causal arrow, data encoding, and legend entry traces directly to source evidence.
 
-**Hard Boundaries**: Never fabricate genes, proteins, PTM sites, or quantitative values (`log2FC`, `p-value`, `IC50`) absent from actual inputs. Never trust filenames over file content. Do not run statistical reanalysis or experimental design outside provided materials. Disclose missing directionality, source contradictions, corrupt PDFs, or missing renderers honestly in `uncertainty`.
+- **Public Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/biological-mechanism-pathway
+- **Hard Boundaries**: Never fabricate genes, proteins, PTM sites, or quantitative values (`log2FC`, `p-value`, `IC50`) absent from actual inputs. Never trust filenames over file content. Do not run statistical reanalysis or experimental design outside provided materials. Disclose missing directionality, source contradictions, corrupt PDFs, or missing renderers honestly in `uncertainty`.
 
 ---
 
@@ -26,7 +27,7 @@ Convert research papers (PDF), biological notes (`.md`/`.txt`), quantitative sou
 
 ---
 
-## 3-Command Harbor Execution Protocol
+## Harbor Execution Protocol (Path A Default + Path B Bespoke SVG)
 
 Paths: Skill at `/skills/weekly-skill`, inputs at `/input/`, scratch at `/app/work/`, outputs at `/app/output/`. Always run Python with `python -B`.
 
@@ -45,32 +46,36 @@ python -B /skills/weekly-skill/scripts/inspect_materials.py \
 
 Read `/app/work/inspect/inspection_report.json` and `/app/work/inspect/*_indexed_text.txt` to confirm exact symbols, PTMs, causal verbs, compartments, table columns, and existing SVG IDs.
 
-### Step 2 — Complete `/app/work/pathway_spec.json`
-Refine `/app/work/draft_pathway_spec.json` -> save as `/app/work/pathway_spec.json` (replace every `[FILL: ...]`):
-- **Create mode (`"mode": "create"`)**: Populate `entities` (`id`, `label`, `entity_type`, `compartment`, optional `ptms`, `members`, `aliases`, `data`, `provenance`), `interactions` (`id`, `source`, `target`, `interaction`, `ptm_site`, `evidence_strength`, `provenance` with `locator` & `quote`), and optional `data_encoding` (`node_color`, `edge_width`, `node_significance`).
-- **Edit mode (`"mode": "edit"`)**: Set `"starting_svg"` and populate `edit_operations` (`rename_entity`, `update_text`, `recolor_entity`, `update_ptm`, `flip_edge_polarity`, `update_edge_interaction`, `add_entity`, `add_edge`, `remove_edge`, `remove_entity`, `update_legend`, `update_title_or_footer`) with `reason` + `locator`.
-- Forgiving shorthand normalization accepts `nodes`/`edges`, `from`/`to`, string `ptms` (`"P:Ser473"`), and CN/EN aliases.
+### Step 2 — Choose Path A (Declarative, Default) or Path B (Bespoke/Direct SVG)
 
-### Step 3 — One-Command Validate, Build/Edit SVG, Export PDF/PNG, QA & Self-Check
-```bash
-python -B /skills/weekly-skill/scripts/run_pipeline.py \
-  --spec /app/work/pathway_spec.json \
-  --work-dir /app/work \
-  --out-dir /app/output \
-  --case-json /input/case.json
-```
-*(Optional: `--svg-name <custom.svg>`, `--starting-svg <path>`, `--scale 2.5`, `--extra-result-fields <json_or_path>`.)*
+- **Path A (Standard Signaling / Mechanism Pathways & Structured SVG Edits)**:
+  Refine `/app/work/draft_pathway_spec.json` -> `/app/work/pathway_spec.json` (replace every `[FILL: ...]`). Populate `entities`, `interactions` (with `provenance.locator` & `quote`), optional `data_encoding`, or `mode: "edit"` + `starting_svg` + `edit_operations`. Run:
+  ```bash
+  python -B /skills/weekly-skill/scripts/run_pipeline.py \
+    --spec /app/work/pathway_spec.json \
+    --work-dir /app/work \
+    --out-dir /app/output \
+    --case-json /input/case.json
+  ```
+- **Path B (`--audit-existing` Escape Hatch — Bespoke Anatomy or Direct Complex SVG Edit)**:
+  When a case requires custom biological illustrations beyond declarative node-edge JSON (e.g., CRISPR ribonucleoprotein anatomy, multi-cell immune synapse, custom organelle architecture, or direct XML editing of a complex journal `.svg`), author or directly edit `/app/output/pathway_diagram.svg` (preserving editable `<text>` & semantic `<g>` layers) and run:
+  ```bash
+  python -B /skills/weekly-skill/scripts/run_pipeline.py \
+    --audit-existing \
+    --svg /app/output/pathway_diagram.svg \
+    --work-dir /app/work \
+    --out-dir /app/output \
+    --case-json /input/case.json \
+    --provenance-json /app/work/provenance.json
+  ```
+  *(Optional: `--starting-svg <orig.svg>`, `--change-records-json <changes.json>`, `--extra-result-fields <json_or_path>`, `--scale 2.5`.)*
 
-Runs automatically:
-1. `validate_pathway.py` — nomenclature, compartment physics, polarity, PTM/data grounding & legend gate.
-2. `build_pathway_svg.py` — layered editable `.svg` + `evidence_map.json/.md` + `pathway_gold_standard.json/.md` (+ `pathway_diff.json` in edit mode).
-3. `render_and_audit.py` — 6-tier `.pdf`/`.png` export (`rsvg-convert -> inkscape -> cairosvg -> chromium/playwright -> pymupdf`) + SVG DOM & Pillow QA + `/app/output/result.json`.
-4. `self_check.py` — standalone deliverable, editability, hard-blocker & zero-`null` `output_contract` check.
+Both paths automatically execute 6-tier `.pdf`/`.png` rendering (`rsvg-convert -> inkscape -> cairosvg -> chromium/playwright -> pymupdf`), SVG DOM + Pillow visual QA, `evidence_map.json/.md`, `pathway_gold_standard.json/.md`, `pathway_diff.json` (when editing), `/app/output/result.json`, and `self_check.py`.
 
-### Step 4 — Closed-Loop Refinement & Contract Check
+### Step 3 — Closed-Loop Refinement & Zero-`null` Contract Check
 Inspect `/app/output/qa_report.json` (and `/app/output/*.png` if vision is enabled):
 1. Fix **every** hard blocker (`hard_blocker_count == 0`): `edge_polarity_contradiction`, `compartment_violation`, `unverified_entity_or_ptm`, `unverified_data_value`, `unverified_hypothesized_as_solid`, `missing_legend_entry`, `dangling_edge_reference`, `leftover_placeholder_prompt`, `major_node_or_label_overlap`, `text_clipped_outside_viewbox`, `svg_not_editable`, `blank_or_corrupt_render`, `data_encoding_mismatch`.
-2. If stdout prints **`[CONTRACT_GAP]`**, pass `--extra-result-fields /app/work/extra_fields.json` with grounded non-`null` values and rerun Step 3 until `self_check_pass=True`, `hard_blocker_count=0`, and `contract_gaps=[]`.
+2. If stdout prints **`[CONTRACT_GAP]`**, pass `--extra-result-fields /app/work/extra_fields.json` with grounded non-`null` values and rerun Step 2 until `self_check_pass=True`, `hard_blocker_count=0`, and `contract_gaps=[]`.
 
 ---
 
