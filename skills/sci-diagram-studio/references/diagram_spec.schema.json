@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sci-diagram-studio.local/schemas/diagram_spec.schema.json",
+  "title": "Scientific Diagram Specification (Create & Surgical Edit)",
+  "type": "object",
+  "required": ["mode"],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["create", "edit"],
+      "description": "Whether to generate a new layered editable SVG or surgically edit starting_svg."
+    },
+    "case_id": { "type": "string" },
+    "title": { "type": "string" },
+    "subtitle": { "type": "string" },
+    "diagram_kind": { "type": "string" },
+    "palette": {
+      "type": "string",
+      "enum": ["nature_clean", "bio_pathway", "okabe_ito_colorblind", "science_slate", "monochrome_print"]
+    },
+    "journal_preset": {
+      "type": "string",
+      "enum": ["default_publication", "nature_single_col", "nature_double_col", "science_full", "cell_full", "presentation_16x9"]
+    },
+    "schematic_not_experimental_data": { "type": "boolean", "default": true },
+    "source_citation": { "type": "string" },
+    "inspection_report_path": { "type": "string" },
+    "panel_layout": { "type": "string", "enum": ["horizontal", "vertical", "grid"] },
+    "panel_cols": { "type": "integer", "minimum": 1, "maximum": 4 },
+    "starting_svg": { "type": "string", "description": "Required in edit mode: path to existing .svg." },
+    "panels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind"],
+        "properties": {
+          "id": { "type": "string" },
+          "panel_label": { "type": "string" },
+          "title": { "type": "string" },
+          "kind": { "type": "string", "enum": ["schematic", "chart"] },
+          "layout": { "type": "string", "enum": ["left_to_right", "top_to_bottom", "bio_compartment", "explicit"] },
+          "zones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "label"],
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "parent_zone": { "type": "string" },
+                "dashed": { "type": "boolean" },
+                "source_ref": {}
+              }
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "label"],
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "subtitle": { "type": "string" },
+                "badge": { "type": "string" },
+                "role": { "type": "string" },
+                "shape": {
+                  "type": "string",
+                  "enum": ["rounded_rect", "pill", "hexagon", "diamond", "cylinder", "parallelogram", "ellipse", "stacked_cards", "callout_box"]
+                },
+                "zone_id": { "type": "string" },
+                "rank": { "type": "integer" },
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "w": { "type": "number" },
+                "h": { "type": "number" },
+                "source_ref": {}
+              }
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "source", "target", "relation_type"],
+              "properties": {
+                "id": { "type": "string" },
+                "source": { "type": "string" },
+                "target": { "type": "string" },
+                "relation_type": {
+                  "type": "string",
+                  "enum": [
+                    "activation", "inhibition", "indirect_activation", "indirect_inhibition",
+                    "bidirectional", "binding", "catalysis", "transport", "flow", "feedback", "association"
+                  ]
+                },
+                "label": { "type": "string" },
+                "feedback": { "type": "boolean" },
+                "dashed": { "type": "boolean" },
+                "source_ref": {}
+              }
+            }
+          },
+          "chart_type": {
+            "type": "string",
+            "enum": ["bar", "grouped_bar", "stacked_bar", "horizontal_bar", "line", "multi_line", "scatter", "dot_plot", "heatmap"]
+          },
+          "data_source": { "type": "string" },
+          "x_column": { "type": "string" },
+          "y_columns": { "type": "array", "items": { "type": "string" } },
+          "error_columns": {},
+          "x_label": { "type": "string" },
+          "y_label": { "type": "string" },
+          "y_unit": { "type": "string" },
+          "show_values": { "type": "boolean" }
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "description": "Surgical edit operations applied in edit mode.",
+      "items": {
+        "type": "object",
+        "required": ["action"],
+        "properties": {
+          "op_id": { "type": "string" },
+          "action": {
+            "type": "string",
+            "enum": [
+              "relabel_node", "replace_text", "update_style", "apply_palette",
+              "change_relation_type", "reverse_edge", "add_node", "add_edge",
+              "remove_element", "move_element", "reflow_labels", "update_legend",
+              "sync_legend_with_data", "add_annotation", "update_title", "normalize_export_compliance"
+            ]
+          },
+          "target_id": { "type": "string" },
+          "old_value": {},
+          "new_value": {},
+          "new_relation_type": { "type": "string" },
+          "dx": { "type": "number" },
+          "dy": { "type": "number" },
+          "reason": { "type": "string" },
+          "source_ref": {}
+        }
+      }
+    },
+    "legend": { "type": ["object", "boolean"] },
+    "annotations": { "type": "array" }
+  }
+}

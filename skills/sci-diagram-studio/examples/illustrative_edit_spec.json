@@ -1,0 +1,41 @@
+{
+  "_comment": "SYNTHETIC ILLUSTRATIVE EDIT SPEC ONLY — NOT a formal challenge answer.",
+  "mode": "edit",
+  "case_id": "example_synthetic_edit_01",
+  "title": "Surgical Revision of Existing Pathway Schematic",
+  "starting_svg": "/app/work/starting_schematic.svg",
+  "palette": "okabe_ito_colorblind",
+  "journal_preset": "nature_double_col",
+  "operations": [
+    {
+      "op_id": "op_01",
+      "action": "relabel_node",
+      "target_id": "kin",
+      "new_value": "MAPK1/ERK2",
+      "subtitle": "Thr185/Tyr187 phosphorylated",
+      "reason": "Replace generic placeholder with exact HGNC protein symbol from primary text.",
+      "source_ref": "Example Manuscript Sec. 2.1"
+    },
+    {
+      "op_id": "op_02",
+      "action": "change_relation_type",
+      "target_id": "e2",
+      "new_relation_type": "inhibition",
+      "new_label": "blocks phosphorylation",
+      "reason": "Fix erroneous activation arrowhead to perpendicular inhibition T-bar (-|).",
+      "source_ref": "Example Manuscript Fig. 1"
+    },
+    {
+      "op_id": "op_03",
+      "action": "reflow_labels",
+      "reason": "Resolve overlapping text labels without altering untouched groups.",
+      "source_ref": "preflight_svg_diagnostics"
+    },
+    {
+      "op_id": "op_04",
+      "action": "update_legend",
+      "reason": "Synchronize legend symbols with updated relation types.",
+      "source_ref": "diagram_consistency"
+    }
+  ]
+}

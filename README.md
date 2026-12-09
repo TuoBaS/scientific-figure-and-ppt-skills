@@ -23,6 +23,8 @@ All skills are pure UTF-8 text packages with zero external network dependencies,
 
 | `biological-mechanism-pathway` | Biological Mechanism & Signaling Pathway Diagrams (生物机制图与通路图) | [skills/biological-mechanism-pathway](skills/biological-mechanism-pathway) |
 
+| `sci-diagram-studio` | Scientific Schematic Generation & Editing (科研示意图生成与编辑) | [skills/sci-diagram-studio](skills/sci-diagram-studio) |
+
 ## Verification
 
 Each skill includes a standalone `scripts/self_check.py` and illustrative minimal examples under `examples/`.

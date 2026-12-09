@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""One-command end-to-end pipeline orchestrator for sci-diagram-studio.
+
+Chains:
+1. Build or surgically edit layered editable SVG (diagram_engine.py)
+2. Immutable version snapshot & version_history.json tracking (plus optional rollback)
+3. Provenance map + figure_gold_standard.json/.md + svg_diff.json/.md
+4. Multi-tier SVG -> vector PDF + high-DPI PNG rendering (render_and_audit.py)
+5. 14-point programmatic + scientific + visual QA & zero-null /app/output/result.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from common_utils import (
+    atomic_write_json,
+    ensure_dir,
+    normalize_diagram_spec,
+    read_json,
+    sha256_file,
+)
+from diagram_engine import (
+    build_svg_from_spec,
+    edit_svg_from_spec,
+    write_provenance_and_gold_standard,
+)
+from render_and_audit import (
+    assemble_result_json,
+    audit_diagram,
+    render_svg_to_pdf_and_png,
+)
+
+
+def _record_version_snapshot(
+    work_dir: Path,
+    out_dir: Path,
+    svg_path: Path,
+    version_tag: str,
+    note: str,
+    starting_svg: Optional[Path] = None,
+) -> Dict[str, Any]:
+    vdir = ensure_dir(work_dir / "versions")
+    hist_path = out_dir / "version_history.json"
+    history: Dict[str, Any] = read_json(hist_path) if hist_path.exists() else {"schema_version": "1.0", "versions": [], "delivery_version": None}
+
+    if starting_svg and starting_svg.exists() and not any(v.get("tag") == "v0_original" for v in history["versions"]):
+        v0_dst = vdir / "v0_original.svg"
+        shutil.copy2(starting_svg, v0_dst)
+        history["versions"].append({
+            "tag": "v0_original",
+            "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "snapshot_path": str(v0_dst),
+            "sha256": sha256_file(v0_dst),
+            "note": f"Original starting SVG: {starting_svg.name}",
+        })
+
+    snap_dst = vdir / f"{version_tag}.svg"
+    shutil.copy2(svg_path, snap_dst)
+    entry = {
+        "tag": version_tag,
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "snapshot_path": str(snap_dst),
+        "sha256": sha256_file(snap_dst),
+        "note": note,
+    }
+    history["versions"] = [v for v in history["versions"] if v.get("tag") != version_tag] + [entry]
+    history["delivery_version"] = version_tag
+    atomic_write_json(hist_path, history)
+    return history
+
+
+def rollback_version(work_dir: Path, out_dir: Path, to_version: str, out_svg: Path, reason: str = "") -> Dict[str, Any]:
+    hist_path = out_dir / "version_history.json"
+    if not hist_path.exists():
+        raise FileNotFoundError(f"version_history.json not found in {out_dir}")
+    history = read_json(hist_path)
+    match = next((v for v in history.get("versions", []) if v.get("tag") == to_version), None)
+    if not match:
+        raise ValueError(f"Version '{to_version}' not found in version_history.json")
+    snap = Path(match["snapshot_path"])
+    if not snap.exists():
+        raise FileNotFoundError(f"Snapshot file missing: {snap}")
+    actual_sha = sha256_file(snap)
+    if match.get("sha256") and actual_sha != match["sha256"]:
+        raise ValueError(f"Snapshot SHA-256 mismatch for {to_version}!")
+    shutil.copy2(snap, out_svg)
+    history["delivery_version"] = to_version
+    history.setdefault("rollback_events", []).append({
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "restored_to": to_version,
+        "restored_sha256": actual_sha,
+        "reason": reason or "Requested rollback",
+    })
+    atomic_write_json(hist_path, history)
+    return {"status": "rolled_back", "to_version": to_version, "sha256": actual_sha, "out_svg": str(out_svg)}
+
+
+def run_pipeline(
+    spec_path: Path,
+    work_dir: Path,
+    out_dir: Path,
+    case_json_path: Optional[Path] = None,
+    inspection_report_path: Optional[Path] = None,
+    svg_name: str = "diagram.svg",
+    dpi: int = 300,
+    round_num: int = 1,
+    extra_result_fields_path: Optional[Path] = None,
+    simulate_no_renderer: bool = False,
+) -> int:
+    ensure_dir(work_dir)
+    ensure_dir(out_dir)
+
+    raw_spec = read_json(spec_path)
+    spec = normalize_diagram_spec(raw_spec)
+    case_data = read_json(case_json_path) if case_json_path and case_json_path.exists() else {}
+
+    # Resolve inspection report automatically if not passed explicitly
+    if inspection_report_path is None:
+        if spec.get("inspection_report_path") and Path(spec["inspection_report_path"]).exists():
+            inspection_report_path = Path(spec["inspection_report_path"])
+        elif (work_dir / "inspect" / "inspection_report.json").exists():
+            inspection_report_path = work_dir / "inspect" / "inspection_report.json"
+    insp_data = read_json(inspection_report_path) if inspection_report_path and inspection_report_path.exists() else None
+
+    if "case_id" not in spec or spec.get("case_id") == "unknown_case":
+        spec["case_id"] = str(case_data.get("case_id") or case_data.get("id") or (insp_data or {}).get("case_id") or "unknown_case")
+
+    out_svg = out_dir / svg_name
+    out_pdf = out_dir / f"{out_svg.stem}.pdf"
+    out_png = out_dir / f"{out_svg.stem}.png"
+
+    # Step 1: Build or Surgically Edit SVG
+    starting_svg_path = Path(spec["starting_svg"]) if spec.get("starting_svg") else None
+    if spec["mode"] == "edit":
+        build_meta = edit_svg_from_spec(spec, out_svg)
+    else:
+        build_meta = build_svg_from_spec(spec, out_svg)
+    build_meta["case_id"] = spec["case_id"]
+
+    # Step 2: Provenance Map, Diff & Figure Gold Standard
+    artifact_paths = write_provenance_and_gold_standard(build_meta, spec, out_dir)
+    build_meta["artifact_paths"] = artifact_paths
+    atomic_write_json(work_dir / "build_metadata.json", build_meta)
+
+    # Step 3: Immutable Version Snapshot
+    vtag = f"v{round_num}_{spec['mode']}"
+    _record_version_snapshot(
+        work_dir, out_dir, out_svg, vtag,
+        note=f"Round {round_num} ({spec['mode']}): {spec.get('title', out_svg.name)}",
+        starting_svg=starting_svg_path,
+    )
+
+    # Step 4: Render SVG -> Vector PDF & High-DPI PNG
+    render_rep = render_svg_to_pdf_and_png(
+        out_svg, out_pdf, out_png, dpi=dpi, simulate_no_renderer=simulate_no_renderer
+    )
+    atomic_write_json(out_dir / "export_report.json", render_rep)
+
+    # Step 5: 14-Point Scientific + Structural + Visual QA
+    qa_rep = audit_diagram(
+        svg_path=out_svg,
+        render_report=render_rep,
+        build_meta=build_meta,
+        inspection_report=insp_data,
+        svg_diff=build_meta.get("svg_diff"),
+    )
+
+    # Step 6: Assemble Zero-null Harbor result.json
+    extra_fields = read_json(extra_result_fields_path) if extra_result_fields_path and extra_result_fields_path.exists() else None
+    result_obj, contract_gaps = assemble_result_json(
+        out_dir=out_dir,
+        svg_path=out_svg,
+        pdf_path=out_pdf,
+        png_path=out_png,
+        render_report=render_rep,
+        qa_report=qa_rep,
+        build_meta=build_meta,
+        case_data=case_data,
+        extra_fields=extra_fields,
+    )
+    atomic_write_json(out_dir / "qa_report.json", qa_rep)
+    atomic_write_json(out_dir / "result.json", result_obj)
+
+    for b in qa_rep.get("hard_blockers", []):
+        print(f"[HARD_BLOCKER:{b['code']}] {b['detail']}")
+
+    print(json.dumps({
+        "status": result_obj["status"],
+        "case_id": result_obj["case_id"],
+        "mode": build_meta["mode"],
+        "version": vtag,
+        "svg": str(out_svg),
+        "pdf": str(out_pdf) if out_pdf.exists() else None,
+        "png": str(out_png) if out_png.exists() else None,
+        "render_status": render_rep["render_status"],
+        "hard_blocker_count": qa_rep["hard_blocker_count"],
+        "warning_count": qa_rep["warning_count"],
+        "contract_gaps": contract_gaps,
+        "result_json": str(out_dir / "result.json"),
+    }, ensure_ascii=False, indent=2))
+
+    return 0 if qa_rep["hard_blocker_count"] == 0 else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="1-command sci-diagram-studio pipeline orchestrator.")
+    parser.add_argument("--spec", type=str, default=None, help="Path to diagram_spec.json")
+    parser.add_argument("--work-dir", type=str, required=True, help="Scratch directory (e.g. /app/work)")
+    parser.add_argument("--out-dir", type=str, required=True, help="Output directory (e.g. /app/output)")
+    parser.add_argument("--case-json", type=str, default=None, help="Path to /input/case.json")
+    parser.add_argument("--inspection-report", type=str, default=None, help="Optional path to inspection_report.json")
+    parser.add_argument("--svg-name", type=str, default="diagram.svg", help="Output SVG filename")
+    parser.add_argument("--dpi", type=int, default=300, help="Target PNG export DPI")
+    parser.add_argument("--round", type=int, default=1, help="Iteration round number")
+    parser.add_argument("--extra-result-fields", type=str, default=None, help="Optional JSON file for bespoke output_contract keys")
+    parser.add_argument("--simulate-no-renderer", action="store_true", help="Test flag: simulate unavailable renderer")
+    parser.add_argument("--rollback-to", type=str, default=None, help="Rollback out SVG to a saved version tag (e.g. v1_edit)")
+    parser.add_argument("--rollback-reason", type=str, default="", help="Reason logged for rollback")
+    args = parser.parse_args()
+
+    work_dir = Path(args.work_dir)
+    out_dir = Path(args.out_dir)
+
+    if args.rollback_to:
+        res = rollback_version(work_dir, out_dir, args.rollback_to, out_dir / args.svg_name, args.rollback_reason)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if not args.spec:
+        parser.error("--spec is required unless --rollback-to is used.")
+
+    return run_pipeline(
+        spec_path=Path(args.spec),
+        work_dir=work_dir,
+        out_dir=out_dir,
+        case_json_path=Path(args.case_json) if args.case_json else None,
+        inspection_report_path=Path(args.inspection_report) if args.inspection_report else None,
+        svg_name=args.svg_name,
+        dpi=args.dpi,
+        round_num=args.round,
+        extra_result_fields_path=Path(args.extra_result_fields) if args.extra_result_fields else None,
+        simulate_no_renderer=args.simulate_no_renderer,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,62 @@
+{
+  "_comment": "SYNTHETIC ILLUSTRATIVE OUTPUT ONLY — NOT a formal challenge result.",
+  "case_id": "example_synthetic_pathway_01",
+  "status": "completed",
+  "mode": "create",
+  "summary": "Mode=create; editable SVG 'diagram.svg' (4 entities, 4 relations, 0 data-bound charts); exports=['diagram.pdf', 'diagram.png']; QA hard_blockers=0, warnings=0.",
+  "editable_source": {
+    "path": "/app/output/diagram.svg",
+    "filename": "diagram.svg",
+    "format": "svg",
+    "sha256": "<computed_at_runtime>",
+    "viewBox": [0, 0, 760.0, 560.0],
+    "palette": "bio_pathway",
+    "editable_text_elements": 16,
+    "layered_groups": 8
+  },
+  "exports": {
+    "pdf": "/app/output/diagram.pdf",
+    "png": "/app/output/diagram.png",
+    "render_status": "ok",
+    "pdf_renderer": "chromium(--headless=new)",
+    "png_renderer": "chromium(--headless=new)",
+    "png_dimensions": [1520, 1120],
+    "journal_preset": "nature_double_col",
+    "export_report": "/app/output/export_report.json"
+  },
+  "sources": {
+    "provenance_map_json": "/app/output/provenance_map.json",
+    "provenance_map_md": "/app/output/provenance_map.md",
+    "entity_count": 4,
+    "edge_count": 4,
+    "chart_bindings": [],
+    "schematic_not_experimental_data": true
+  },
+  "change_records": [
+    {
+      "op_id": "create_initial",
+      "action": "create_editable_svg",
+      "target_id": "diagram.svg",
+      "before": null,
+      "after": "4 nodes, 4 edges, 3 zones, 0 charts",
+      "reason": "Generated layered editable scientific schematic from verified source spec.",
+      "source_ref": "Synthetic Example Manuscript (Section 2.1, Fig. 1)",
+      "status": "applied"
+    }
+  ],
+  "svg_diff": "",
+  "version_history": "/app/output/version_history.json",
+  "figure_gold_standard": {
+    "json": "/app/output/figure_gold_standard.json",
+    "md": "/app/output/figure_gold_standard.md"
+  },
+  "qa_report": {
+    "path": "/app/output/qa_report.json",
+    "passed": true,
+    "hard_blocker_count": 0,
+    "warning_count": 0,
+    "hard_blockers": [],
+    "warnings": []
+  },
+  "uncertainty": []
+}

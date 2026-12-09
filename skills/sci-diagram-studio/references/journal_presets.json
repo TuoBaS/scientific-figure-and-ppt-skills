@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sci-diagram-studio Journal Export Presets",
+  "presets": {
+    "nature_single_col": {
+      "journal": "Nature (Single Column)",
+      "width_mm": 89.0,
+      "max_height_mm": 220.0,
+      "target_dpi": 300,
+      "min_font_pt_print": 5.0,
+      "recommended_font_pt_print": 7.0,
+      "min_stroke_pt": 0.5,
+      "color_space_note": "RGB for online / CMYK-safe colorblind palette recommended"
+    },
+    "nature_double_col": {
+      "journal": "Nature (Double Column)",
+      "width_mm": 183.0,
+      "max_height_mm": 247.0,
+      "target_dpi": 300,
+      "min_font_pt_print": 5.0,
+      "recommended_font_pt_print": 7.0,
+      "min_stroke_pt": 0.5,
+      "color_space_note": "RGB for online / CMYK-safe colorblind palette recommended"
+    },
+    "science_full": {
+      "journal": "Science (Full Width)",
+      "width_mm": 180.0,
+      "max_height_mm": 230.0,
+      "target_dpi": 300,
+      "min_font_pt_print": 6.0,
+      "recommended_font_pt_print": 8.0,
+      "min_stroke_pt": 0.5,
+      "color_space_note": "Vector PDF/EPS/SVG with embedded fonts preferred"
+    },
+    "cell_full": {
+      "journal": "Cell Press (Full Width)",
+      "width_mm": 174.0,
+      "max_height_mm": 234.0,
+      "target_dpi": 300,
+      "min_font_pt_print": 6.0,
+      "recommended_font_pt_print": 8.0,
+      "min_stroke_pt": 0.5,
+      "color_space_note": "Vector PDF/SVG preferred; sans-serif Arial/Helvetica"
+    },
+    "presentation_16x9": {
+      "journal": "Academic Talk / Slide (16:9)",
+      "width_mm": 338.7,
+      "max_height_mm": 190.5,
+      "target_dpi": 200,
+      "min_font_pt_print": 10.0,
+      "recommended_font_pt_print": 12.0,
+      "min_stroke_pt": 1.0,
+      "color_space_note": "High-contrast sRGB"
+    },
+    "default_publication": {
+      "journal": "Standard Journal Publication",
+      "width_mm": 180.0,
+      "max_height_mm": 240.0,
+      "target_dpi": 300,
+      "min_font_pt_print": 6.0,
+      "recommended_font_pt_print": 7.5,
+      "min_stroke_pt": 0.5,
+      "color_space_note": "Colorblind-safe sRGB vector PDF + 300 DPI PNG preview"
+    }
+  }
+}

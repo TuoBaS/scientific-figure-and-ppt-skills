@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sci-diagram-studio.local/schemas/provenance_map.schema.json",
+  "title": "Scientific Diagram Provenance & Data Mapping Schema",
+  "type": "object",
+  "required": ["schema_version", "case_id", "mode", "svg_path", "svg_sha256", "entities", "edges", "change_records"],
+  "properties": {
+    "schema_version": { "type": "string" },
+    "case_id": { "type": "string" },
+    "mode": { "type": "string", "enum": ["create", "edit"] },
+    "svg_path": { "type": "string" },
+    "svg_sha256": { "type": "string" },
+    "schematic_not_experimental_data": { "type": "boolean" },
+    "palette": { "type": "string" },
+    "journal_preset": { "type": "string" },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["node_id", "label"],
+        "properties": {
+          "node_id": { "type": "string" },
+          "label": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "role": { "type": "string" },
+          "zone_id": { "type": "string" },
+          "panel_id": { "type": "string" },
+          "source_ref": {}
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["edge_id", "source", "target", "relation_type"],
+        "properties": {
+          "edge_id": { "type": "string" },
+          "source": { "type": "string" },
+          "target": { "type": "string" },
+          "relation_type": { "type": "string" },
+          "label": { "type": "string" },
+          "is_feedback": { "type": "boolean" },
+          "source_ref": {}
+        }
+      }
+    },
+    "zones": { "type": "array" },
+    "chart_bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "panel_id": { "type": "string" },
+          "chart_type": { "type": "string" },
+          "data_source": { "type": "string" },
+          "data_source_sha256": { "type": "string" },
+          "x_column": { "type": "string" },
+          "y_columns": { "type": "array", "items": { "type": "string" } },
+          "y_unit": { "type": "string" },
+          "legend_entries": { "type": "array" }
+        }
+      }
+    },
+    "change_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["op_id", "action", "status"],
+        "properties": {
+          "op_id": { "type": "string" },
+          "action": { "type": "string" },
+          "target_id": { "type": "string" },
+          "before": {},
+          "after": {},
+          "reason": { "type": "string" },
+          "source_ref": {},
+          "status": { "type": "string" }
+        }
+      }
+    }
+  }
+}

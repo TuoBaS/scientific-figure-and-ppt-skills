@@ -1,0 +1,39 @@
+{
+  "_comment": "SYNTHETIC ILLUSTRATIVE EXAMPLE ONLY — NOT a formal challenge answer.",
+  "mode": "create",
+  "case_id": "example_synthetic_pathway_01",
+  "title": "Illustrative Synthetic Signaling Cascade & Quantitative Response",
+  "subtitle": "Synthetic example demonstrating compartments, activation vs inhibition T-bar, and feedback routing",
+  "diagram_kind": "relationship_schematic",
+  "palette": "bio_pathway",
+  "journal_preset": "nature_double_col",
+  "schematic_not_experimental_data": true,
+  "source_citation": "Synthetic Example Manuscript (Section 2.1, Fig. 1)",
+  "panels": [
+    {
+      "id": "panel_a",
+      "panel_label": "(a)",
+      "title": "Compartment-Resolved Signaling Mechanism",
+      "kind": "schematic",
+      "layout": "top_to_bottom",
+      "zones": [
+        { "id": "z_extra", "label": "Extracellular Space", "source_ref": "Example Sec. 2.1" },
+        { "id": "z_cyto", "label": "Cytoplasm", "source_ref": "Example Sec. 2.1" },
+        { "id": "z_nuc", "label": "Nucleus", "source_ref": "Example Sec. 2.2" }
+      ],
+      "nodes": [
+        { "id": "lig", "label": "Ligand-X", "subtitle": "50 nM, 30 min", "role": "ligand", "shape": "pill", "zone_id": "z_extra", "source_ref": "Example Sec. 2.1" },
+        { "id": "kin", "label": "Kinase-A", "subtitle": "Phosphorylated active state", "role": "enzyme", "shape": "hexagon", "zone_id": "z_cyto", "source_ref": "Example Sec. 2.1" },
+        { "id": "inh", "label": "Inhibitor-Y", "subtitle": "10 μM antagonist", "role": "inhibitor", "shape": "pill", "zone_id": "z_cyto", "source_ref": "Example Sec. 2.2" },
+        { "id": "tf", "label": "TF-Beta", "subtitle": "Target gene transcription", "role": "gene", "shape": "parallelogram", "zone_id": "z_nuc", "source_ref": "Example Sec. 2.2" }
+      ],
+      "edges": [
+        { "id": "e1", "source": "lig", "target": "kin", "relation_type": "activation", "label": "activates", "source_ref": "Example Fig. 1" },
+        { "id": "e2", "source": "inh", "target": "kin", "relation_type": "inhibition", "label": "inhibits", "source_ref": "Example Fig. 1" },
+        { "id": "e3", "source": "kin", "target": "tf", "relation_type": "transport", "label": "nuclear translocation", "source_ref": "Example Fig. 1" },
+        { "id": "e4", "source": "tf", "target": "kin", "relation_type": "indirect_inhibition", "label": "negative feedback", "feedback": true, "source_ref": "Example Sec. 2.3" }
+      ]
+    }
+  ],
+  "legend": { "auto": true }
+}
