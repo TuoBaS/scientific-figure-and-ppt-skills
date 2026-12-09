@@ -1,0 +1,98 @@
+{
+  "illustrative_example": true,
+  "notice": "Synthetic illustrative example only; never substitute this example for real case source files.",
+  "mode": "create",
+  "case_id": "illustrative-catalytic-sensor-001",
+  "title": "Single-Atom Pt/CeO2 Interface Accelerates Low-Temp CO Sensing",
+  "subtitle": "Illustrative synthetic example (25 C, 50% RH, n = 5 devices)",
+  "takeaway_conclusion": "4.2x faster response (6.8 s) and 98.4% selectivity at room temperature",
+  "journal_preset": "elsevier_wide",
+  "layout": "three_panel_horizontal",
+  "palette": "acs_materials",
+  "language": "en",
+  "show_header": true,
+  "show_footer_legend": true,
+  "conditions": ["25 C", "50% RH", "10 ppm CO", "n = 5"],
+  "scale_bar": {
+    "label": "5 nm active terrace",
+    "provenance": "Synthetic Example Sec. 2.1"
+  },
+  "legend": [
+    {"label": "Pt1/CeO2 (This work)", "series_index": 0, "shape": "swatch", "provenance": "Synthetic Table 1"},
+    {"label": "Pt NP/CeO2 (Control)", "series_index": 1, "shape": "swatch", "provenance": "Synthetic Table 1"},
+    {"label": "O2 activation pathway", "shape": "arrow", "provenance": "Synthetic Fig. 2"}
+  ],
+  "panels": [
+    {
+      "id": "panel_problem",
+      "role": "problem",
+      "step_badge": "1. CHALLENGE",
+      "title": "Conventional Pt NP Drift",
+      "width_weight": 0.27,
+      "motif": {
+        "type": "comparison_split",
+        "labels": ["Pt NP (>150 C)", "Pt1 Site (25 C)", "CO poisoning", "Fast O* supply"],
+        "caption": "Sintering & high heat vs single-atom stability",
+        "provenance": "Synthetic Intro"
+      },
+      "bullets": [
+        {"text": "High operating heat (>150 C)", "provenance": "Synthetic Intro"},
+        {"text": "Cross-talk from H2 and CH4", "provenance": "Synthetic Intro"}
+      ]
+    },
+    {
+      "id": "panel_mechanism",
+      "role": "mechanism",
+      "step_badge": "2. INTERFACE MECHANISM",
+      "title": "Pt1-Ov Dual-Site Catalysis",
+      "width_weight": 0.41,
+      "motif": {
+        "type": "catalyst_surface",
+        "labels": ["CO (gas)", "Pt1 active site", "CeO2-x (Ov)", "CO2 + e- signal"],
+        "caption": "Room-temp Mars-van Krevelen redox cycle",
+        "provenance": "Synthetic Fig. 2"
+      },
+      "bullets": [
+        {"text": "Pt1 adsorbs CO without poisoning", "provenance": "Synthetic Sec. 3.1"},
+        {"text": "Adjacent Ov supplies reactive O*", "provenance": "Synthetic Sec. 3.2"}
+      ]
+    },
+    {
+      "id": "panel_result",
+      "role": "result",
+      "step_badge": "3. VERIFIED PERFORMANCE",
+      "title": "Selectivity & Speed Gain",
+      "width_weight": 0.32,
+      "mini_chart": {
+        "type": "bar",
+        "title": "Response Time t90 (s)",
+        "unit": "s",
+        "categories": ["Pt NP", "CeO2", "Pt1/CeO2"],
+        "series": [
+          {
+            "name": "t90 (s)",
+            "values": [28.6, 44.2, 6.8],
+            "errors": [1.8, 2.5, 0.4],
+            "provenance": "Synthetic Table 1"
+          }
+        ],
+        "significance": "p < 0.001",
+        "provenance": "Synthetic Table 1"
+      },
+      "kpis": [
+        {"value": "6.8", "unit": "s", "label": "t90 response", "delta": "4.2x faster", "tone": "positive", "provenance": "Synthetic Table 1"},
+        {"value": "98.4", "unit": "%", "label": "CO selectivity", "delta": "vs H2/CH4", "tone": "accent", "provenance": "Synthetic Table 1"}
+      ]
+    }
+  ],
+  "connectors": [
+    {"from_panel": "panel_problem", "to_panel": "panel_mechanism", "label": "Design", "relation": "flow"},
+    {"from_panel": "panel_mechanism", "to_panel": "panel_result", "label": "Readout", "relation": "convert"}
+  ],
+  "sources": [
+    {"id": "S1", "file": "synthetic_example.md", "location": "Table 1", "claim": "Pt1/CeO2 t90 = 6.8 +/- 0.4 s vs Pt NP 28.6 +/- 1.8 s; selectivity 98.4% at 25 C", "verified": true}
+  ],
+  "uncertainty": [
+    "Illustrative synthetic fixture; performance under >85% RH not tested."
+  ]
+}

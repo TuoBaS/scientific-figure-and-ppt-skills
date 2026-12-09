@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scientific Graphical Abstract Specification (ga_spec.json)",
+  "type": "object",
+  "required": ["panels"],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["create", "edit"],
+      "default": "create"
+    },
+    "case_id": {"type": "string"},
+    "title": {"type": "string", "description": "Concise graphical abstract headline (<= 14 words recommended)."},
+    "subtitle": {"type": "string", "description": "Optional brief condition or scope subtitle."},
+    "takeaway_conclusion": {"type": "string", "description": "Concise conclusion banner/badge text preserving key validity conditions."},
+    "journal_preset": {
+      "type": "string",
+      "enum": [
+        "elsevier_wide", "elsevier_tall", "acs_toc", "nature_banner",
+        "nature_wide", "cell_square", "rsc_toc", "wiley_toc", "grant_overview", "custom"
+      ],
+      "default": "nature_banner"
+    },
+    "canvas": {
+      "type": "object",
+      "properties": {
+        "width_px": {"type": "integer", "minimum": 300},
+        "height_px": {"type": "integer", "minimum": 200},
+        "print_width_mm": {"type": "number"},
+        "print_height_mm": {"type": "number"},
+        "target_dpi": {"type": "integer", "default": 300},
+        "exact_pixels": {"type": "boolean", "default": false}
+      }
+    },
+    "layout": {
+      "type": "string",
+      "enum": [
+        "auto", "three_panel_horizontal", "four_stage_horizontal",
+        "quadrant_square", "vertical_flow", "two_panel_comparison"
+      ],
+      "default": "auto"
+    },
+    "palette": {
+      "type": "string",
+      "enum": ["nature_biomed", "cell_molecular", "acs_materials", "okabe_ito_clean", "viridis_data"],
+      "default": "nature_biomed"
+    },
+    "language": {"type": "string", "enum": ["en", "zh", "bilingual"], "default": "en"},
+    "show_header": {"type": "boolean", "default": true},
+    "show_footer_legend": {"type": "boolean", "default": true},
+    "conditions": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Experimental or inference scope tags (e.g., 'pH 7.4', '37 C', 'n = 6 mice')."
+    },
+    "scale_bar": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string"},
+        "provenance": {"type": "string"}
+      }
+    },
+    "legend": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["label"],
+        "properties": {
+          "label": {"type": "string"},
+          "color": {"type": "string"},
+          "series_index": {"type": "integer"},
+          "shape": {"type": "string", "enum": ["swatch", "line", "dashed", "circle", "square", "triangle", "arrow", "inhibit"]},
+          "unit": {"type": "string"},
+          "provenance": {"type": "string"}
+        }
+      }
+    },
+    "panels": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "id": {"type": "string"},
+          "role": {
+            "type": "string",
+            "enum": ["problem", "method", "mechanism", "result", "conclusion", "comparison"],
+            "default": "method"
+          },
+          "step_badge": {"type": "string"},
+          "title": {"type": "string"},
+          "subtitle": {"type": "string"},
+          "width_weight": {"type": "number"},
+          "bullets": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {"type": "string"},
+                {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": {
+                    "text": {"type": "string"},
+                    "provenance": {"type": "string"},
+                    "emphasis": {"type": "boolean"}
+                  }
+                }
+              ]
+            }
+          },
+          "motif": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "cell_membrane", "cell_organelle", "protein_complex", "dna_rna_helix",
+                  "antibody_y", "vesicle_liposome", "pathway_chain",
+                  "benzene_molecule", "nanoparticle_core_shell", "crystal_lattice",
+                  "catalyst_surface", "electrode_cell",
+                  "microfluidic_chip", "sensor_probe", "spectrometer_beam",
+                  "neural_layers", "encoder_decoder", "database_cohort",
+                  "comparison_split", "none"
+                ]
+              },
+              "labels": {"type": "array", "items": {"type": "string"}},
+              "caption": {"type": "string"},
+              "causal_edges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "from": {"type": "string"},
+                    "to": {"type": "string"},
+                    "relation": {"type": "string", "enum": ["activate", "inhibit", "convert", "transport", "indirect"]},
+                    "label": {"type": "string"}
+                  }
+                }
+              },
+              "provenance": {"type": "string"}
+            }
+          },
+          "mini_chart": {
+            "type": "object",
+            "properties": {
+              "type": {"type": "string", "enum": ["bar", "grouped_bar", "line_series", "scatter", "heatmap_grid"]},
+              "title": {"type": "string"},
+              "x_label": {"type": "string"},
+              "y_label": {"type": "string"},
+              "unit": {"type": "string"},
+              "categories": {"type": "array", "items": {"type": "string"}},
+              "series": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {"type": "string"},
+                    "values": {"type": "array", "items": {"type": "number"}},
+                    "errors": {"type": "array", "items": {"type": "number"}},
+                    "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                    "color": {"type": "string"},
+                    "provenance": {"type": "string"}
+                  }
+                }
+              },
+              "matrix": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+              "row_labels": {"type": "array", "items": {"type": "string"}},
+              "col_labels": {"type": "array", "items": {"type": "string"}},
+              "significance": {"type": "string"},
+              "provenance": {"type": "string"}
+            }
+          },
+          "kpis": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["value", "label"],
+              "properties": {
+                "value": {"type": "string"},
+                "unit": {"type": "string"},
+                "label": {"type": "string"},
+                "delta": {"type": "string"},
+                "condition": {"type": "string"},
+                "tone": {"type": "string", "enum": ["positive", "neutral", "negative", "accent"]},
+                "provenance": {"type": "string"}
+              }
+            }
+          },
+          "provenance": {"type": "string"}
+        }
+      }
+    },
+    "connectors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from_panel": {"type": "string"},
+          "to_panel": {"type": "string"},
+          "label": {"type": "string"},
+          "relation": {"type": "string", "enum": ["flow", "activate", "inhibit", "convert", "indirect"]},
+          "provenance": {"type": "string"}
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "file": {"type": "string"},
+          "location": {"type": "string"},
+          "claim": {"type": "string"},
+          "verified": {"type": "boolean"}
+        }
+      }
+    },
+    "uncertainty": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "edit_plan": {
+      "type": "object",
+      "description": "Used when mode == 'edit' to surgically modify an existing SVG without flattening untouched layers.",
+      "properties": {
+        "source_svg": {"type": "string"},
+        "target_preset": {"type": "string"},
+        "operations": {
+          "type": "array",
+          "items": {"type": "object"}
+        }
+      }
+    }
+  }
+}

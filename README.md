@@ -25,6 +25,8 @@ All skills are pure UTF-8 text packages with zero external network dependencies,
 
 | `sci-diagram-studio` | Scientific Schematic Generation & Editing (科研示意图生成与编辑) | [skills/sci-diagram-studio](skills/sci-diagram-studio) |
 
+| `scientific-graphical-abstract` | Editable Scientific Graphical Abstracts (可编辑科研图形摘要) | [skills/scientific-graphical-abstract](skills/scientific-graphical-abstract) |
+
 ## Verification
 
 Each skill includes a standalone `scripts/self_check.py` and illustrative minimal examples under `examples/`.
