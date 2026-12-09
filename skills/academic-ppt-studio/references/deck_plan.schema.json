@@ -254,6 +254,18 @@
         },
         "takeaways": { "type": "array", "items": { "$ref": "#/$defs/bulletItem" } },
         "limitations": { "type": "array", "items": { "$ref": "#/$defs/bulletItem" } },
+        "kpis": {
+          "type": "array",
+          "description": "Optional 2-4 headline KPI stat cards rendered above the slide body.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": { "type": "string" },
+              "label": { "type": "string" },
+              "delta": { "type": "string" }
+            }
+          }
+        },
         "takeaway": { "type": "string" },
         "provenance_footer": { "type": "string" },
         "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidenceItem" } },

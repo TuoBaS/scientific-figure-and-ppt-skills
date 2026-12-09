@@ -2,7 +2,7 @@
 
 - **赛题 ID**：`ppt-6ad93034`（学术 PPT 生成与编辑：学术汇报：组织页面，也保留证据映射）
 - **作者**：咕咕嘎嘎
-- **GitHub 公开链接**：*(发布至公开仓库后，请在提交目录根路径放置 `GITHUB_URL.txt` 填入无需登录即可访问的公开 URL)*
+- **GitHub 公开链接**：https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/academic-ppt-studio（已同步写入根目录 `GITHUB_URL.txt`，无需登录即可直接浏览完整作品）
 
 ---
 
@@ -32,17 +32,18 @@
   - 自动按图注几何坐标或显式 `bbox_norm` 裁剪 PDF 图表并纯 Pillow 去除白边；同步解析 CSV/TSV/JSON/Markdown 数据表为保留原始精度的 `data_manifest.json`。
   - 强制为每个视觉资产打标 `asset_kind`、`attribution`（`this_paper` / `prior_work` / `adapted_from_prior_work`）与 `redraw_policy`：仅在存在已核验数据表时允许 `redraw_native_chart` / `redraw_native_table`；位图无源数据、电镜实拍图与原理示意图严格锁定为 `quote_original_only`，从机制上杜绝捏造曲线。
 - **`scripts/deck_engine.py`（双模式生成器、非破坏性外科手术编辑器与页级金标准输出）**：
-  - 内置宽容 JSON 简写规范化器（自动兼容 `slide_type`/`role`/`points`/`notes` 字符串/`left`/`right`/`ops`/`rewrite_slide`/`edit_cell` 等常见简写），降低 Agent 调用失败率。
-  - **`create` 模式**：严格继承模板尺寸、母版、主题色系与页脚/页码槽位，自动清除空占位符；支持 10 类原生可编辑学术版式（含绑定已核验 CSV 的原生可编辑 OOXML 图表 `chart_with_takeaways`、原生表格与流程图）；内置中英混排宽度估算、字号可读性下限保护与基于 `fc-list` 的度量兼容字体解析（且仅扫描页面正文而非文件路径）。
+  - 内置宽容 JSON 简写规范化器（自动兼容 `slide_type`/`role`/`points`/`notes` 字符串/`left`/`right`/`kpis`/`ops`/`rewrite_slide`/`edit_cell` 等常见简写），降低 Agent 调用失败率。
+  - **高规格学术视觉工艺**：自动检测高校/会议模板深色顶栏与边角 Logo 避让区（深色顶栏自动切白字居中，浅色顶栏自动渲染章节眉标 Eyebrow Tag + 双色细线分割）；支持 2–4 张顶部强调色边条 KPI 指标卡片（`kpis`）与底部 Takeaway 结论横幅；全量文本 run 写入显式 `<a:latin>` + `<a:ea>` 双槽位字体 XML，确保中英混排零乱码。
+  - **`create` 模式**：严格继承模板尺寸、母版、主题色系与页脚/页码槽位，自动清除空占位符；支持 10 类原生可编辑学术版式（含绑定已核验 CSV 的原生可编辑 OOXML 图表 `chart_with_takeaways`、原生表格与流程图）；内置中英混排宽度估算、字号可读性下限保护与基于 `fc-list` 的度量兼容字体解析（仅扫描页面正文而非文件路径）。
   - **`edit` 模式**：支持 15 种原子级局部编辑操作，完全不修改未涉及页面及母版/主题 XML，并输出结构化 `change_records`、`intended_modified_slide_ids` 以及机读/Markdown 双格式**页级金标准（`page_gold_standard.json/.md`）**与页级证据映射（`evidence_map.json/.md`）。
 - **`scripts/version_diff.py`（多轮版本快照、逐页结构化 Diff 与安全回退）**：
   - `snapshot` 保存不可变 `.pptx` 快照与 OOXML 部件 SHA-256 指纹，维护 `version_history.json` 并标记当前交付版 `delivery_version`。
   - `diff` 基于持久 `slide_id` 对齐前后版本，输出 `deck_diff.json/.md`，给出母版/主题/版式无损证明与零连带损伤检测（`collateral_damage == false`）。
   - `rollback` 字节级 SHA-256 校验恢复任意历史快照并保留完整审计轨迹。
-- **`scripts/render_and_audit.py`（隔离渲染、硬阻断/建议分级 12 项质检与零 `null` 契约装配）**：
-  - 使用独立临时 profile（`-env:UserInstallation=...`）调用无头 LibreOffice 导出 `.pdf` 并经 `pdftoppm`/PyMuPDF 渲染逐页 `.png` 预览（无渲染器时诚实标记 `renderer_unavailable` 与 `status: "partial"`）。
-  - 严格区分**硬事实/结构阻断（`hard_blockers`）**与**模板/版式建议（`warnings`）**：绝不因模板自带 8pt 页脚/页码或轻微风格提示误将 `status` 降级为 `partial`；同时内置全量 `output_contract` 语义别名映射、`--extra-result-fields` 合并与 `[CONTRACT_GAP]` 缺口告警，确保所有契约必填键零 `null`。
-- **`scripts/run_pipeline.py` 与 `scripts/self_check.py`**：提供一键串联构建/编辑、页级金标准、快照/Diff、渲染质检与契约装配的端到端编排器，以及可供第三方评审独立复核 `/app/output` 完整性与零 `null` 契约的复用自检脚本（配套 `references/page_gold_standard_template.md`）。
+- **`scripts/render_and_audit.py`（隔离渲染、PDF 字体/图像一致性审计、硬阻断分级 12 项质检与零 `null` 契约装配）**：
+  - 使用独立临时 profile（`-env:UserInstallation=...`）调用无头 LibreOffice 导出 `.pdf` 并经 `pdftoppm`/PyMuPDF 渲染逐页 `.png` 预览，同时执行 **`render.pdf_audit`** 逐页校验导出 PDF 的嵌入字体清单与图像留存一致性（验证 PPTX 配图未在导出中丢失）；无渲染器时诚实标记 `renderer_unavailable` 与 `status: "partial"`。
+  - 严格区分**硬事实/结构阻断（`hard_blockers`）**与**模板/版式建议（`warnings`）**，并内置科学等价单位标准化（如 `ug/mL == μg/mL`、`degC == °C`、`percent == %`）与显式近似表述识别（如 `~95%`）：绝不因模板自带 8pt 页脚/页码或等价单位写法误将 `status` 降级为 `partial`；同时内置全量 `output_contract` 语义别名映射、`--extra-result-fields` 合并与 `[CONTRACT_GAP]` 缺口告警，确保所有契约必填键零 `null`。
+- **`scripts/run_pipeline.py`（Path A 声明式 + Path B `--audit-existing` 定制 `python-pptx` 双路径编排）与 `scripts/self_check.py`**：既支持标准声明式一键编排，也提供 Path B 逃生通道（直接对定制 `python-pptx` 成品执行快照/Diff、自动提取页级金标准与证据映射、渲染审计与零 `null` 契约装配），配套可复用独立自检脚本与 `references/page_gold_standard_template.md`。
 
 ### 2. 输入、输出与适用边界
 - **输入**：论文 PDF、Markdown/TXT/LaTeX 提纲、CSV/TSV/JSON 数据表、独立图片、可选 `.pptx` 模板或已有起始演示文稿 `starting_deck.pptx`、任务约束（听众、时长、页数范围、语言与 `output_contract`）。

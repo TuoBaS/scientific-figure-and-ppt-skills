@@ -39,6 +39,7 @@ from common_utils import (
     discover_system_fonts,
     hex_to_rgb,
     load_json,
+    relative_luminance,
     resolve_font_family,
     rgb_to_hex,
     save_json,
@@ -48,6 +49,36 @@ from common_utils import (
 
 EMU_PER_IN = 914400
 EMU_PER_PT = 12700
+
+_ACTIVE_EA_FONT: Optional[str] = None
+
+ROLE_EYEBROWS_EN: Dict[str, str] = {
+    "motivation_gap": "MOTIVATION & GAP",
+    "research_question": "RESEARCH QUESTION",
+    "method_overview": "METHODOLOGY OVERVIEW",
+    "method_detail": "TECHNICAL DESIGN",
+    "experimental_setup": "EXPERIMENTAL SETUP",
+    "main_results": "KEY QUANTITATIVE RESULTS",
+    "ablation_analysis": "ABLATION & ANALYSIS",
+    "case_study": "CASE STUDY",
+    "limitations_future": "LIMITATIONS & OUTLOOK",
+    "conclusion_takeaways": "KEY TAKEAWAYS",
+    "backup_qa": "SUPPLEMENTARY / Q&A",
+}
+
+ROLE_EYEBROWS_ZH: Dict[str, str] = {
+    "motivation_gap": "研究动机与痛点",
+    "research_question": "核心科学问题",
+    "method_overview": "方法框架总览",
+    "method_detail": "核心技术设计",
+    "experimental_setup": "实验配置与基准",
+    "main_results": "核心定量结果",
+    "ablation_analysis": "消融与机理分析",
+    "case_study": "代表性案例分析",
+    "limitations_future": "局限性与未来展望",
+    "conclusion_takeaways": "核心结论总结",
+    "backup_qa": "补充材料与问答",
+}
 
 PLACEHOLDER_JUNK = (
     "click to add title",
@@ -375,6 +406,144 @@ def _add_rect(
     return shp
 
 
+def _set_run_font(
+    run: Any,
+    font_name: str,
+    size_pt: float,
+    bold: bool = False,
+    italic: bool = False,
+    color_hex: Optional[str] = None,
+    ea_font: Optional[str] = None,
+) -> None:
+    """Set explicit <a:latin> AND <a:ea> dual-slot OOXML typography for crisp mixed Latin+CJK rendering."""
+    from pptx.oxml.xmlchemy import OxmlElement  # type: ignore
+    from pptx.util import Pt  # type: ignore
+
+    run.font.name = font_name
+    run.font.size = Pt(size_pt)
+    run.font.bold = bold
+    run.font.italic = italic
+    if color_hex:
+        run.font.color.rgb = _rgb(color_hex)
+
+    ea_target = ea_font or _ACTIVE_EA_FONT or font_name
+    try:
+        rPr = run._r.get_or_add_rPr()
+        ea_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}ea"
+        ea_el = rPr.find(ea_tag)
+        if ea_el is None:
+            ea_el = OxmlElement("a:ea")
+            rPr.append(ea_el)
+        ea_el.set("typeface", ea_target)
+    except Exception:
+        pass
+
+
+def _inspect_slide_template_header(slide: Any, slide_w_in: float, slide_h_in: float) -> Dict[str, Any]:
+    """Detect dark institutional top header banners and corner logo exclusion zones on template masters/layouts."""
+    info: Dict[str, Any] = {
+        "has_dark_header_banner": False,
+        "header_banner_bottom_in": 0.0,
+        "logo_boxes_in": [],
+    }
+    containers = [slide]
+    try:
+        if slide.slide_layout is not None:
+            containers.append(slide.slide_layout)
+            if slide.slide_layout.slide_master is not None:
+                containers.append(slide.slide_layout.slide_master)
+    except Exception:
+        pass
+
+    for cont in containers:
+        try:
+            for sh in cont.shapes:
+                if getattr(sh, "is_placeholder", False):
+                    continue
+                l_in = sh.left / EMU_PER_IN
+                t_in = sh.top / EMU_PER_IN
+                w_in = sh.width / EMU_PER_IN
+                h_in = sh.height / EMU_PER_IN
+                if t_in <= 0.35 and 0.40 <= h_in <= 1.65 and w_in >= slide_w_in * 0.65:
+                    try:
+                        if sh.fill and sh.fill.type is not None:
+                            rgb_obj = getattr(sh.fill.fore_color, "rgb", None)
+                            if rgb_obj is not None:
+                                r, g, b = rgb_obj[0], rgb_obj[1], rgb_obj[2]
+                                if relative_luminance((r, g, b)) < 0.36:
+                                    info["has_dark_header_banner"] = True
+                                    info["header_banner_bottom_in"] = max(info["header_banner_bottom_in"], t_in + h_in)
+                    except Exception:
+                        pass
+                elif t_in <= 1.35 and h_in <= 1.45 and w_in <= slide_w_in * 0.30:
+                    if "PICTURE" in str(sh.shape_type) or (w_in >= 0.35 and h_in >= 0.35):
+                        info["logo_boxes_in"].append((l_in, t_in, l_in + w_in, t_in + h_in))
+        except Exception:
+            continue
+    return info
+
+
+def _add_kpi_strip(
+    slide: Any,
+    kpis: Sequence[Dict[str, Any]],
+    left_in: float,
+    top_in: float,
+    width_in: float,
+    height_in: float,
+    title_font: str,
+    body_font: str,
+    palette: Dict[str, str],
+) -> List[int]:
+    """Render 2-4 crisp accent-top-bordered KPI / key-metric callout stat cards."""
+    from pptx.enum.text import PP_ALIGN  # type: ignore
+    from pptx.util import Pt  # type: ignore
+
+    items = [k for k in kpis if isinstance(k, dict) and (k.get("value") or k.get("label"))][:4]
+    if not items:
+        return []
+    ids: List[int] = []
+    gap = 0.22
+    card_w = (width_in - gap * (len(items) - 1)) / len(items)
+    for idx, kpi in enumerate(items):
+        cx = left_in + idx * (card_w + gap)
+        acc = palette["primary"] if idx % 2 == 0 else palette["accent"]
+        card = _add_rect(slide, cx, top_in, card_w, height_in, fill_hex=palette["card_bg"], border_hex=palette["border"], border_pt=0.75, rounded=True)
+        bar = _add_rect(slide, cx, top_in, card_w, 0.06, fill_hex=acc)
+        tb = slide.shapes.add_textbox(_in(cx + 0.12), _in(top_in + 0.09), _in(card_w - 0.24), _in(height_in - 0.14))
+        tf = tb.text_frame
+        tf.clear()
+        tf.word_wrap = True
+        ids.extend([card.shape_id, bar.shape_id, tb.shape_id])
+
+        val_txt = str(kpi.get("value") or "").strip()
+        lbl_txt = str(kpi.get("label") or "").strip()
+        delta_txt = str(kpi.get("delta") or kpi.get("sub") or "").strip()
+
+        p1 = tf.paragraphs[0]
+        p1.alignment = PP_ALIGN.LEFT
+        p1.space_after = Pt(1.0)
+        r1 = p1.add_run()
+        r1.text = val_txt
+        val_pt = 20.5 if len(val_txt) <= 11 else 16.5
+        _set_run_font(r1, title_font, val_pt, bold=True, color_hex=acc)
+
+        if lbl_txt:
+            p2 = tf.add_paragraph()
+            p2.alignment = PP_ALIGN.LEFT
+            p2.space_after = Pt(1.0)
+            r2 = p2.add_run()
+            r2.text = lbl_txt
+            _set_run_font(r2, body_font, 11.5, bold=True, color_hex=palette["text"])
+
+        if delta_txt:
+            p3 = tf.add_paragraph()
+            p3.alignment = PP_ALIGN.LEFT
+            r3 = p3.add_run()
+            r3.text = delta_txt
+            _set_run_font(r3, body_font, 11.0, italic=True, color_hex=palette["muted"])
+    return ids
+
+
 def _populate_bullets_frame(
     tf: Any,
     bullets: Sequence[Any],
@@ -423,24 +592,15 @@ def _populate_bullets_frame(
         p.line_spacing = 1.20
         r_dot = p.add_run()
         r_dot.text = "▸ "
-        r_dot.font.name = font_name
-        r_dot.font.size = Pt(chosen_pt)
-        r_dot.font.bold = True
-        r_dot.font.color.rgb = _rgb(palette["primary"])
+        _set_run_font(r_dot, font_name, chosen_pt, bold=True, color_hex=palette["primary"])
         if lead:
             r_lead = p.add_run()
             r_lead.text = f"{lead}: " if txt else lead
-            r_lead.font.name = font_name
-            r_lead.font.size = Pt(chosen_pt)
-            r_lead.font.bold = True
-            r_lead.font.color.rgb = _rgb(palette["text"])
+            _set_run_font(r_lead, font_name, chosen_pt, bold=True, color_hex=palette["text"])
         if txt:
             r_txt = p.add_run()
             r_txt.text = txt
-            r_txt.font.name = font_name
-            r_txt.font.size = Pt(chosen_pt)
-            r_txt.font.bold = False
-            r_txt.font.color.rgb = _rgb(palette["text"])
+            _set_run_font(r_txt, font_name, chosen_pt, bold=False, color_hex=palette["text"])
     return (chosen_pt, overflow)
 
 
@@ -485,74 +645,97 @@ def _add_textbox_fitted(
         p.alignment = align_map.get(align, PP_ALIGN.LEFT)
         run = p.add_run()
         run.text = line
-        run.font.name = font_name
-        run.font.size = Pt(chosen_pt)
-        run.font.bold = bold
-        run.font.color.rgb = _rgb(color_hex)
+        _set_run_font(run, font_name, chosen_pt, bold=bold, color_hex=color_hex)
     return (tb, chosen_pt, overflow)
 
 
 def _add_slide_header(
     slide: Any,
     title: str,
-    role_tag: str,
+    role_key: str,
     slide_w_in: float,
+    slide_h_in: float,
     title_font: str,
     palette: Dict[str, str],
-) -> Tuple[Set[int], bool]:
-    from pptx.util import Pt  # type: ignore
+    is_zh: bool = False,
+) -> Tuple[Set[int], bool, float]:
+    """Render slide header with dark-banner detection, corner logo exclusion, eyebrow tag & two-tone hairline."""
+    from pptx.enum.text import MSO_ANCHOR  # type: ignore
+
+    hdr_info = _inspect_slide_template_header(slide, slide_w_in, slide_h_in)
+    has_dark_hdr = hdr_info["has_dark_header_banner"]
+    logo_boxes = hdr_info["logo_boxes_in"]
 
     keep_ids: Set[int] = set()
     overflow = False
     m_l = 0.55
-    title_w = slide_w_in - 1.10
+    left_x = m_l
+    right_x = slide_w_in - m_l
+    for (lx0, ly0, lx1, ly1) in logo_boxes:
+        if ly0 < 1.25:
+            if lx0 > slide_w_in * 0.55:
+                right_x = min(right_x, lx0 - 0.18)
+            elif lx1 < slide_w_in * 0.35:
+                left_x = max(left_x, lx1 + 0.18)
+    title_w = max(4.2, right_x - left_x)
 
-    # Reuse template title placeholder if present and nicely located
+    # Crisp section Eyebrow Tag above light-header title (respecting logo boxes)
+    eyebrow_map = ROLE_EYEBROWS_ZH if is_zh else ROLE_EYEBROWS_EN
+    eyebrow_txt = eyebrow_map.get(role_key.lower(), role_key.replace("_", " ").upper() if role_key else "")
+    title_top = 0.22 if has_dark_hdr else (0.38 if eyebrow_txt else 0.30)
+    if not has_dark_hdr and eyebrow_txt:
+        eb_clear = not any(lx0 < left_x + 3.4 and ly0 < 0.40 for (lx0, ly0, lx1, ly1) in logo_boxes)
+        if eb_clear:
+            tb_eb, _, _ = _add_textbox_fitted(
+                slide, left_x, 0.12, min(4.6, title_w), 0.24, eyebrow_txt,
+                title_font, palette["accent"], preferred_pt=9.5, min_pt=8.5, bold=True, align="left"
+            )
+            keep_ids.add(tb_eb.shape_id)
+
+    title_color = "#FFFFFF" if has_dark_hdr else palette["text"]
     title_ph = slide.shapes.title
     if title_ph is not None and title_ph.has_text_frame:
         keep_ids.add(title_ph.shape_id)
-        title_ph.left = _in(m_l)
-        title_ph.top = _in(0.32)
+        title_ph.left = _in(left_x)
+        title_ph.top = _in(title_top)
         title_ph.width = _in(title_w)
-        title_ph.height = _in(0.74)
+        title_ph.height = _in(0.72)
         tf = title_ph.text_frame
         tf.clear()
         tf.word_wrap = True
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE if has_dark_hdr else MSO_ANCHOR.TOP
         chosen_pt, overflow = choose_fitted_font_size(
             [title],
             box_width_pt=_in_to_pt(title_w - 0.1),
-            box_height_pt=_in_to_pt(0.70),
-            preferred_pt=24.0,
+            box_height_pt=_in_to_pt(0.68),
+            preferred_pt=23.5,
             min_pt=17.5,
             line_spacing=1.12,
         )
         p = tf.paragraphs[0]
         r = p.add_run()
         r.text = title
-        r.font.name = title_font
-        r.font.size = Pt(chosen_pt)
-        r.font.bold = True
-        r.font.color.rgb = _rgb(palette["text"])
+        _set_run_font(r, title_font, chosen_pt, bold=True, color_hex=title_color)
     else:
         tb, _, overflow = _add_textbox_fitted(
-            slide, m_l, 0.32, title_w, 0.74, title, title_font, palette["text"],
-            preferred_pt=24.0, min_pt=17.5, bold=True
+            slide, left_x, title_top, title_w, 0.72, title, title_font, title_color,
+            preferred_pt=23.5, min_pt=17.5, bold=True
         )
         keep_ids.add(tb.shape_id)
 
-    # Crisp accent underline bar
-    bar = _add_rect(slide, m_l, 1.09, slide_w_in - 1.10, 0.035, fill_hex=palette["primary"])
-    keep_ids.add(bar.shape_id)
+    if has_dark_hdr:
+        content_start_y = max(1.24, hdr_info["header_banner_bottom_in"] + 0.18)
+    else:
+        # Two-tone hairline divider below light header: leading accent bar + crisp muted rule
+        div_y = title_top + 0.74
+        full_w = slide_w_in - 2 * m_l
+        lead_w = full_w * 0.24
+        b_lead = _add_rect(slide, m_l, div_y, lead_w, 0.04, fill_hex=palette["primary"])
+        b_rest = _add_rect(slide, m_l + lead_w, div_y + 0.01, full_w - lead_w, 0.02, fill_hex=palette["border"])
+        keep_ids.update([b_lead.shape_id, b_rest.shape_id])
+        content_start_y = max(1.24, div_y + 0.16)
 
-    if role_tag:
-        tag_w = min(2.4, max(1.1, len(role_tag) * 0.11 + 0.35))
-        tb_tag, _, _ = _add_textbox_fitted(
-            slide, slide_w_in - 0.55 - tag_w, 0.06, tag_w, 0.24, role_tag.upper(),
-            title_font, palette["primary"], preferred_pt=9.5, min_pt=8.5, bold=True, align="right"
-        )
-        keep_ids.add(tb_tag.shape_id)
-
-    return (keep_ids, overflow)
+    return (keep_ids, overflow, content_start_y)
 
 
 def _add_provenance_footer(
@@ -929,10 +1112,7 @@ def _add_native_table(
         p.alignment = PP_ALIGN.LEFT if c_idx == 0 else PP_ALIGN.CENTER
         r = p.add_run()
         r.text = str(h_val)
-        r.font.name = body_font
-        r.font.size = Pt(cell_pt)
-        r.font.bold = True
-        r.font.color.rgb = _rgb("#FFFFFF")
+        _set_run_font(r, body_font, cell_pt, bold=True, color_hex="#FFFFFF")
 
     for r_idx, row in enumerate(rows):
         is_hl = r_idx in hl_set
@@ -950,10 +1130,7 @@ def _add_native_table(
             p.alignment = PP_ALIGN.LEFT if c_idx == 0 else PP_ALIGN.CENTER
             r = p.add_run()
             r.text = val
-            r.font.name = body_font
-            r.font.size = Pt(cell_pt)
-            r.font.bold = is_hl
-            r.font.color.rgb = _rgb(palette["text"])
+            _set_run_font(r, body_font, cell_pt, bold=is_hl, color_hex=palette["text"])
     return (tbl_shape.shape_id, overflow)
 
 
@@ -1029,11 +1206,22 @@ def _build_single_slide(
             keep_ids.add(m_tb.shape_id)
 
     else:
-        hdr_ids, hdr_ov = _add_slide_header(slide, title, role_tag, sw, title_font, palette)
+        role_key = str(slide_spec.get("narrative_role") or "").strip()
+        hdr_ids, hdr_ov, hdr_content_y = _add_slide_header(slide, title, role_key, sw, sh, title_font, palette, is_zh=is_zh)
         keep_ids.update(hdr_ids)
         if hdr_ov:
             overflow_flags.append("title")
+        content_y = hdr_content_y
 
+        # Optional KPI / Key-Metric Callout Strip across top of content area
+        kpis = slide_spec.get("kpis") or slide_spec.get("metrics") or []
+        if isinstance(kpis, list) and kpis:
+            kpi_h = 1.05
+            k_ids = _add_kpi_strip(slide, kpis, m_l, content_y, content_w, kpi_h, title_font, body_font, palette)
+            keep_ids.update(k_ids)
+            content_y += kpi_h + 0.16
+
+        content_h = max(2.2, content_bottom - content_y)
         takeaway = str(slide_spec.get("takeaway") or "").strip()
         takeaway_h = 0.62 if takeaway else 0.0
         body_h = content_h - (takeaway_h + 0.14 if takeaway else 0.0)
@@ -1993,7 +2181,7 @@ def _detect_plan_cjk_and_ui_lang(plan: Dict[str, Any]) -> Tuple[bool, bool]:
         for k in ("title", "subtitle", "authors", "affiliation", "takeaway", "venue_or_tag", "provenance_footer"):
             if s.get(k):
                 display_chunks.append(str(s[k]))
-        for list_k in ("bullets", "takeaways", "limitations", "steps"):
+        for list_k in ("bullets", "takeaways", "limitations", "steps", "kpis", "metrics"):
             for item in s.get(list_k) or []:
                 display_chunks.append(str(item))
         for col_k in ("left_column", "right_column"):
@@ -2281,6 +2469,9 @@ def main() -> int:
 
     title_font_res = resolve_font_family(req_title_font, installed, needs_cjk=needs_cjk_font)
     body_font_res = resolve_font_family(req_body_font, installed, needs_cjk=needs_cjk_font)
+    ea_font_res = resolve_font_family(req_body_font, installed, needs_cjk=True)
+    global _ACTIVE_EA_FONT
+    _ACTIVE_EA_FONT = ea_font_res["resolved"]
     title_font = title_font_res["resolved"]
     body_font = body_font_res["resolved"]
     palette = _extract_palette(source_pptx, plan.get("theme"))

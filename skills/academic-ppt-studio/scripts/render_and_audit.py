@@ -24,6 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from common_utils import (
     detect_casual_rounding,
     detect_cli_tools,
+    detect_derived_metric,
     detect_python_packages,
     discover_system_fonts,
     estimate_text_height_pt,
@@ -31,6 +32,7 @@ from common_utils import (
     extract_numeric_claims,
     import_pymupdf,
     load_json,
+    normalize_unit_token,
     save_json,
     text_overlap_metrics,
     utc_now_iso,
@@ -217,6 +219,31 @@ def render_pptx_to_pdf_and_pngs(
             info["render_status"] = "pdf_only_no_png"
             info["limitations"].append("PDF generated, but neither pdftoppm nor PyMuPDF could render PNG previews.")
 
+        # Exported PDF embedded-font & per-page image parity audit
+        if py_pkgs.get("pymupdf"):
+            try:
+                fitz = import_pymupdf()
+                embedded_fonts: Set[str] = set()
+                pdf_image_pages: List[int] = []
+                with fitz.open(str(pdf_ready)) as doc:
+                    for idx in range(len(doc)):
+                        pg = doc[idx]
+                        for f_tup in pg.get_fonts(full=True) or []:
+                            fname = str(f_tup[3] or "").strip()
+                            if fname:
+                                # Strip subset prefix e.g. 'ABCDEF+Calibri' -> 'Calibri'
+                                clean_fn = fname.split("+", 1)[-1]
+                                embedded_fonts.add(clean_fn)
+                        if pg.get_images(full=True):
+                            pdf_image_pages.append(idx + 1)
+                info["pdf_audit"] = {
+                    "checked": True,
+                    "embedded_fonts": sorted(embedded_fonts),
+                    "pdf_image_pages": pdf_image_pages,
+                }
+            except Exception as exc:
+                info["pdf_audit"] = {"checked": False, "error": str(exc)}
+
     info["render_seconds"] = round(time.monotonic() - t0, 2)
     return info
 
@@ -356,7 +383,7 @@ def audit_deck(
     source_claims: List[Dict[str, str]] = list(sgt.get("numeric_claims") or [])
     source_abs_nums: Set[str] = {c["abs_number"] for c in source_claims if c.get("abs_number")}
     source_num_unit_pairs: Set[Tuple[str, str]] = {
-        (c["abs_number"], (c.get("unit") or "").lower())
+        (c["abs_number"], normalize_unit_token(c.get("unit") or ""))
         for c in source_claims
         if c.get("abs_number") and c.get("unit")
     }
@@ -449,6 +476,7 @@ def audit_deck(
     nums_verified = 0
     total_notes_words = 0
     used_fonts: Set[str] = set()
+    pptx_picture_slides: List[int] = []
 
     for s_idx, slide in enumerate(prs.slides, start=1):
         is_content = s_idx > 1
@@ -542,6 +570,8 @@ def audit_deck(
                 has_native_content = True
 
             if shp.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                if not is_template_chrome and w_in >= 1.0 and h_in >= 0.8 and s_idx not in pptx_picture_slides:
+                    pptx_picture_slides.append(s_idx)
                 full_slide_pic_area = max(full_slide_pic_area, (w_in * h_in) / slide_area)
                 if not is_template_chrome and w_in >= 1.2 and h_in >= 0.8:
                     try:
@@ -606,21 +636,32 @@ def audit_deck(
                         pass
                 nums_checked += 1
                 if nc["abs_number"] not in source_abs_nums:
-                    rounded_src = detect_casual_rounding(nc["abs_number"], nc["unit"], source_claims)
-                    if rounded_src:
-                        errors.append(
-                            {"slide": s_idx, "code": "casual_rounding_drift", "detail": f"Slide number '{nc['raw']}' appears casually rounded from source '{rounded_src}'; preserve exact source precision."}
-                        )
+                    claim_sign = nc["raw"][0] if nc.get("raw") and nc["raw"][0] in ("+", "-", "−", "–") else ""
+                    derived = detect_derived_metric(nc["abs_number"], nc["unit"], claim_sign, source_claims)
+                    if derived:
+                        nums_verified += 1
                     else:
-                        errors.append(
-                            {"slide": s_idx, "code": "unverified_number_or_unit", "detail": f"Slide quantitative claim '{nc['raw']}' not verified in source materials."}
-                        )
+                        rounded_src = detect_casual_rounding(nc["abs_number"], nc["unit"], source_claims)
+                        if rounded_src:
+                            if nc.get("is_approx") == "true":
+                                warnings.append(
+                                    {"slide": s_idx, "code": "approx_narrative_rounding", "detail": f"Approximate slide figure '{nc['raw']}' summarizes source '{rounded_src}'."}
+                                )
+                                nums_verified += 1
+                            else:
+                                errors.append(
+                                    {"slide": s_idx, "code": "casual_rounding_drift", "detail": f"Slide number '{nc['raw']}' appears casually rounded from source '{rounded_src}'; preserve exact source precision."}
+                                )
+                        else:
+                            errors.append(
+                                {"slide": s_idx, "code": "unverified_number_or_unit", "detail": f"Slide quantitative claim '{nc['raw']}' not verified in source materials."}
+                            )
                 elif nc["unit"]:
-                    u_low = nc["unit"].lower()
-                    u_esc = re.escape(u_low)
+                    u_norm = normalize_unit_token(nc["unit"])
+                    u_esc = re.escape(nc["unit"].lower())
                     n_esc = re.escape(nc["abs_number"])
                     if (
-                        (nc["abs_number"], u_low) in source_num_unit_pairs
+                        (nc["abs_number"], u_norm) in source_num_unit_pairs
                         or re.search(rf"{n_esc}\s*(?:±\s*\d+(?:\.\d+)?)?\s*{u_esc}(?![a-z_])", source_full_low)
                     ):
                         nums_verified += 1
@@ -685,11 +726,22 @@ def audit_deck(
             if f.lower() not in installed_low:
                 warnings.append({"slide": 0, "code": "uninstalled_font_in_deck", "detail": f"Font '{f}' is not installed locally (fc-list); LibreOffice may substitute it."})
 
-    # Render page count & visual pixel audit (Check #9)
+    # Render page count, PDF embedded-font/image-parity & visual pixel audit (Check #9)
     if render_info.get("render_status") == "ok":
         pdf_cnt = int(render_info.get("pdf_page_count") or 0)
         if pdf_cnt and pdf_cnt != slide_count:
             errors.append({"slide": 0, "code": "pdf_slide_count_mismatch", "detail": f"Exported PDF has {pdf_cnt} pages vs {slide_count} PPTX slides."})
+        pdf_aud = render_info.get("pdf_audit")
+        if isinstance(pdf_aud, dict) and pdf_aud.get("checked"):
+            pdf_img_set = set(pdf_aud.get("pdf_image_pages") or [])
+            missing_img_pages = [s for s in pptx_picture_slides if s not in pdf_img_set]
+            pdf_aud["pptx_picture_slides"] = pptx_picture_slides
+            pdf_aud["missing_image_pages"] = missing_img_pages
+            pdf_aud["image_parity_ok"] = len(missing_img_pages) == 0
+            if missing_img_pages:
+                warnings.append(
+                    {"slide": missing_img_pages[0], "code": "pdf_image_parity_gap", "detail": f"PPTX picture slides {missing_img_pages} had no raster image detected on exported PDF page(s); verify visual preview PNGs."}
+                )
     visual_audit = _visual_pixel_audit_pngs(render_info.get("preview_pngs") or [])
     errors.extend(visual_audit.get("errors", []))
     warnings.extend(visual_audit.get("warnings", []))

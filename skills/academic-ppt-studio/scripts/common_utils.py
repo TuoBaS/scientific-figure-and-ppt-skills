@@ -630,12 +630,41 @@ def extract_citations(text: str) -> List[Dict[str, str]]:
 
 _UNIT_ALT = (
     r"mA/cm²|mA/cm2|mA\s*cm⁻²|mA\s*cm-2|mV/dec|kcal/mol|kJ/mol|W/mK|mAh/g|"
-    r"TFLOPs|GFLOPs|FLOPs|params|days|fold|mmol|μmol|umol|hrs|min|fps|FPS|"
+    r"μg/mL|ug/mL|mg/mL|ng/mL|μg/L|ug/L|mg/L|mmol/L|μmol/L|umol/L|"
+    r"TFLOPs|GFLOPs|FLOPs|percent|params|days|fold|mmol|μmol|umol|hrs|min|fps|FPS|pct|degC|"
     r"kPa|MPa|GPa|Pa|Torr|bar|atm|meV|keV|MeV|GeV|eV|GHz|MHz|kHz|Hz|bps|pp|"
-    r"ms|μs|us|ns|ps|fs|nm|μm|um|mm|cm|km|mg|kg|μg|ug|ng|mol|mM|μM|uM|"
+    r"ms|μs|us|ns|ps|fs|nm|μm|um|mm|cm|km|mg|kg|μg|ug|ng|mol|mM|μM|uM|mL|μL|uL|"
     r"kJ|MJ|mW|kW|mV|μV|uV|mA|ohm|KB|MB|GB|TB|S/cm|F/g|°C|℃|%|Å|Ω|×|倍|"
     r"hr|d|h|s|m|g|M|K|J|W|V|A|x"
 )
+
+
+def normalize_unit_token(unit: str) -> str:
+    """Normalize equivalent scientific unit notations so ug/mL==μg/mL, degC==°C, percent==%, etc."""
+    if not unit:
+        return ""
+    u = re.sub(r"\s+", "", unit.strip())
+    u = u.replace("μ", "u").replace("µ", "u").replace("²", "2").replace("⁻", "-")
+    low = u.lower()
+    equiv = {
+        "percent": "%",
+        "pct": "%",
+        "°c": "degc",
+        "℃": "degc",
+        "degc": "degc",
+        "ma/cm2": "ma/cm2",
+        "macm-2": "ma/cm2",
+        "×": "x",
+        "倍": "x",
+        "fold": "x",
+        "hrs": "h",
+        "hr": "h",
+        "mins": "min",
+        "å": "angstrom",
+        "ohm": "omega",
+        "ω": "omega",
+    }
+    return equiv.get(low, low)
 
 NUMERIC_METRIC_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_.-])"
@@ -688,14 +717,19 @@ def extract_numeric_claims(text: str) -> List[Dict[str, str]]:
             continue
 
         norm_num = normalize_number_token(sign + num)
+        # Detect explicit narrative approximation markers immediately preceding the number (e.g. ~95%, approx. 95%, 约 95%)
+        prefix_ctx = masked[max(0, m.start() - 10) : m.start()].lower()
+        is_approx = bool(re.search(r"(?:~|≈|approx\.?\s*|about\s*|around\s*|roughly\s*|约\s*|大约\s*)$", prefix_ctx))
         results.append(
             {
                 "raw": raw_clean,
                 "number": norm_num,
                 "abs_number": normalize_number_token(num),
                 "unit": unit,
+                "norm_unit": normalize_unit_token(unit),
                 "error_bar": err,
                 "exponent": pow10 or exp,
+                "is_approx": "true" if is_approx else "false",
             }
         )
     return results
@@ -736,6 +770,79 @@ def detect_casual_rounding(
         factor = 10 ** claim_decimals
         if int(s_val * factor) / factor == claim_val and abs(s_val - claim_val) > 0:
             return sc.get("raw") or s_abs
+    return None
+
+
+def detect_derived_metric(
+    claim_abs_num: str,
+    claim_unit: str,
+    claim_sign: str,
+    source_claims: Sequence[Dict[str, str]],
+) -> Optional[str]:
+    """Verify whether a slide delta/ratio (e.g. +3.37 pp or 4.14x) is arithmetically derived from two source numbers."""
+    try:
+        target = float(claim_abs_num)
+    except ValueError:
+        return None
+    if target <= 0:
+        return None
+    norm_u = normalize_unit_token(claim_unit)
+    is_delta_or_ratio = bool(claim_sign in ("+", "-", "−", "–")) or norm_u in ("pp", "x", "%")
+    if not is_delta_or_ratio:
+        return None
+
+    # Deduplicate source floats (limit to 80 distinct values for O(N^2) speed)
+    src_vals: List[Tuple[float, str, str]] = []
+    seen_f: Set[float] = set()
+    for sc in source_claims:
+        try:
+            fv = float(sc.get("abs_number") or "")
+        except ValueError:
+            continue
+        if fv not in seen_f:
+            seen_f.add(fv)
+            src_vals.append((fv, sc.get("raw") or sc.get("abs_number") or "", normalize_unit_token(sc.get("unit") or "")))
+        if len(src_vals) >= 80:
+            break
+
+    n = len(src_vals)
+    # 1. Exact difference |a - b| (e.g., 94.52% - 91.15% = 3.37 pp)
+    if norm_u != "x":
+        for i in range(n):
+            a, a_raw, a_u = src_vals[i]
+            for j in range(i + 1, n):
+                b, b_raw, b_u = src_vals[j]
+                if a_u and b_u and a_u != b_u:
+                    continue
+                if abs(abs(a - b) - target) <= 0.015:
+                    return f"|{a_raw} - {b_raw}|"
+    # 2. Exact ratio a / b (e.g., 13.40 / 3.24 = 4.14x)
+    if norm_u == "x":
+        for i in range(n):
+            a, a_raw, a_u = src_vals[i]
+            if a <= 0:
+                continue
+            for j in range(n):
+                if i == j:
+                    continue
+                b, b_raw, b_u = src_vals[j]
+                if b <= 0 or (a_u and b_u and a_u != b_u):
+                    continue
+                if abs((a / b) - target) <= 0.02:
+                    return f"{a_raw} / {b_raw}"
+    # 3. Relative percentage change |a - b| / b * 100 (only when explicitly signed + or -)
+    if norm_u == "%" and claim_sign in ("+", "-", "−", "–"):
+        for i in range(n):
+            a, a_raw, a_u = src_vals[i]
+            for j in range(n):
+                if i == j:
+                    continue
+                b, b_raw, b_u = src_vals[j]
+                if b <= 0 or (a_u and b_u and a_u != b_u):
+                    continue
+                rel_pct = abs(a - b) / b * 100.0
+                if abs(rel_pct - target) <= 0.15:
+                    return f"|{a_raw} - {b_raw}| / {b_raw}"
     return None
 
 
