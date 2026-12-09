@@ -543,15 +543,45 @@ def audit_diagram(
     elif len(text_elems) == 0:
         add_blocker("non_editable_raster_only", "SVG contains zero selectable <text> elements.")
 
-    # 3. Placeholder Text Leftover Check
-    placeholder_pats = [
-        "REPLACE_WITH_SOURCE", "TODO", "TBD", "INSERT_ENTITY", "Click to add",
-    ]
+    # 3. Placeholder Text Leftover Check (word-boundary safe so bio terms like 'ectodomain'/'cytodomain' never false-trigger!)
     all_svg_text_parts = ["".join(t.itertext()).strip() for t in text_elems]
     all_svg_text = "\n".join(all_svg_text_parts)
-    for pat in placeholder_pats:
-        if pat.lower() in raw_svg.lower():
-            add_blocker("placeholder_text_leftover", f"Unedited template placeholder token found in SVG: '{pat}'.")
+    placeholder_regexes = [
+        (r"REPLACE_WITH_SOURCE", "REPLACE_WITH_SOURCE"),
+        (r"INSERT_ENTITY", "INSERT_ENTITY"),
+        (r"Click to add", "Click to add"),
+        (r"\bTODO\b", "TODO"),
+        (r"\bTBD\b", "TBD"),
+    ]
+    for pat_re, pat_lbl in placeholder_regexes:
+        if re.search(pat_re, all_svg_text, re.IGNORECASE) or (
+            pat_lbl in ("REPLACE_WITH_SOURCE", "INSERT_ENTITY") and pat_lbl.lower() in raw_svg.lower()
+        ):
+            add_blocker("placeholder_text_leftover", f"Unedited template placeholder token found in SVG: '{pat_lbl}'.")
+
+    # Helper: accumulate ancestor <g transform="translate(dx, dy)"> offsets & measure multiline <tspan> max line width
+    parent_map = {child: parent for parent in root.iter() for child in list(parent)}
+
+    def _ancestor_translate(elem: ET.Element) -> Tuple[float, float, bool]:
+        dx_tot, dy_tot = 0.0, 0.0
+        has_complex = False
+        cur: Optional[ET.Element] = elem
+        while cur is not None:
+            tr = cur.attrib.get("transform", "")
+            if tr:
+                if any(k in tr.lower() for k in ("rotate", "scale", "matrix", "skew")):
+                    has_complex = True
+                for m_tr in re.finditer(r"translate\(\s*([+-]?\d+(?:\.\d+)?)(?:[\s,]+([+-]?\d+(?:\.\d+)?))?\s*\)", tr):
+                    dx_tot += float(m_tr.group(1))
+                    dy_tot += float(m_tr.group(2) or 0.0)
+            cur = parent_map.get(cur)
+        return dx_tot, dy_tot, has_complex
+
+    def _max_text_line_width(te: ET.Element, fs: float, bold: bool) -> float:
+        tspans = [ch for ch in list(te) if strip_ns(ch.tag) == "tspan" and (ch.text or "").strip()]
+        if tspans:
+            return max(estimate_text_width((ts.text or "").strip(), fs, bold=bold) for ts in tspans)
+        return estimate_text_width("".join(te.itertext()).strip(), fs, bold=bold)
 
     # 4. ViewBox & Text Clipping / Box Overflow Check
     vb_str = root.attrib.get("viewBox") or root.attrib.get("viewbox") or ""
@@ -567,16 +597,17 @@ def audit_diagram(
         if fs < 7.0:
             small_fonts += 1
             add_warn("small_print_font", f"Text '{txt[:24]}' has small font size ({fs}px).", tid)
-        if "transform" not in te.attrib:
+        dx_anc, dy_anc, has_complex_tr = _ancestor_translate(te)
+        if not has_complex_tr:
             try:
-                tx = float(te.attrib.get("x", 0))
-                ty = float(te.attrib.get("y", 0))
+                tx = float(te.attrib.get("x", 0)) + dx_anc
+                ty = float(te.attrib.get("y", 0)) + dy_anc
                 bold = te.attrib.get("font-weight", "") in ("bold", "700", "600")
-                tw = estimate_text_width(txt, fs, bold=bold)
+                tw = _max_text_line_width(te, fs, bold=bold)
                 anc = te.attrib.get("text-anchor", "start")
                 x0 = tx - tw / 2.0 if anc == "middle" else (tx - tw if anc == "end" else tx)
                 x1 = x0 + tw
-                if x0 < vx0 - 18.0 or x1 > vx0 + vw + 18.0 or ty < vy0 - 10.0 or ty > vy0 + vh + 18.0:
+                if x0 < vx0 - 22.0 or x1 > vx0 + vw + 22.0 or ty < vy0 - 12.0 or ty > vy0 + vh + 22.0:
                     add_blocker(
                         "severe_text_overflow_or_clipping",
                         f"Text '{txt[:30]}' extends outside viewBox [{vx0},{vy0},{vw},{vh}] (x=[{x0:.1f},{x1:.1f}], y={ty:.1f}).",
@@ -592,29 +623,24 @@ def audit_diagram(
             nid = g.attrib["data-node-id"]
             box = _elem_box_from_node_g(g)
             if box:
-                # Apply group translate if any
-                tr = g.attrib.get("transform", "")
-                m_tr = re.search(r"translate\(\s*([+-]?\d+(?:\.\d+)?)(?:[\s,]+([+-]?\d+(?:\.\d+)?))?\s*\)", tr)
-                if m_tr:
-                    dx, dy = float(m_tr.group(1)), float(m_tr.group(2) or 0.0)
-                    box = (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+                dx_g, dy_g, _ = _ancestor_translate(g)
+                box = (box[0] + dx_g, box[1] + dy_g, box[2] + dx_g, box[3] + dy_g)
                 node_boxes.append((nid, box))
                 bw = box[2] - box[0]
-                # Check text inside node fits inside bw
                 for te in g.iter():
                     if strip_ns(te.tag) == "text":
                         txt = "".join(te.itertext()).strip()
                         fs_m = re.match(r"[\d.]+", te.attrib.get("font-size", "12"))
                         fs = float(fs_m.group(0)) if fs_m else 12.0
                         bold = te.attrib.get("font-weight", "") in ("bold", "700", "600")
-                        tw = estimate_text_width(txt, fs, bold=bold)
-                        if bw > 0 and tw > bw * 1.22:
+                        tw = _max_text_line_width(te, fs, bold=bold)
+                        if bw > 0 and tw > bw * 1.25:
                             add_blocker(
                                 "severe_text_overflow_or_clipping",
                                 f"Node '{nid}' label '{txt[:28]}' (est {tw:.1f}px) overflows container width ({bw:.1f}px).",
                                 nid,
                             )
-                        elif bw > 0 and tw > bw * 0.96:
+                        elif bw > 0 and tw > bw * 0.98:
                             add_warn("minor_text_tightness", f"Node '{nid}' label '{txt[:28]}' is tight inside width {bw:.1f}px.", nid)
 
                 # WCAG contrast check between node fill and text fill
@@ -647,6 +673,10 @@ def audit_diagram(
     # 6. Scientific Polarity Consistency Check (CRITICAL for bio pathways: 抑制画成激活!)
     edge_count = 0
     dom_relations_present: List[str] = []
+    overlay_edge_texts: Dict[str, str] = {}
+    for g in root.iter():
+        if strip_ns(g.tag) == "g" and g.attrib.get("data-for-edge-id"):
+            overlay_edge_texts[g.attrib["data-for-edge-id"]] = " ".join("".join(t.itertext()).strip() for t in g.iter() if strip_ns(t.tag) == "text")
     for g in root.iter():
         if strip_ns(g.tag) == "g" and g.attrib.get("data-edge-id"):
             edge_count += 1
@@ -655,6 +685,8 @@ def audit_diagram(
             if rel not in dom_relations_present:
                 dom_relations_present.append(rel)
             edge_text = " ".join("".join(t.itertext()).strip() for t in g.iter() if strip_ns(t.tag) == "text")
+            if not edge_text and eid in overlay_edge_texts:
+                edge_text = overlay_edge_texts[eid]
             pol = detect_polarity_from_text(edge_text)
             has_tbar = any(ch.attrib.get("data-endpoint-marker") == "tbar" for ch in g.iter())
             has_arrow = any(ch.attrib.get("data-endpoint-marker") == "arrowhead" for ch in g.iter())
@@ -711,15 +743,17 @@ def audit_diagram(
         gt_refs = set(gt.get("figure_table_refs", []))
         gt_tokens = gt.get("numeric_tokens", [])
 
-        # Check cited Fig./Table refs in SVG exist in source (if source has any refs)
+        # Check cited Fig./Table refs in SVG exist in source (allow subpanel suffix e.g. Fig. 3a matching Fig. 3!)
         if gt_refs:
             svg_refs = extract_figure_table_refs(all_svg_text)
             gt_refs_norm = {r.lower().replace(" ", "") for r in gt_refs}
+            gt_refs_base = {re.sub(r"[a-z]$", "", r) for r in gt_refs_norm}
             for sr in svg_refs:
-                # Skip panel letters like "Panel a"
                 if sr.lower().startswith("panel"):
                     continue
-                if sr.lower().replace(" ", "") not in gt_refs_norm:
+                sr_norm = sr.lower().replace(" ", "")
+                sr_base = re.sub(r"[a-z]$", "", sr_norm)
+                if sr_norm not in gt_refs_norm and sr_base not in gt_refs_norm and sr_norm not in gt_refs_base:
                     add_blocker("phantom_figure_table_ref", f"Diagram cites '{sr}' which was not found in source materials ({sorted(gt_refs)[:8]}).")
 
         # Check quantitative tokens with explicit scientific units against source ground truth

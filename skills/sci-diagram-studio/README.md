@@ -1,6 +1,7 @@
 # `sci-diagram-studio` — Scientific Schematic Generation & Surgical Editing Skill
 
 Author: **咕咕嘎嘎** | Target Challenge: `challenge-98e5a474` (科研示意图生成与编辑)
+Public Repository: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/sci-diagram-studio
 
 ## Overview
 
@@ -13,9 +14,10 @@ Author: **咕咕嘎嘎** | Target Challenge: `challenge-98e5a474` (科研示意�
 
 ```text
 submission/
-├── SKILL.md                                   # Harbor v2 Agent execution protocol
+├── SKILL.md                                   # Harbor v2 Agent execution protocol (Path A + Path B)
 ├── SUBMISSION.md                              # Challenge report (好任务 / 好作品 / 好效果)
 ├── README.md                                  # Usage, dependencies, architecture & self-check
+├── GITHUB_URL.txt                             # Verified public GitHub repository link
 ├── references/
 │   ├── diagram_spec.schema.json               # Formal JSON Schema for create & edit specs
 │   ├── provenance_map.schema.json             # Formal JSON Schema for provenance records

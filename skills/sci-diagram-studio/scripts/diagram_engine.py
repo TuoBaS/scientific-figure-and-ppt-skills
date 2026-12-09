@@ -476,7 +476,7 @@ def _layout_schematic_panel(
 
     pad_panel_x = 30.0
     pad_panel_y = 28.0
-    gap_x = 92.0
+    gap_x = 100.0
     gap_y = 54.0
     zone_pad_x = 26.0
     zone_pad_top = 38.0
@@ -763,6 +763,37 @@ def _rect_overlaps(a: Tuple[float, float, float, float], b: Tuple[float, float, 
     return not (a[2] + pad <= b[0] or a[0] >= b[2] + pad or a[3] + pad <= b[1] or a[1] >= b[3] + pad)
 
 
+def _sample_line(x0: float, y0: float, x1: float, y1: float, steps: int = 16) -> List[Tuple[float, float]]:
+    return [(x0 + (x1 - x0) * (k / steps), y0 + (y1 - y0) * (k / steps)) for k in range(steps + 1)]
+
+
+def _sample_quad(x0: float, y0: float, cx: float, cy: float, x1: float, y1: float, steps: int = 18) -> List[Tuple[float, float]]:
+    pts = []
+    for k in range(steps + 1):
+        t = k / steps
+        mt = 1.0 - t
+        pts.append((mt * mt * x0 + 2 * mt * t * cx + t * t * x1, mt * mt * y0 + 2 * mt * t * cy + t * t * y1))
+    return pts
+
+
+def _sample_cubic(
+    x0: float, y0: float, c1x: float, c1y: float, c2x: float, c2y: float, x1: float, y1: float, steps: int = 20
+) -> List[Tuple[float, float]]:
+    pts = []
+    for k in range(steps + 1):
+        t = k / steps
+        mt = 1.0 - t
+        pts.append((
+            mt ** 3 * x0 + 3 * mt ** 2 * t * c1x + 3 * mt * t ** 2 * c2x + t ** 3 * x1,
+            mt ** 3 * y0 + 3 * mt ** 2 * t * c1y + 3 * mt * t ** 2 * c2y + t ** 3 * y1,
+        ))
+    return pts
+
+
+def _point_in_box(px: float, py: float, box: Tuple[float, float, float, float], pad: float = 4.0) -> bool:
+    return (box[0] - pad) <= px <= (box[2] + pad) and (box[1] - pad) <= py <= (box[3] + pad)
+
+
 def _route_and_draw_edges(
     layer_conn: ET.Element,
     edges: List[Dict[str, Any]],
@@ -773,7 +804,7 @@ def _route_and_draw_edges(
     font_family: str,
     zone_boxes: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Route all edges with distributed ports, obstacle avoidance, explicit endpoints, and non-colliding labels."""
+    """Route all edges with crossing-free ports, obstacle avoidance, explicit endpoints, and path-aware label repulsion."""
     valid_edges = [e for e in edges if e.get("source") in node_boxes and e.get("target") in node_boxes]
     if not valid_edges:
         return []
@@ -786,7 +817,7 @@ def _route_and_draw_edges(
     hull_max_y = max(b["y"] + b["h"] for b in all_hull_boxes)
     hull_max_x = max(b["x"] + b["w"] for b in all_hull_boxes)
 
-    # Step 1: Determine attach sides for each edge
+    # Step 1: Determine attach sides and obstacle-aware port ordering (eliminates port X-crossings!)
     edge_sides: List[Tuple[Dict[str, Any], str, str, bool]] = []
     out_ports: Dict[Tuple[str, str], List[Tuple[int, float]]] = defaultdict(list)
     in_ports: Dict[Tuple[str, str], List[Tuple[int, float]]] = defaultdict(list)
@@ -807,7 +838,6 @@ def _route_and_draw_edges(
 
         if is_fb:
             if not is_vertical:
-                # Choose outer top corridor (above ALL zones) if target sits in upper half, else outer bottom corridor (below ALL zones)
                 hull_mid_y = (hull_min_y + hull_max_y) / 2.0
                 s_side, t_side = ("N", "N") if tcy < hull_mid_y else ("S", "S")
             else:
@@ -820,9 +850,29 @@ def _route_and_draw_edges(
             else:
                 s_side, t_side = ("S", "N") if dy >= 0 else ("N", "S")
 
+        # Preview intermediate obstacles to align port sort order with actual detour side!
+        eff_tx, eff_ty = tcx, tcy
+        eff_sx, eff_sy = scx, scy
+        if not is_fb:
+            obs = [b for nid, b in node_boxes.items() if nid not in (e["source"], e["target"])]
+            obs_hit = [ob for ob in obs if _seg_intersects_rect(scx, scy, tcx, tcy, ob)]
+            if obs_hit:
+                if is_vertical:
+                    left_x = min(ob["x"] for ob in obs_hit) - 24.0
+                    right_x = max(ob["x"] + ob["w"] for ob in obs_hit) + 24.0
+                    detour_x = right_x if abs(right_x - (scx + tcx) / 2.0) <= abs(left_x - (scx + tcx) / 2.0) else left_x
+                    eff_tx = detour_x
+                    eff_sx = detour_x
+                else:
+                    top_y = min(ob["y"] for ob in obs_hit) - 22.0
+                    bot_y = max(ob["y"] + ob["h"] for ob in obs_hit) + 22.0
+                    detour_y = top_y if abs(top_y - (scy + tcy) / 2.0) <= abs(bot_y - (scy + tcy) / 2.0) else bot_y
+                    eff_ty = detour_y
+                    eff_sy = detour_y
+
         edge_sides.append((e, s_side, t_side, is_fb))
-        sort_key_s = tcy if s_side in ("E", "W") else tcx
-        sort_key_t = scy if t_side in ("E", "W") else scx
+        sort_key_s = eff_ty if s_side in ("E", "W") else eff_tx
+        sort_key_t = eff_sy if t_side in ("E", "W") else eff_sx
         out_ports[(e["source"], s_side)].append((idx, sort_key_s))
         in_ports[(e["target"], t_side)].append((idx, sort_key_t))
 
@@ -867,11 +917,16 @@ def _route_and_draw_edges(
         z_lbl = str(zb.get("zone", {}).get("label", ""))
         pw_z = min(zb["w"] - 16.0, estimate_text_width(z_lbl, 10.8, bold=True) + 20.0)
         node_rects.append((zb["x"] + 8.0, zb["y"] + 6.0, zb["x"] + 12.0 + pw_z, zb["y"] + 31.0))
+
     routed_records: List[Dict[str, Any]] = []
+    edge_groups: List[ET.Element] = []
+    edge_samples: List[List[Tuple[float, float]]] = []
+    pending_labels: List[Optional[Dict[str, Any]]] = []
     fb_lane_top = 0
     fb_lane_bot = 0
     fb_lane_right = 0
 
+    # PASS 1: Route & draw all edge paths + explicit vector endpoints and sample geometry
     for idx, (e, s_side, t_side, is_fb) in enumerate(edge_sides):
         sx, sy = port_coords[(idx, "start")]
         ex, ey = port_coords[(idx, "end")]
@@ -882,21 +937,18 @@ def _route_and_draw_edges(
         trim_end = _endpoint_trim(rel)
         trim_start = _endpoint_trim(rel) if rel in ("bidirectional", "binding") else 0.0
 
-        # Obstacles excluding source & target
         obstacles = [
             b for nid, b in node_boxes.items()
             if nid not in (e["source"], e["target"])
         ]
 
-        # Build clean vector path + exact tangents + midpoint for label
         path_d = ""
-        # Default tangent vectors
         start_ux, start_uy = 1.0, 0.0
         end_ux, end_uy = 1.0, 0.0
         mid_x, mid_y = (sx + ex) / 2.0, (sy + ey) / 2.0
+        pts_sampled: List[Tuple[float, float]] = []
 
         if is_fb:
-            # Clean outer feedback bus loop outside ALL zones & headers!
             if not is_vertical:
                 if s_side == "S":
                     fb_lane_bot += 1
@@ -916,6 +968,11 @@ def _route_and_draw_edges(
                         f"L {_fmt(ex)} {_fmt(ey_trim)}"
                     )
                     mid_x, mid_y = (sx + ex) / 2.0, bus_y
+                    pts_sampled = (
+                        _sample_line(sx, sy_trim, sx, bus_y, 6)
+                        + _sample_line(sx, bus_y, ex, bus_y, 12)
+                        + _sample_line(ex, bus_y, ex, ey_trim, 6)
+                    )
                 else:
                     fb_lane_top += 1
                     bus_y = hull_min_y - 22.0 - (fb_lane_top - 1) * 24.0
@@ -934,6 +991,11 @@ def _route_and_draw_edges(
                         f"L {_fmt(ex)} {_fmt(ey_trim)}"
                     )
                     mid_x, mid_y = (sx + ex) / 2.0, bus_y
+                    pts_sampled = (
+                        _sample_line(sx, sy_trim, sx, bus_y, 6)
+                        + _sample_line(sx, bus_y, ex, bus_y, 12)
+                        + _sample_line(ex, bus_y, ex, ey_trim, 6)
+                    )
             else:
                 fb_lane_right += 1
                 bus_x = hull_max_x + 22.0 + (fb_lane_right - 1) * 26.0
@@ -952,8 +1014,12 @@ def _route_and_draw_edges(
                     f"L {_fmt(ex_trim)} {_fmt(ey)}"
                 )
                 mid_x, mid_y = bus_x, (sy + ey) / 2.0
+                pts_sampled = (
+                    _sample_line(sx_trim, sy, bus_x, sy, 6)
+                    + _sample_line(bus_x, sy, bus_x, ey, 12)
+                    + _sample_line(bus_x, ey, ex_trim, ey, 6)
+                )
         else:
-            # Check straight/curved obstruction
             blocked = any(_seg_intersects_rect(sx, sy, ex, ey, ob) for ob in obstacles)
             if not blocked:
                 if s_side in ("E", "W") and t_side in ("E", "W"):
@@ -964,6 +1030,7 @@ def _route_and_draw_edges(
                     ex_t = ex - end_ux * trim_end
                     if abs(ey - sy) < 4.0:
                         path_d = f"M {_fmt(sx_t)} {_fmt(sy)} L {_fmt(ex_t)} {_fmt(ey)}"
+                        pts_sampled = _sample_line(sx_t, sy, ex_t, ey)
                     else:
                         c_dx = max(24.0, abs(ex_t - sx_t) * 0.45)
                         path_d = (
@@ -972,7 +1039,8 @@ def _route_and_draw_edges(
                             f"{_fmt(ex_t - sign * c_dx)} {_fmt(ey)}, "
                             f"{_fmt(ex_t)} {_fmt(ey)}"
                         )
-                    mid_x, mid_y = (sx_t + ex_t) / 2.0, (sy + ey) / 2.0
+                        pts_sampled = _sample_cubic(sx_t, sy, sx_t + sign * c_dx, sy, ex_t - sign * c_dx, ey, ex_t, ey)
+                    mid_x, mid_y = pts_sampled[len(pts_sampled) // 2]
                 elif s_side in ("N", "S") and t_side in ("N", "S"):
                     sign = 1.0 if ey >= sy else -1.0
                     start_ux, start_uy = 0.0, sign
@@ -981,6 +1049,7 @@ def _route_and_draw_edges(
                     ey_t = ey - end_uy * trim_end
                     if abs(ex - sx) < 4.0:
                         path_d = f"M {_fmt(sx)} {_fmt(sy_t)} L {_fmt(ex)} {_fmt(ey_t)}"
+                        pts_sampled = _sample_line(sx, sy_t, ex, ey_t)
                     else:
                         c_dy = max(22.0, abs(ey_t - sy_t) * 0.45)
                         path_d = (
@@ -989,9 +1058,9 @@ def _route_and_draw_edges(
                             f"{_fmt(ex)} {_fmt(ey_t - sign * c_dy)}, "
                             f"{_fmt(ex)} {_fmt(ey_t)}"
                         )
-                    mid_x, mid_y = (sx + ex) / 2.0, (sy_t + ey_t) / 2.0
+                        pts_sampled = _sample_cubic(sx, sy_t, sx, sy_t + sign * c_dy, ex, ey_t - sign * c_dy, ex, ey_t)
+                    mid_x, mid_y = pts_sampled[len(pts_sampled) // 2]
                 else:
-                    # Clean single-bend L-curve
                     dx_raw, dy_raw = ex - sx, ey - sy
                     dist = math.hypot(dx_raw, dy_raw) or 1.0
                     if t_side == "W":
@@ -1010,10 +1079,9 @@ def _route_and_draw_edges(
                     ctrl_x = ex_t if s_side in ("E", "W") else sx_t
                     ctrl_y = sy_t if s_side in ("E", "W") else ey_t
                     path_d = f"M {_fmt(sx_t)} {_fmt(sy_t)} Q {_fmt(ctrl_x)} {_fmt(ctrl_y)} {_fmt(ex_t)} {_fmt(ey_t)}"
-                    mid_x = 0.25 * sx_t + 0.5 * ctrl_x + 0.25 * ex_t
-                    mid_y = 0.25 * sy_t + 0.5 * ctrl_y + 0.25 * ey_t
+                    pts_sampled = _sample_quad(sx_t, sy_t, ctrl_x, ctrl_y, ex_t, ey_t)
+                    mid_x, mid_y = pts_sampled[len(pts_sampled) // 2]
             else:
-                # Obstacle-clearing outer detour arc
                 if not is_vertical:
                     obs_hit = [ob for ob in obstacles if _seg_intersects_rect(sx, sy, ex, ey, ob)]
                     top_y = min(ob["y"] for ob in obs_hit) - 22.0
@@ -1024,13 +1092,11 @@ def _route_and_draw_edges(
                     end_ux, end_uy = sign, 0.0
                     sx_t = sx + start_ux * trim_start
                     ex_t = ex - end_ux * trim_end
-                    path_d = (
-                        f"M {_fmt(sx_t)} {_fmt(sy)} "
-                        f"C {_fmt(sx_t + sign * 28)} {_fmt(detour_y)}, "
-                        f"{_fmt(ex_t - sign * 28)} {_fmt(detour_y)}, "
-                        f"{_fmt(ex_t)} {_fmt(ey)}"
-                    )
-                    mid_x, mid_y = (sx_t + ex_t) / 2.0, detour_y * 0.78 + ((sy + ey) / 2.0) * 0.22
+                    c1x, c1y = sx_t + sign * 28.0, detour_y
+                    c2x, c2y = ex_t - sign * 28.0, detour_y
+                    path_d = f"M {_fmt(sx_t)} {_fmt(sy)} C {_fmt(c1x)} {_fmt(c1y)}, {_fmt(c2x)} {_fmt(c2y)}, {_fmt(ex_t)} {_fmt(ey)}"
+                    pts_sampled = _sample_cubic(sx_t, sy, c1x, c1y, c2x, c2y, ex_t, ey)
+                    mid_x, mid_y = pts_sampled[len(pts_sampled) // 2]
                 else:
                     obs_hit = [ob for ob in obstacles if _seg_intersects_rect(sx, sy, ex, ey, ob)]
                     left_x = min(ob["x"] for ob in obs_hit) - 24.0
@@ -1041,15 +1107,12 @@ def _route_and_draw_edges(
                     end_ux, end_uy = 0.0, sign
                     sy_t = sy + start_uy * trim_start
                     ey_t = ey - end_uy * trim_end
-                    path_d = (
-                        f"M {_fmt(sx)} {_fmt(sy_t)} "
-                        f"C {_fmt(detour_x)} {_fmt(sy_t + sign * 26)}, "
-                        f"{_fmt(detour_x)} {_fmt(ey_t - sign * 26)}, "
-                        f"{_fmt(ex)} {_fmt(ey_t)}"
-                    )
-                    mid_x, mid_y = detour_x * 0.78 + ((sx + ex) / 2.0) * 0.22, (sy_t + ey_t) / 2.0
+                    c1x, c1y = detour_x, sy_t + sign * 26.0
+                    c2x, c2y = detour_x, ey_t - sign * 26.0
+                    path_d = f"M {_fmt(sx)} {_fmt(sy_t)} C {_fmt(c1x)} {_fmt(c1y)}, {_fmt(c2x)} {_fmt(c2y)}, {_fmt(ex)} {_fmt(ey_t)}"
+                    pts_sampled = _sample_cubic(sx, sy_t, c1x, c1y, c2x, c2y, ex, ey_t)
+                    mid_x, mid_y = pts_sampled[len(pts_sampled) // 2]
 
-        # Emit semantic edge group
         eg = _add_el(layer_conn, "g", {
             "id": f"edge-{e['id']}",
             "data-edge-id": e["id"],
@@ -1076,52 +1139,14 @@ def _route_and_draw_edges(
             p_attr["stroke-dasharray"] = "6,4"
         _add_el(eg, "path", p_attr)
 
-        # Explicit vector endpoints
         _draw_endpoint_marker(eg, rel, ex, ey, end_ux, end_uy, color, is_start=False)
         if rel in ("bidirectional", "binding"):
             _draw_endpoint_marker(eg, rel, sx, sy, -start_ux, -start_uy, color, is_start=True)
 
-        # Edge label with pill halo & anti-collision search
+        edge_groups.append(eg)
+        edge_samples.append(pts_sampled)
         lbl = str(e.get("label") or "").strip()
-        if lbl:
-            fs_lbl = 9.8
-            lw = estimate_text_width(lbl, fs_lbl, bold=False) + 12.0
-            lh = fs_lbl + 7.5
-            # Candidate offsets around midpoint
-            candidates = [
-                (0.0, -11.0 if not is_fb else 0.0),
-                (0.0, 12.0),
-                (0.0, -24.0),
-                (0.0, 24.0),
-                (22.0, -11.0),
-                (-22.0, -11.0),
-                (22.0, 12.0),
-                (-22.0, 12.0),
-            ]
-            best_pos = (mid_x, mid_y - 11.0)
-            for ox, oy in candidates:
-                cx_try = mid_x + ox
-                cy_try = mid_y + oy
-                cand_box = (cx_try - lw / 2.0, cy_try - lh / 2.0, cx_try + lw / 2.0, cy_try + lh / 2.0)
-                if not any(_rect_overlaps(cand_box, nr, pad=3.0) for nr in node_rects) and not any(
-                    _rect_overlaps(cand_box, pb, pad=2.5) for pb in placed_label_boxes
-                ):
-                    best_pos = (cx_try, cy_try)
-                    break
-            lx, ly = best_pos
-            placed_label_boxes.append((lx - lw / 2.0, ly - lh / 2.0, lx + lw / 2.0, ly + lh / 2.0))
-            lg = _add_el(eg, "g", {"id": f"edge-label-{e['id']}", "data-edge-label": "true"})
-            _add_el(lg, "rect", {
-                "x": _fmt(lx - lw / 2.0), "y": _fmt(ly - lh / 2.0),
-                "width": _fmt(lw), "height": _fmt(lh), "rx": "4", "ry": "4",
-                "fill": "#FFFFFF", "fill-opacity": "0.94",
-                "stroke": color, "stroke-opacity": "0.30", "stroke-width": "0.8",
-            })
-            _add_el(lg, "text", {
-                "x": _fmt(lx), "y": _fmt(ly + fs_lbl * 0.34),
-                "text-anchor": "middle", "font-family": font_family,
-                "font-size": _fmt(fs_lbl), "fill": palette["ink"],
-            }, lbl)
+        pending_labels.append({"edge": e, "label": lbl, "color": color, "is_fb": is_fb, "mid": (mid_x, mid_y)} if lbl else None)
 
         routed_records.append({
             "edge_id": e["id"],
@@ -1132,6 +1157,94 @@ def _route_and_draw_edges(
             "is_feedback": is_fb,
             "source_ref": e.get("source_ref", ""),
         })
+
+    # PASS 2: Place all edge labels on top of ALL edge paths using full path-vs-label collision scoring
+    label_overlay = next((ch for ch in list(layer_conn) if strip_ns(ch.tag) == "g" and ch.attrib.get("id") == "edge-labels-overlay"), None)
+    if label_overlay is not None:
+        layer_conn.remove(label_overlay)
+        layer_conn.append(label_overlay)
+    else:
+        label_overlay = _add_el(layer_conn, "g", {"id": "edge-labels-overlay", "data-edge-labels-overlay": "true"})
+    for idx, pinfo in enumerate(pending_labels):
+        if pinfo is None:
+            continue
+        e = pinfo["edge"]
+        lbl = pinfo["label"]
+        color = pinfo["color"]
+        is_fb = pinfo["is_fb"]
+        mid_x, mid_y = pinfo["mid"]
+        own_pts = edge_samples[idx] or [(mid_x, mid_y)]
+        n_pts = len(own_pts)
+        sx0, sy0 = own_pts[0]
+        ex0, ey0 = own_pts[-1]
+        is_mostly_horiz = (not is_fb) and abs(ex0 - sx0) > abs(ey0 - sy0) * 1.6
+
+        fs_lbl = 9.8
+        lw = estimate_text_width(lbl, fs_lbl, bold=False) + 12.0
+        lh = fs_lbl + 7.5
+
+        anchor_fracs = [0.50] if is_fb else [0.50, 0.42, 0.58, 0.34, 0.66, 0.28, 0.72]
+        if is_fb:
+            offsets = [(0.0, 0.0), (0.0, -14.0), (0.0, 14.0)]
+        elif is_mostly_horiz:
+            # Prefer cleanly ABOVE horizontal strokes so labels never clip pointed hexagon/box tips!
+            offsets = [(0.0, -13.5), (0.0, 13.5), (14.0, -13.5), (-14.0, -13.5), (0.0, -24.0), (0.0, 24.0), (0.0, 0.0)]
+        else:
+            offsets = [(0.0, 0.0), (0.0, -12.0), (0.0, 12.0), (-18.0, 0.0), (18.0, 0.0), (0.0, -22.0), (0.0, 22.0)]
+
+        best_score = float("inf")
+        best_pos = (mid_x, mid_y - 13.5 if is_mostly_horiz else mid_y)
+        for frac in anchor_fracs:
+            ai = max(1, min(n_pts - 2, int(round(frac * (n_pts - 1))))) if n_pts >= 3 else 0
+            ax, ay = own_pts[ai]
+            for oi, (ox, oy) in enumerate(offsets):
+                cx_try = ax + ox
+                cy_try = ay + oy
+                cand_box = (cx_try - lw / 2.0, cy_try - lh / 2.0, cx_try + lw / 2.0, cy_try + lh / 2.0)
+                score = abs(frac - 0.50) * 55.0 + oi * 4.0
+                for nr in node_rects:
+                    if _rect_overlaps(cand_box, nr, pad=3.0):
+                        ox_n = max(0.0, min(cand_box[2], nr[2]) - max(cand_box[0], nr[0]))
+                        oy_n = max(0.0, min(cand_box[3], nr[3]) - max(cand_box[1], nr[1]))
+                        score += 1200.0 + (ox_n * oy_n) * 4.0
+                for pb in placed_label_boxes:
+                    if _rect_overlaps(cand_box, pb, pad=3.5):
+                        score += 900.0
+                for oidx, opts in enumerate(edge_samples):
+                    if oidx == idx:
+                        continue
+                    for opx, opy in opts:
+                        if _point_in_box(opx, opy, cand_box, pad=5.0):
+                            score += 450.0
+                            break
+                        if _point_in_box(opx, opy, cand_box, pad=10.0):
+                            score += 80.0
+                if score < best_score:
+                    best_score = score
+                    best_pos = (cx_try, cy_try)
+                    if score < 5.0:
+                        break
+            if best_score < 5.0:
+                break
+
+        lx, ly = best_pos
+        placed_label_boxes.append((lx - lw / 2.0, ly - lh / 2.0, lx + lw / 2.0, ly + lh / 2.0))
+        lg = _add_el(label_overlay, "g", {
+            "id": f"edge-label-{e['id']}",
+            "data-edge-label": "true",
+            "data-for-edge-id": e["id"],
+        })
+        _add_el(lg, "rect", {
+            "x": _fmt(lx - lw / 2.0), "y": _fmt(ly - lh / 2.0),
+            "width": _fmt(lw), "height": _fmt(lh), "rx": "4", "ry": "4",
+            "fill": "#FFFFFF", "fill-opacity": "0.96",
+            "stroke": color, "stroke-opacity": "0.35", "stroke-width": "0.85",
+        })
+        _add_el(lg, "text", {
+            "x": _fmt(lx), "y": _fmt(ly + fs_lbl * 0.34),
+            "text-anchor": "middle", "font-family": font_family,
+            "font-size": _fmt(fs_lbl), "fill": palette["ink"],
+        }, lbl)
 
     return routed_records
 
@@ -2405,13 +2518,25 @@ def edit_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[str
                     sux, suy = (float(v) for v in target.attrib.get("data-start-dir", "1,0").split(",", 1))
                     _draw_endpoint_marker(target, new_rel, sx, sy, -sux, -suy, new_col, is_start=True)
 
-            # Update edge label text if supplied
+            # Update edge label text if supplied (inside edge group OR overlay group)
             if op.get("new_label") or op.get("label"):
                 nl = str(op.get("new_label") or op.get("label"))
+                lbl_updated = False
                 for te in target.iter():
                     if strip_ns(te.tag) == "text":
                         te.text = nl
+                        lbl_updated = True
                         break
+                if not lbl_updated:
+                    eid_key = target.attrib.get("data-edge-id") or tid
+                    for el in root.iter():
+                        if strip_ns(el.tag) == "g" and el.attrib.get("data-for-edge-id") == eid_key:
+                            _register_intended(el)
+                            for te in el.iter():
+                                if strip_ns(te.tag) == "text":
+                                    te.text = nl
+                                    break
+                            break
             if src_ref:
                 target.set("data-source-ref", str(src_ref))
             rec["before"] = old_rel
@@ -2528,6 +2653,9 @@ def edit_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[str
             )
             new_edge_el = _find_by_id_or_data(root, f"edge-{eid}")
             _register_intended(new_edge_el)
+            new_lbl_el = _find_by_id_or_data(root, f"edge-label-{eid}")
+            if new_lbl_el is not None:
+                _register_intended(new_lbl_el)
             rec["target_id"] = f"edge-{eid}"
             rec["after"] = f"Added {rel} edge {src_id} -> {dst_id}"
             change_records.append(rec)

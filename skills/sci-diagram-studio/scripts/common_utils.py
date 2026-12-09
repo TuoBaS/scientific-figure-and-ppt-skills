@@ -676,23 +676,39 @@ UNIT_CANON_MAP = {
     "nm": "nM", "mm": "mM", "pm": "pM", "m": "M",
     "mg/ml": "mg/mL", "ug/ml": "μg/mL", "μg/ml": "μg/mL", "µg/ml": "μg/mL",
     "ng/ml": "ng/mL", "mg/l": "mg/L", "g/l": "g/L",
-    "ms": "ms", "s": "s", "sec": "s", "min": "min", "h": "h", "hr": "h", "hrs": "h", "d": "d", "day": "d", "days": "d", "wk": "wk",
-    "°c": "°C", "degc": "°C", "c": "°C", "k": "K",
+    "ms": "ms", "s": "s", "sec": "s", "secs": "s", "min": "min", "mins": "min",
+    "h": "h", "hr": "h", "hrs": "h", "hour": "h", "hours": "h",
+    "d": "d", "day": "d", "days": "d", "wk": "wk",
+    "°c": "°C", "℃": "°C", "degc": "°C", "c": "°C", "k": "K",
     "ev": "eV", "mev": "meV", "kev": "keV", "kj/mol": "kJ/mol", "kcal/mol": "kcal/mol",
     "v": "V", "mv": "mV", "ma": "mA", "ma/cm2": "mA/cm2", "ma cm-2": "mA/cm2",
     "hz": "Hz", "khz": "kHz", "mhz": "MHz", "ghz": "GHz",
     "bp": "bp", "kb": "kb", "kda": "kDa", "da": "Da", "aa": "aa",
-    "dpi": "DPI", "px": "px", "pt": "pt", "%": "%", "fold": "fold", "x": "x",
+    "dpi": "DPI", "px": "px", "pt": "pt", "%": "%",
+    "fold": "fold", "-fold": "fold", "x": "fold", "×": "fold",
     "ul": "μL", "μl": "μL", "µl": "μL", "ml": "mL", "l": "L",
     "ug": "μg", "μg": "μg", "µg": "μg", "mg": "mg", "g": "g", "kg": "kg",
     "cm": "cm", "um_len": "μm", "nm_len": "nm",
+}
+
+UNIT_DIMENSION_FAMILY = {
+    "pM": "conc", "nM": "conc", "μM": "conc", "mM": "conc", "M": "conc",
+    "ng/mL": "mass_conc", "μg/mL": "mass_conc", "mg/mL": "mass_conc", "mg/L": "mass_conc", "g/L": "mass_conc",
+    "ms": "time", "s": "time", "min": "time", "h": "time", "d": "time", "wk": "time",
+    "nm": "length", "μm": "length", "mm": "length", "cm": "length",
+    "meV": "energy", "eV": "energy", "keV": "energy", "kJ/mol": "energy", "kcal/mol": "energy",
+    "μg": "mass", "mg": "mass", "g": "mass", "kg": "mass",
+    "μL": "volume", "mL": "volume", "L": "volume",
+    "°C": "temp", "K": "temp",
+    "mV": "voltage", "V": "voltage",
+    "Hz": "freq", "kHz": "freq", "MHz": "freq", "GHz": "freq",
 }
 
 NUM_UNIT_RE = re.compile(
     r"(?<![A-Za-z0-9_])"
     r"(?P<val>[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"
     r"(?:\s*[±]\s*(?P<err>\d+(?:\.\d+)?))?"
-    r"\s*(?P<unit>%|°C|degC|μM|µM|uM|mM|nM|pM|mg/mL|μg/mL|µg/mL|ug/mL|ng/mL|kJ/mol|kcal/mol|mA/cm2|mA\s*cm-2|meV|keV|eV|mV|kDa|kHz|MHz|GHz|Hz|DPI|ms|min|hrs|hr|days|day|sec|μL|µL|uL|mL|μg|µg|ug|mg|mm|cm|nm|μm|µm|bp|kb|aa|fold|pt|px|h|s|d|K|V|M|g|L)\b"
+    r"\s*(?P<unit>%|°C|℃|degC|μM|µM|uM|mM|nM|pM|mg/mL|μg/mL|µg/mL|ug/mL|ng/mL|kJ/mol|kcal/mol|mA/cm2|mA\s*cm-2|meV|keV|eV|mV|kDa|kHz|MHz|GHz|Hz|DPI|ms|mins|min|hours|hour|hrs|hr|days|day|secs|sec|μL|µL|uL|mL|μg|µg|ug|mg|mm|cm|nm|μm|µm|bp|kb|aa|-?fold|×|x|pt|px|h|s|d|K|V|M|g|L)\b"
 )
 
 BARE_PCT_RE = re.compile(r"(?<![A-Za-z0-9_])(?P<val>[+-]?\d+(?:\.\d+)?)\s*(?P<unit>%)")
@@ -733,14 +749,18 @@ def normalize_unit(unit: str) -> str:
         return "μm"
     if u in ("M", "m"):
         return u
-    if u in ("s", "sec"):
+    if u in ("s", "sec", "secs"):
         return "s"
-    if u in ("h", "hr", "hrs"):
+    if u in ("min", "mins"):
+        return "min"
+    if u in ("h", "hr", "hrs", "hour", "hours"):
         return "h"
     if u in ("d", "day", "days"):
         return "d"
-    if u in ("°C", "degC"):
+    if u in ("°C", "℃", "degC"):
         return "°C"
+    if u.lower() in ("fold", "-fold", "x", "×"):
+        return "fold"
     return UNIT_CANON_MAP.get(u.lower(), u)
 
 
@@ -804,10 +824,17 @@ def detect_polarity_from_text(text: str) -> Optional[str]:
 
 
 def verify_numeric_token(token: Dict[str, Any], ground_truth_tokens: List[Dict[str, Any]]) -> str:
-    """Return 'exact', 'unit_mismatch', 'rounding_drift', or 'unverified'."""
+    """Return 'exact', 'unit_mismatch', 'rounding_drift', or 'unverified'.
+
+    Prevents false positives:
+    - Equivalent canonical units (ug/mL==μg/mL, degC==℃==°C, fold==x) match 'exact'.
+    - unit_mismatch triggers ONLY within the same physical dimension family (e.g. nM vs mM, ms vs s).
+    - rounding_drift ignores canonical axis/derived percentages (0%, 50%, 100%) and requires true rounding.
+    """
     val = token["value"]
     unit = token["unit"]
-    same_val_diff_unit = False
+    dim = UNIT_DIMENSION_FAMILY.get(unit)
+    same_dim_diff_unit = False
     rounding_candidate = False
     for gt in ground_truth_tokens:
         gv = gt["value"]
@@ -815,13 +842,17 @@ def verify_numeric_token(token: Dict[str, Any], ground_truth_tokens: List[Dict[s
         if math.isclose(val, gv, rel_tol=1e-6, abs_tol=1e-9):
             if unit == gu:
                 return "exact"
-            same_val_diff_unit = True
+            if dim and dim == UNIT_DIMENSION_FAMILY.get(gu):
+                same_dim_diff_unit = True
         elif unit == gu and gv != 0:
-            # Check casual rounding e.g. 94.52% -> 95%
+            # Skip common reference/derived percentages (0%, 50%, 100%)
+            if unit == "%" and val in (0.0, 50.0, 100.0):
+                continue
+            # Real casual rounding: e.g. 94.52% -> 95% (integer rounding of decimal ground truth within 1.5%)
             rel = abs(val - gv) / abs(gv)
-            if rel <= 0.03 and "." not in token["value_str"] and "." in gt["value_str"]:
+            if rel <= 0.015 and "." not in token["value_str"] and "." in gt["value_str"] and int(round(gv)) == int(round(val)):
                 rounding_candidate = True
-    if same_val_diff_unit:
+    if same_dim_diff_unit:
         return "unit_mismatch"
     if rounding_candidate:
         return "rounding_drift"

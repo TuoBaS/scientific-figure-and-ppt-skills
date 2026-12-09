@@ -2,7 +2,7 @@
 
 - **赛题 ID**：`challenge-98e5a474`（科研示意图生成与编辑：科研绘图：生成图稿，也保留可编辑来源）
 - **作者**：咕咕嘎嘎
-- **GitHub 公开链接**：*(发布至公开仓库后，请在提交目录根路径放置 `GITHUB_URL.txt` 填入无需登录即可访问的公开 URL)*
+- **GitHub 公开链接**：https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/sci-diagram-studio
 
 ---
 
@@ -39,7 +39,7 @@
   - 自动探测并按优先级回退执行 SVG -> 矢量 PDF 与高分辨率 PNG 导出（`rsvg-convert -> inkscape -> 无头 chromium/chrome/msedge/Playwright -> cairosvg -> pymupdf -> LibreOffice Draw`，超高画布自动从矢量 PDF 光栅化防止视口裁切；无渲染器时诚实报告 `renderer_unavailable` 与 `status: "partial"`）。
   - 严格区分**硬阻断项（`HARD_BLOCKER_CODES`）**与**建议项（`warnings`）**：覆盖 XML 损坏、纯位图伪 SVG、残留模板占位符、实体溯源缺失、幽灵图表编号引用、单位冲突、随手取整漂移、**激活/抑制极性错配**、图例与数据表不一致、节点严重重叠、文字溢框/越界、编辑连带损伤、空白渲染图与 `output_contract` 缺失字段；仅在 `hard_blocker_count == 0` 时返回退出码 `0` 与 `status: "completed"`，绝不因轻量风格建议误判降级。
   - 内置全量 `output_contract` 语义别名映射、`--extra-result-fields` 自定义键合并与 `[CONTRACT_GAP]` 缺口告警，确保所有契约必填字段零 `null`。
-- **`scripts/run_pipeline.py` 与 `scripts/self_check.py`**：提供一键串联生成/编辑、不可变版本快照（支持 SHA-256 校验安全回退 `--rollback-to`）、导出渲染、质检与契约装配的统一入口，以及无 `__pycache__` 副作用的独立交付物与打包合规核验工具。
+- **`scripts/run_pipeline.py` 与 `scripts/self_check.py`**：提供一键串联生成/编辑、不可变版本快照（支持 SHA-256 校验安全回退 `--rollback-to`）、导出渲染、质检与契约装配的统一入口，并内置 **Path B `--audit-existing` 逃生通道**（可直接对任意自定义/外部手绘或编辑的 `.svg` 执行 6 级矢量导出、14 项质检、图级金标准与 SHA-256 Diff 打包）；配套无 `__pycache__` 副作用的独立交付物与打包合规核验脚本 `self_check.py`。
 
 ### 2. 输入、输出与适用边界
 - **输入**：论文 PDF、Markdown/TXT/LaTeX 科学文本、CSV/TSV/JSON/XLSX 实验数据表、可选已有 `.svg` 图稿、`case.json` 约束与 `output_contract`。
@@ -61,10 +61,11 @@
 | 布局可读性与中文排版 | 盒内文字溢出、箭头穿框、中文豆腐块或误判语言 | 中英混排宽度自动撑盒、外侧反馈走廊避让、`fc-list` 字体回退栈与仅扫描可见正文语言检测 |
 | 导出质检与契约交付 | 只交位图、遗漏 `output_contract` 字段或静默失败 | 多级 PDF/PNG 导出 + 纯 Pillow 非空白检查 + 14 项硬阻断/建议分级 QA + 零 `null` 契约与 `[CONTRACT_GAP]` 校验 |
 
-### 2. 本地 6 大测试套件实跑与 PNG 视觉复核结果（全部 0 失败通过）
+### 2. 本地 7 大测试套件实跑与 PNG 视觉复核结果（全部 0 失败通过）
 1. **Suite 1（从零新建混合生物通路 + CSV 数据绑定双子图 `(a)(b)` + 改表同步重绘 + 真实 PNG 复核）**：输入 2 页合成 AMPK–mTORC1 自噬调控论文 PDF 与 `autophagy_flux.csv`，成功输出含 3 层亚细胞分区、4 处抑制 T 型末端、外侧虚线反馈回路的机制子图 `(a)` 与带误差棒的分组柱状图 `(b)`；真实导出矢量 PDF 与 300 DPI PNG 经人工视觉复核确认零遮挡、零溢框、图例与柱组 1:1 对应，QA **0 Hard Blocker / 0 Warning**，`self_check.py` `PASS`；随后向 CSV 新增第 3 组指标（`Lysosome Index`）并修改数值重跑 Round 2，SVG 柱组、图例项与 `data_source_sha256` 自动完成 1:1 同步更新。
 2. **Suite 2（非破坏性外科手术编辑 + 零连带损伤证明 + SHA-256 安全回退 + 前后 PNG 复核）**：在预置 4 处典型缺陷（旧模块名、极性错误箭头、缺失反馈回路、重叠标注）的催化架构草图 SVG 上，预检准确推荐 `edit` 模式并捕获文本重叠；Round 1 经 6 项原子编辑修复后 **0 Hard Blocker**，`svg_diff.json` 证明 **17 个无关语义组 100% 规范 XML 无损保留**（`untouched_groups_preserved: true`、`collateral_damage: false`），视觉复核确认修订后反馈回路沿外侧顶部走廊绕行不穿分区标题、红 T 型抑制末端清晰；Round 2 切换色盲色板后执行 `--rollback-to v1_edit` 实现字节级 SHA-256 完全一致恢复。
 3. **Suite 3（中文 CJK 催化机理与多系列折线图双子图 + 真实 PNG 复核）**：从中文 Markdown 方案与中文表头 CSV 生成双子图（含酶促圆环 `-o`、疏水界面抑制 T 型末端 `-|` 与 0–100% 刻度多系列折线图），视觉复核确认中文字形清晰、零溢框、图例标记形状与折线严格对应，QA **0 Hard Blocker**。
 4. **Suite 4（11 类负向缺陷注入拦截验证）**：向 QA 引擎注入 11 类典型硬错误（损坏 XML、纯位图 SVG、模板占位符残留、抑制画成激活极性错配、幽灵 `Fig. 99` 引用、`nM->mM` 单位错配、`94.52%->95%` 随手取整、图例与数据列不匹配、节点严重重叠、文字严重溢框、编辑连带损伤），**11/11 全部精准拦截为 `hard_blocker`**。
 5. **Suite 5（边界异常与诚实降级回归）**：加密 PDF、损坏截断 PDF、纯图像扫描 PDF、损坏输入 SVG 及无本地渲染器（`--simulate-no-renderer`）全部零未捕获异常，诚实输出有效 `.svg`、`render_status: "renderer_unavailable"` 与 `status: "partial"`。
 6. **Suite 6（Harbor v2 工程加固专项）**：实测验证 14 项自定义 `output_contract` 字段缺失时精准打印 `[CONTRACT_GAP]`、注入 `--extra-result-fields` 后全部零 `null` 且 `self_check.py` `PASS`；验证宽容简写 JSON（`entities`/`relations`/`compartments`/`activates`/`inhibits`）无缝规范化；验证仅触发轻量 `small_print_font` 建议警告时仍保持 `status: "completed"` 与退出码 `0`，杜绝自伤降级。
+7. **Suite 7（Path B `--audit-existing` 逃生通道 + 零误报质检压力测试）**：针对含嵌套 `<g transform="translate">`、多行 `<tspan>`、生物术语（`ectodomain`/`cytodomain`）、等价单位变体（`ug/mL`≈`μg/mL`、`℃`≈`°C`、`2.5x`≈`2.5-fold`）、跨量纲同数值（`2 h` vs `2 mM`）、子图引用（`Fig. 3a` 匹配 `Figure 3`）及基准 `100%` 的自定义手绘 SVG，执行 `--audit-existing --starting-svg` 完整走通矢量导出、14 项 QA、SHA-256 Diff、图级金标准与零 `null` 契约装配，**0 误报 Hard Blocker**，`self_check.py` `PASS`。
