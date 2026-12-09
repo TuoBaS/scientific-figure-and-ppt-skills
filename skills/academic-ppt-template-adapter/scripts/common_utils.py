@@ -752,7 +752,7 @@ def count_words_mixed(text: str) -> int:
     return latin_words + int(round(cjk_chars * 0.65))
 
 
-PLACEHOLDER_TODO_RE = re.compile(r"(?:^|[^A-Za-z])(?:TODO|TBD|FIXME)(?:[^A-Za-z]|$)")
+PLACEHOLDER_TODO_RE = re.compile(r"(?<![A-Za-z])(?:TODO|TBD|FIXME|XXX)(?![A-Za-z])")
 
 
 def is_placeholder_junk(text: str) -> bool:
@@ -763,7 +763,7 @@ def is_placeholder_junk(text: str) -> bool:
     t = re.sub(r"\s+", " ", raw).lower()
     if any(junk in t for junk in PLACEHOLDER_JUNK_STRINGS):
         return True
-    # Strict word-boundary check for explicit uppercase TODO/TBD/FIXME markers (never matches 'ectodomain')
+    # Strict word-boundary check for explicit uppercase TODO/TBD/FIXME/XXX markers (never matches 'ectodomain')
     if PLACEHOLDER_TODO_RE.search(raw):
         return True
     return False
@@ -951,6 +951,82 @@ UNIT_EQUIVALENCE_MAP: Dict[str, str] = {
     "sec": "s",
     "s": "s",
 }
+
+
+UNIT_DIMENSION_MAP: Dict[str, str] = {
+    # Time
+    "fs": "time", "ps": "time", "ns": "time", "us": "time", "ms": "time", "s": "time", "min": "time", "h": "time",
+    # Length
+    "pm": "length", "nm": "length", "um": "length", "mm": "length", "cm": "length", "m": "length", "km": "length", "Å": "length",
+    # Mass
+    "ug": "mass", "mg": "mass", "g": "mass", "kg": "mass",
+    # Mass concentration
+    "ng/mL": "mass_conc", "ug/mL": "mass_conc", "mg/mL": "mass_conc",
+    # Molar concentration
+    "nM": "molar_conc", "uM": "molar_conc", "mM": "molar_conc", "M": "molar_conc",
+    # Amount
+    "umol": "amount", "mmol": "amount", "mol": "amount",
+    # Voltage / Current / Power / Energy
+    "mV": "voltage", "V": "voltage", "kV": "voltage",
+    "nA": "current", "uA": "current", "mA": "current", "A": "current",
+    "uA/cm2": "current_density", "mA/cm2": "current_density",
+    "mW": "power", "W": "power", "kW": "power", "MW": "power", "GW": "power",
+    "mJ": "energy_j", "J": "energy_j", "kJ": "energy_j", "MJ": "energy_j",
+    "meV": "energy_ev", "eV": "energy_ev", "keV": "energy_ev", "MeV": "energy_ev", "GeV": "energy_ev",
+    "meV/atom": "energy_per_atom", "eV/atom": "energy_per_atom",
+    # Pressure / Frequency / Data / Temperature
+    "Pa": "pressure", "kPa": "pressure", "MPa": "pressure", "GPa": "pressure", "bar": "pressure", "atm": "pressure",
+    "Hz": "freq", "kHz": "freq", "MHz": "freq", "GHz": "freq", "THz": "freq",
+    "KB": "data", "MB": "data", "GB": "data", "TB": "data",
+    "FLOPs": "compute", "GFLOPs": "compute", "TFLOPs": "compute",
+    "degC": "temp", "K": "temp",
+    "bp": "seq_len", "kb": "seq_len", "Mbp": "seq_len",
+}
+
+
+def units_have_scale_conflict(canon_u1: str, canon_u2: str) -> bool:
+    """Return True ONLY if two canonical units measure the same physical quantity at contradictory scales (e.g. s vs ms)."""
+    if not canon_u1 or not canon_u2 or canon_u1 == canon_u2:
+        return False
+    d1 = UNIT_DIMENSION_MAP.get(canon_u1)
+    d2 = UNIT_DIMENSION_MAP.get(canon_u2)
+    return bool(d1 and d2 and d1 == d2)
+
+
+def is_number_unit_in_proximity(abs_val: str, canon_u: str, source_text: str, window: int = 120) -> bool:
+    """Check if abs_val appears near an equivalent unit string (e.g. table header 'Latency (ms)' + cell '12.4')."""
+    if not source_text or not abs_val or not canon_u:
+        return False
+    equiv_tokens = {canon_u}
+    for k, v in UNIT_EQUIVALENCE_MAP.items():
+        if v == canon_u:
+            equiv_tokens.add(k)
+    if canon_u == "uM":
+        equiv_tokens.update({"uM", "µM", "μM"})
+    if canon_u == "um":
+        equiv_tokens.update({"um", "µm", "μm"})
+
+    val_re = re.compile(rf"(?<![0-9.]){re.escape(abs_val)}(?![0-9.])")
+    n_len = len(source_text)
+    for m in val_re.finditer(source_text):
+        start = max(0, m.start() - window)
+        end = min(n_len, m.end() + window)
+        # Never slice a word in half at window boundaries (prevents 'folds.' -> 's.')
+        while start > 0 and source_text[start - 1].isalpha():
+            start -= 1
+        while end < n_len and source_text[end].isalpha():
+            end += 1
+        snippet = source_text[start:end]
+        for tok in equiv_tokens:
+            if tok and tok[0].isalpha():
+                # Strict word-boundary + no preceding apostrophe (blocks 'model's' or 'section')
+                flags = 0 if (len(tok) == 1 or tok in ("mM", "mm", "nM", "nm", "uM", "um")) else re.IGNORECASE
+                if re.search(rf"(?<![A-Za-z'\u2019]){re.escape(tok)}(?![A-Za-z])", snippet, flags=flags):
+                    return True
+            else:
+                if tok.lower() in snippet.lower():
+                    return True
+    return False
 
 
 def canonicalize_unit(unit: str) -> str:

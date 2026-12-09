@@ -369,6 +369,10 @@ def main() -> int:
         ver_args += ["--max-slides", str(args.max_slides)]
     if args.duration_minutes is not None:
         ver_args += ["--duration-minutes", str(args.duration_minutes)]
+    # Auto-load <work-dir>/extra_contract_fields.json if present (both Path A & Path B), then merge explicit CLI override
+    auto_extra = work_dir / "extra_contract_fields.json"
+    if auto_extra.exists() and auto_extra.is_file():
+        ver_args += ["--extra-result-fields", str(auto_extra)]
     if args.extra_result_fields:
         ver_args += ["--extra-result-fields", args.extra_result_fields]
     for u in args.uncertainty:

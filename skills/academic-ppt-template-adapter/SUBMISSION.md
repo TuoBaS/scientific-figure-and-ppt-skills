@@ -24,7 +24,7 @@
 本作品采用**“双路径执行（Path A 声明式适配 + Path B `--audit-existing` 外科手术兜底）+ 12 项校准质检与页级金标准”**设计，兼顾低轮次高效率与复杂异形模板的完全可控性：
 
 ### 1. 核心组件
-- `SKILL.md`（精简动作优先指令，`<= 8.2 KB`）：清晰给出 Path A（标准 `migrate`/`build`）与 Path B（`--audit-existing` 外科手术逃生通道）及最终契约零 `null` 校验流程。
+- `SKILL.md`（精简动作优先指令，`<= 8.0 KB`）：内联精简 Path A Schema，清晰给出 Path A（标准 `migrate`/`build`）、Path B（`--audit-existing` 外科手术逃生通道）与 `/app/work/extra_contract_fields.json` 自动合并流程。
 - `scripts/common_utils.py`：零第三方强依赖，实现原子 UTF-8 I/O、`fc-list` 度量兼容字体解析、**`<a:latin>` + `<a:ea>` + `<a:cs>` 双语字体槽写入**、主题 XML（`a:clrScheme`/`a:fontScheme`）解析、母版继承几何回溯、WCAG 2.1 对比度求解、**等价科学单位归一**（`ug/mL==μg/mL`、`degC==°C`、`percent==%`、`fold==x`、`mA/cm2==mA/cm²`）、**算术精确派生差值/倍数核验**与**整词边界占位符检测**（杜绝 `ectodomain` 误报）。
 - `scripts/inspect_sources_and_template.py`：深度取证分析器 + **`--emit-skeleton` 草案计划生成器**：自动解析目标模板母版/版式/明暗基调与页眉/页脚/侧边栏/角标 Logo 禁区（`obstacle_rects`）、源稿比例差与保留基线、原论文 PDF 图表目录与数值索引，一键生成可直接运行或微调的草案计划。
 - `scripts/extract_figures.py`：高 DPI 论文图表/公式提取器（图注几何自动定位 + 显式 `bbox_norm`），纯 Pillow 去白边并标注 `asset_kind` 与 `attribution`。
@@ -32,7 +32,7 @@
   - 始终基于真实 `template.pptx` 重建（清除模板自带示例页而保留母版、版式、主题与 Logo），复用真实占位符并彻底清除空占位符。
   - 禁区避让 + 跨比例重排（`4:3 ↔ 16:9`）、图片裁剪烘焙与 0% 畸变、原生表格列宽重分配与主题着色、原生图表主题重建（含底图例与异形图表无损降级为数据表）、深色页眉自动反白、全册统一标题坐标与页脚页码。
   - 支持基于目标模板 `clrScheme` 动态自适应配色的 **KPI 指标卡片条（`kpis`/`metrics`）** 与 **左色条底部结论横幅（`takeaway`）**，在不破坏机构品牌的前提下显著提升学术汇报视觉清晰度。
-- `scripts/verify_and_render.py`：隔离 profile 无头 LibreOffice PDF + `pdftoppm`/PyMuPDF PNG 渲染 + **导出 PDF 实际嵌入字体表与每页图片数核验** + 纯 Pillow（零 NumPy）像素级视觉检查 + **12 项分层质检**（严格区分真实硬阻塞与模板自带 `7.5–9 pt` 页脚/细装饰线等良性提示），自动输出 **`page_gold_standard.json/.md`** 与 Harbor `/app/output/result.json`（全语义别名覆盖 + `--extra-result-fields` + `[CONTRACT_GAP]` 告警）。
+- `scripts/verify_and_render.py`：隔离 profile 无头 LibreOffice PDF + `pdftoppm`/PyMuPDF PNG 渲染 + **导出 PDF 实际嵌入字体表与每页图片数核验** + 纯 Pillow（零 NumPy）像素级视觉检查 + **12 项分层质检**（严格将硬阻塞收敛至 12 类真实结构/事实/导出致命项，包括基于物理量纲冲突与表头邻域检索校准的 `unit_scale_mismatch`；将压缩精简与几何启发式提示作为高可见度 advisory `warnings`，杜绝合法缩页或模板装饰引发 `status="partial"` 自伤），自动输出 **`page_gold_standard.json/.md`** 与 Harbor `/app/output/result.json`（全语义别名覆盖 + 自动加载 `/app/work/extra_contract_fields.json` + `[CONTRACT_GAP]` 告警）。
 - `scripts/run_pipeline.py`：一键编排器，同时支持 **Path A**（自动串联编译→渲染→质检→金标准→`result.json`）与 **Path B（`--audit-existing`）**（针对复杂 SmartArt、多图混合或特殊母版 XML 场景，对 Agent 直接通过 `python-pptx` 外科手术编辑好的 `.pptx` 自动补齐 `migration_map`/`evidence_map`/`speaker_notes`/`manifest` 并执行完整 12 项质检、PDF 字体与图片一致性审计与零 `null` 契约输出）。
 - `scripts/self_check.py`：独立复用的交付件与技能包合规校验器（`--skill-dir` 与 `--output-dir --case-json` 双模式）。
 - `references/` 与 `examples/`：提供 `adaptation_plan.schema.json`、`evidence_map.schema.json`、`template_migration_playbook.md`、`template_gold_standard_template.md`、`exception_playbook.md` 与最小示意范例。

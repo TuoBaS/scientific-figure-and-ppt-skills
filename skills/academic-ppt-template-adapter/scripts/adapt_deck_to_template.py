@@ -748,7 +748,11 @@ def _write_paragraphs_to_tf(
         p.line_spacing = line_spacing
         p.space_after = Pt(space_after_pt if idx < len(paragraphs) - 1 else 0.0)
 
-        # Prefix bullet cleanly if textbox is non-placeholder or bullet requested
+        # Strip redundant leading bullet glyphs so neither native placeholders nor custom boxes double-bullet
+        def _strip_leading_bullet(s: str) -> str:
+            return re.sub(r"^\s*[•▸▪●◦–—-]\s+", "", s)
+
+        # Prefix bullet cleanly ONLY when textbox is non-placeholder (native BODY placeholders render their own bullets)
         if bullet_prefix and not p_data.get("no_bullet"):
             lead_sym = "▸ " if lvl == 0 else "– "
             r_bul = p.add_run()
@@ -757,9 +761,12 @@ def _write_paragraphs_to_tf(
 
         runs = p_data.get("runs")
         if runs:
-            for r_data in runs:
+            for r_idx, r_data in enumerate(runs):
                 r = p.add_run()
-                r.text = str(r_data.get("text", ""))
+                r_txt = str(r_data.get("text", ""))
+                if r_idx == 0 and not p_data.get("no_bullet"):
+                    r_txt = _strip_leading_bullet(r_txt)
+                r.text = r_txt
                 run_rgb = default_rgb
                 if preserve_semantic_colors and r_data.get("semantic_color"):
                     sem_key = f"semantic_{r_data['semantic_color']}"
@@ -778,9 +785,12 @@ def _write_paragraphs_to_tf(
         else:
             lead = p_data.get("lead")
             txt = str(p_data.get("text", ""))
+            if not p_data.get("no_bullet"):
+                txt = _strip_leading_bullet(txt)
             if lead:
+                lead_clean = _strip_leading_bullet(str(lead))
                 r_ld = p.add_run()
-                r_ld.text = f"{lead}: " if not str(lead).endswith((":", "：")) else f"{lead} "
+                r_ld.text = f"{lead_clean}: " if not lead_clean.endswith((":", "：")) else f"{lead_clean} "
                 _style_run(r_ld, policy, size_pt=chosen_pt, rgb=colors["accent_ink"], bold=True)
             r_tx = p.add_run()
             r_tx.text = txt
@@ -857,7 +867,12 @@ def _populate_title_and_chrome(
         min_t_pt = 22.0
     else:
         bg_for_title = parse_hex_color(layout_info.get("header_bg_hex") or layout_info.get("canvas_bg_hex"), colors["header_bg"])
-        t_rgb = colors["primary"] if (contrast_ratio(colors["primary"], bg_for_title) >= 4.2 and not is_dark_color(bg_for_title)) else choose_accessible_text_color(bg_for_title, preferred_dark=colors["primary"], preferred_light=(255, 255, 255), min_ratio=4.2)
+        if is_dark_color(bg_for_title):
+            t_rgb = (255, 255, 255)
+        elif contrast_ratio(colors["primary"], bg_for_title) >= 4.2:
+            t_rgb = colors["primary"]
+        else:
+            t_rgb = choose_accessible_text_color(bg_for_title, preferred_dark=colors["primary"], preferred_light=(255, 255, 255), min_ratio=4.2)
         pref_t_pt = sizes["title"]
         min_t_pt = sizes["title_min"]
 

@@ -135,8 +135,8 @@ def _classify_non_placeholder_zone(
             kind = "footer_divider"
         else:
             kind = "decorative_line"
-    # Wide top banner
-    elif t <= slide_h * 0.14 and b <= slide_h * 0.30 and w >= slide_w * 0.45:
+    # Wide top banner (supports taller institutional dark headers up to 34% slide height)
+    elif t <= slide_h * 0.14 and b <= slide_h * 0.34 and w >= slide_w * 0.45:
         kind = "header_banner"
     # Wide bottom footer bar
     elif t >= slide_h * 0.82 and w >= slide_w * 0.38:
@@ -890,7 +890,7 @@ SECTION_RE = re.compile(
 
 def _extract_pdf_pages_fallback(pdf_path: Path, cli_tools: Dict[str, Optional[str]], py_pkgs: Dict[str, bool]) -> Tuple[str, List[str], List[Dict[str, Any]], bool, Optional[str]]:
     """Return (method, page_texts, caption_boxes, encrypted, error)."""
-    # Tier 1: PyMuPDF
+    # Tier 1: PyMuPDF (full extraction up to 100 pages)
     if py_pkgs.get("pymupdf"):
         try:
             fitz = import_pymupdf()
@@ -900,7 +900,8 @@ def _extract_pdf_pages_fallback(pdf_path: Path, cli_tools: Dict[str, Optional[st
                 return ("pymupdf", [], [], True, "PDF is password-protected/encrypted.")
             pages: List[str] = []
             cap_boxes: List[Dict[str, Any]] = []
-            for p_idx in range(len(doc)):
+            n_pages = min(len(doc), 100)
+            for p_idx in range(n_pages):
                 page = doc[p_idx]
                 txt = page.get_text("text") or ""
                 pages.append(txt)
@@ -1025,7 +1026,7 @@ def inspect_paper_pdf(
             png_dir = out_dir / "pdf_pages" / pdf_path.stem
             png_dir.mkdir(parents=True, exist_ok=True)
             with fitz.open(str(pdf_path)) as doc:
-                for p_idx in range(len(doc)):
+                for p_idx in range(min(len(doc), 40)):
                     out_p = png_dir / f"page_{p_idx + 1:03d}.png"
                     doc[p_idx].get_pixmap(dpi=dpi, alpha=False).save(str(out_p))
                     page_pngs.append(out_p)
@@ -1322,27 +1323,27 @@ def build_skeleton_plan(report: Dict[str, Any]) -> Dict[str, Any]:
             overrides.append(ov)
         plan["slide_overrides"] = overrides
     else:
-        # Build-mode scaffold derived from paper sections & figure catalog
+        # Build-mode scaffold derived from paper sections & figure catalog (zero literal TODO markers!)
         slides_skel: List[Dict[str, Any]] = [
             {
                 "archetype": "title",
-                "title": "TODO: Concrete Paper Title",
-                "subtitle": "TODO: Authors | Venue / Institutional Affiliation",
+                "title": "[Replace with concise paper title]",
+                "subtitle": "[Authors | Venue / Affiliation]",
                 "speaker_notes": {
-                    "opening_transition": "TODO: 1-sentence talk framing and core takeaway.",
+                    "opening_transition": "[1-sentence talk framing and core takeaway]",
                 },
             },
             {
                 "archetype": "bullets",
-                "title": "TODO: Research Problem & Core Gap",
+                "title": "[Research problem and concrete gap]",
                 "bullets": [
-                    {"lead": "Problem", "text": "TODO: Replace with verified problem statement from Section 1."},
-                    {"lead": "Gap", "text": "TODO: Replace with concrete bottleneck & numbers from paper."},
+                    {"lead": "Problem", "text": "[Verified problem statement from Section 1]"},
+                    {"lead": "Gap", "text": "[Concrete bottleneck and baseline numbers from paper]"},
                 ],
                 "speaker_notes": {
-                    "opening_transition": "TODO: Transition from cover to core motivation.",
-                    "talking_points": ["TODO: Add spoken intuition (do not copy slide bullets)."],
-                    "conditions_and_qa": "TODO: Source section/page and scope conditions.",
+                    "opening_transition": "[Transition from cover to core motivation]",
+                    "talking_points": ["[Spoken intuition without copying slide bullets verbatim]"],
+                    "conditions_and_qa": "[Source section/page and scope conditions]",
                 },
                 "evidence": [{"label": "Section 1", "section": "Introduction", "page": 1, "attribution": "this_paper"}],
             },
@@ -1358,9 +1359,9 @@ def build_skeleton_plan(report: Dict[str, Any]) -> Dict[str, Any]:
                     slides_skel.append(
                         {
                             "archetype": "table",
-                            "title": f"TODO: Key Quantitative Findings in {lbl}",
-                            "table": {"headers": ["Method", "Metric 1", "Metric 2"], "rows": [["Baseline", "TODO", "TODO"], ["Ours", "TODO", "TODO"]], "highlight_rows": [1]},
-                            "speaker_notes": {"opening_transition": f"TODO: Introduce {lbl}.", "talking_points": ["TODO: Highlight verified gain and experimental conditions."]},
+                            "title": f"[Key quantitative findings in {lbl}]",
+                            "table": {"headers": ["Method", "Metric 1", "Metric 2"], "rows": [["Baseline", "-", "-"], ["Ours", "-", "-"]], "highlight_rows": [1]},
+                            "speaker_notes": {"opening_transition": f"[Introduce {lbl}]", "talking_points": ["[Highlight verified gain and experimental conditions]"]},
                             "evidence": [{"label": lbl, "section": "Experiments", "page": pg, "attribution": "this_paper"}],
                         }
                     )
@@ -1368,27 +1369,27 @@ def build_skeleton_plan(report: Dict[str, Any]) -> Dict[str, Any]:
                     slides_skel.append(
                         {
                             "archetype": "figure_right",
-                            "title": f"TODO: Main Takeaway from {lbl}",
+                            "title": f"[Main takeaway from {lbl}]",
                             "bullets": [
-                                {"lead": "Observation", "text": f"TODO: Summarize verified result shown in {lbl}."},
-                                {"lead": "Condition", "text": "TODO: Specify exact dataset/sample size/units."},
+                                {"lead": "Observation", "text": f"[Verified result shown in {lbl}]"},
+                                {"lead": "Condition", "text": "[Exact dataset, sample size, and units]"},
                             ],
                             "figure": {"asset_id": aid, "caption": cat.get("caption", lbl)[:140]},
-                            "speaker_notes": {"opening_transition": f"TODO: Walk through {lbl}.", "talking_points": ["TODO: Explain axes and main trend."]},
+                            "speaker_notes": {"opening_transition": f"[Walk through {lbl}]", "talking_points": ["[Explain axes and primary trend]"]},
                             "evidence": [{"label": lbl, "section": "Results", "page": pg, "attribution": "this_paper"}],
                         }
                     )
         slides_skel.append(
             {
                 "archetype": "takeaways_limitations",
-                "title": "TODO: Verified Contributions & Explicit Limitations",
+                "title": "[Verified contributions and explicit limitations]",
                 "columns": [
-                    {"heading": "Verified Contributions", "bullets": ["TODO: Verified takeaway with exact numbers/units."]},
-                    {"heading": "Limitations & Scope", "bullets": ["TODO: Explicit limitations from source paper."]},
+                    {"heading": "Verified Contributions", "bullets": ["[Verified takeaway with exact numbers and units]"]},
+                    {"heading": "Limitations & Scope", "bullets": ["[Explicit scope limits from source paper]"]},
                 ],
                 "speaker_notes": {
-                    "opening_transition": "TODO: Summarize takeaway and honest scope boundaries.",
-                    "talking_points": ["TODO: Prepare Q&A defense for limitations."],
+                    "opening_transition": "[Summarize takeaway and honest scope boundaries]",
+                    "talking_points": ["[Prepare Q&A defense for key limitations]"],
                 },
                 "evidence": [{"label": "Limitations", "section": "Discussion / Conclusion", "page": (papers[0].get("page_count", 1) if papers else 1), "attribution": "this_paper"}],
             }

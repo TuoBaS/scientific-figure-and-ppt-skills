@@ -12,7 +12,7 @@ A self-contained, zero-NumPy, UTF-8 text Agent Skill for migrating existing acad
 
 ```text
 .
-├── SKILL.md                                  # Action-first Harbor protocol (Path A + Path B, <= 8.2 KB)
+├── SKILL.md                                  # Action-first Harbor protocol with inline schema (<= 8.0 KB)
 ├── SUBMISSION.md                             # Challenge report (好任务 / 好作品 / 好效果)
 ├── GITHUB_URL.txt                            # Verified public GitHub repository URL
 ├── README.md                                 # Installation, CLI reference, limits & self-check guide
