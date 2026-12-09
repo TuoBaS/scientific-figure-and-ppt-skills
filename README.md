@@ -17,7 +17,9 @@ All skills are pure UTF-8 text packages with zero external network dependencies,
 
 ### Scientific Figure Suite
 
-*(Scientific schematics, publication data charts, biological mechanism/pathway diagrams, experimental setup/roadmap diagrams, and graphical abstracts — being added as each skill completes validation.)*
+| Skill | Focus | Directory |
+| :--- | :--- | :--- |
+| `scientific-data-chart` | Scientific Data Chart Generation & Editing (科研数据图表生成与编辑) | [skills/scientific-data-chart](skills/scientific-data-chart) |
 
 ## Verification
 

@@ -1,0 +1,106 @@
+{
+  "schema_version": "1.0.0",
+  "description": "Six-checkpoint scientific figure QA rules separating strict hard blockers from non-blocking advisory warnings.",
+  "checkpoints": [
+    "scientific_entities",
+    "spatial_relations",
+    "data_encoding",
+    "legend_annotations",
+    "editable_source",
+    "export_format"
+  ],
+  "hard_blockers": {
+    "MISSING_DELIVERABLE": {
+      "checkpoint": "export_format",
+      "severity": "blocker",
+      "description": "A required editable source or export file (.svg, .pdf, .png, or plot_reproduce.py) is missing or empty."
+    },
+    "NON_EDITABLE_VECTOR": {
+      "checkpoint": "editable_source",
+      "severity": "blocker",
+      "description": "The exported SVG is malformed XML or contains zero editable <text> elements despite having figure labels (text converted to paths)."
+    },
+    "LOW_DPI_RASTER": {
+      "checkpoint": "export_format",
+      "severity": "blocker",
+      "description": "The rendered PNG export falls below publication DPI (< 250 DPI metadata or implausibly small raster dimensions)."
+    },
+    "DATA_VALUE_MISMATCH": {
+      "checkpoint": "data_encoding",
+      "severity": "blocker",
+      "description": "Plotted primitive value diverges from the bound source table statistic or lacks source data provenance."
+    },
+    "MISSING_AXIS_LABEL_OR_UNIT": {
+      "checkpoint": "legend_annotations",
+      "severity": "blocker",
+      "description": "A coordinate data panel lacks an axis label or dropped an explicit measurement unit detected in its source column."
+    },
+    "LEGEND_SERIES_MISMATCH": {
+      "checkpoint": "legend_annotations",
+      "severity": "blocker",
+      "description": "Multi-series panel has missing legend or mismatched count/identity between legend labels and plotted series."
+    },
+    "TRUNCATED_BAR_BASELINE": {
+      "checkpoint": "data_encoding",
+      "severity": "blocker",
+      "description": "Bar chart starts at a non-zero baseline without explicit baseline_override_justification and visible disclosure."
+    },
+    "MISSING_ERROR_BAR_DEFINITION": {
+      "checkpoint": "legend_annotations",
+      "severity": "blocker",
+      "description": "Error bars or shaded error bands are plotted without stating what they represent (SD, SEM, 95% CI, IQR, etc.)."
+    },
+    "ENTITY_SPELLING_MISMATCH": {
+      "checkpoint": "scientific_entities",
+      "severity": "blocker",
+      "description": "One or more required scientific entities (gene, protein, species, compound, or group name) is missing or misspelled in the rendered figure."
+    },
+    "BLANK_OR_CORRUPT_IMAGE": {
+      "checkpoint": "export_format",
+      "severity": "blocker",
+      "description": "Rendered PNG preview could not be decoded or appears blank (>99.5% uniform single color)."
+    },
+    "CJK_FONT_MISSING_TOFU_RISK": {
+      "checkpoint": "export_format",
+      "severity": "blocker",
+      "description": "Figure contains CJK characters but no CJK-capable font was resolved, risking tofu boxes."
+    }
+  },
+  "advisory_warnings": {
+    "RAINBOW_COLORMAP_ADVISORY": {
+      "checkpoint": "data_encoding",
+      "severity": "warning",
+      "description": "Non-perceptually-uniform or rainbow/jet colormap detected; prefer viridis, cividis, or Okabe-Ito."
+    },
+    "EDGE_CLIP_MARGIN_TIGHT": {
+      "checkpoint": "spatial_relations",
+      "severity": "warning",
+      "description": "Non-background pixels detected within 2 px of rendered PNG edge; inspect for potential label clipping."
+    },
+    "TEXT_OVERLAP_SUSPECT": {
+      "checkpoint": "spatial_relations",
+      "severity": "warning",
+      "description": "Two SVG <text> anchors are in close proximity and may overlap visually."
+    },
+    "SMALL_FONT_SIZE": {
+      "checkpoint": "export_format",
+      "severity": "warning",
+      "description": "Text element smaller than 6 pt detected at target print scale."
+    },
+    "MISSING_SAMPLE_SIZE_N": {
+      "checkpoint": "legend_annotations",
+      "severity": "warning",
+      "description": "Aggregated replicate statistics plotted without explicit n=... annotation in caption or panel."
+    },
+    "UNANCHORED_DIAGRAM_ELEMENT": {
+      "checkpoint": "scientific_entities",
+      "severity": "warning",
+      "description": "Diagram node or edge lacks an explicit source_anchor citation."
+    },
+    "OPTIONAL_EXPORT_UNAVAILABLE": {
+      "checkpoint": "export_format",
+      "severity": "warning",
+      "description": "An optional export format (e.g., PPTX) was skipped because its optional Python dependency is unavailable."
+    }
+  }
+}

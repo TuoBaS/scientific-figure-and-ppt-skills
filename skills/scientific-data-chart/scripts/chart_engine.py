@@ -1,0 +1,1327 @@
+#!/usr/bin/env python3
+"""Publication-grade scientific data chart engine with bidirectional source-data binding."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import textwrap
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from xml.sax.saxutils import escape as xml_escape
+
+from common_io import (
+    compute_ols,
+    compute_stats,
+    convert_svg_to_pdf_and_png,
+    discover_fonts,
+    has_cjk,
+    load_presets,
+    load_table,
+    parse_float,
+    resolve_input_path,
+    write_json,
+    write_text,
+)
+
+
+def _format_panel_tag(idx: int, style: str) -> str:
+    letter_low = chr(97 + (idx % 26))
+    letter_up = chr(65 + (idx % 26))
+    if style == "uppercase_bold":
+        return letter_up
+    if style == "paren_lowercase":
+        return f"({letter_low})"
+    if style == "paren_uppercase":
+        return f"({letter_up})"
+    return letter_low
+
+
+def _deterministic_jitter(key: str, idx: int, spread: float) -> float:
+    h = hashlib.md5(f"{key}_{idx}".encode("utf-8")).hexdigest()
+    u = int(h[:8], 16) / 0xFFFFFFFF
+    return (u - 0.5) * 2.0 * spread
+
+
+def _filter_rows(rows: List[Dict[str, Any]], filters: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not filters:
+        return rows
+    out = []
+    for r in rows:
+        keep = True
+        for col, expected in filters.items():
+            val = str(r.get(col, "")).strip()
+            if isinstance(expected, list):
+                if val not in {str(x).strip() for x in expected}:
+                    keep = False
+                    break
+            else:
+                if val != str(expected).strip():
+                    keep = False
+                    break
+        if keep:
+            out.append(r)
+    return out
+
+
+def _format_axis_label(label: Optional[str], unit: Optional[str], fallback_col: Optional[str]) -> str:
+    base = (label or fallback_col or "").strip()
+    u = (unit or "").strip()
+    if u and u not in base:
+        return f"{base} ({u})"
+    return base
+
+
+def _wrap_tick_label(txt: str, max_chars: int = 16) -> str:
+    s = str(txt)
+    if len(s) <= max_chars or "\n" in s:
+        return s
+    return "\n".join(textwrap.wrap(s, width=max_chars, break_long_words=False))
+
+
+def _resolve_palette(presets_doc: Dict[str, Any], preset: Dict[str, Any], spec: Dict[str, Any]) -> List[str]:
+    pal_name = spec.get("palette") or preset.get("palette") or "okabe_ito"
+    if isinstance(pal_name, list) and pal_name:
+        return [str(c) for c in pal_name]
+    pal = presets_doc["palettes"].get(str(pal_name), presets_doc["palettes"]["okabe_ito"])
+    return list(pal["colors"])
+
+
+def _aggregate_series(
+    rows: List[Dict[str, Any]],
+    x_col: str,
+    y_col: str,
+    yerr_col: Optional[str],
+    aggregate: str,
+    is_x_numeric: bool,
+) -> List[Dict[str, Any]]:
+    """Group rows by x_col (preserving first-seen order or numeric sort) with exact row_indices."""
+    buckets: Dict[Any, List[Dict[str, Any]]] = {}
+    order: List[Any] = []
+    for r in rows:
+        xv_raw = r.get(x_col, "")
+        yv = parse_float(r.get(y_col))
+        if yv is None:
+            continue
+        if is_x_numeric:
+            x_key = parse_float(xv_raw)
+            if x_key is None:
+                continue
+        else:
+            x_key = str(xv_raw).strip()
+            if x_key == "":
+                continue
+        if x_key not in buckets:
+            buckets[x_key] = []
+            order.append(x_key)
+        buckets[x_key].append(r)
+
+    if is_x_numeric:
+        order.sort()
+
+    entries: List[Dict[str, Any]] = []
+    for x_key in order:
+        grp = buckets[x_key]
+        vals = [parse_float(r.get(y_col)) for r in grp]
+        vals_clean = [v for v in vals if v is not None]
+        row_ids = [int(r.get("_row_index", -1)) for r in grp]
+        st = compute_stats(vals_clean)
+
+        if aggregate == "mean_sd":
+            y_plot = st["mean"]
+            err_val = st["sd"] if st["n"] >= 2 else 0.0
+            err_kind = "SD"
+        elif aggregate == "mean_sem":
+            y_plot = st["mean"]
+            err_val = st["sem"] if st["n"] >= 2 else 0.0
+            err_kind = "SEM"
+        elif aggregate == "mean_ci95":
+            y_plot = st["mean"]
+            err_val = st["ci95"] if st["n"] >= 2 else 0.0
+            err_kind = "95% CI"
+        elif aggregate == "median_iqr":
+            y_plot = st["median"]
+            err_val = (st["iqr"] / 2.0) if st["iqr"] is not None else 0.0
+            err_kind = "IQR"
+        else:
+            y_plot = st["mean"] if len(vals_clean) > 1 else vals_clean[0]
+            if yerr_col:
+                errs = [parse_float(r.get(yerr_col)) for r in grp]
+                errs_clean = [e for e in errs if e is not None]
+                err_val = errs_clean[0] if errs_clean else None
+                err_kind = yerr_col
+            else:
+                err_val = None
+                err_kind = ""
+
+        entries.append({
+            "x": x_key,
+            "y": y_plot,
+            "err": err_val,
+            "err_kind": err_kind,
+            "n": st["n"],
+            "stats": st,
+            "raw_values": vals_clean,
+            "row_indices": row_ids,
+        })
+    return entries
+
+
+def _write_reproduce_script(
+    script_path: Path,
+    spec_filename: str,
+    input_dir: Path,
+    output_dir: Path,
+    source_hashes: Dict[str, str],
+) -> None:
+    hash_lines = "\n".join(f"#   {k}: sha256={v}" for k, v in sorted(source_hashes.items()))
+    code = f'''#!/usr/bin/env python3
+"""Standalone reproducible figure generation script.
+
+Authoritative source file digests verified at generation time:
+{hash_lines or "#   (none)"}
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SKILL_SCRIPTS = Path(r"{Path(__file__).resolve().parent}")
+if str(SKILL_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SKILL_SCRIPTS))
+
+from common_io import normalize_figure_spec
+from chart_engine import render_chart_figure
+
+
+def main() -> int:
+    spec_path = HERE / "{spec_filename}"
+    raw_spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    spec = normalize_figure_spec(raw_spec)
+    res = render_chart_figure(
+        spec=spec,
+        input_dir=Path(r"{str(input_dir.resolve())}"),
+        output_dir=HERE,
+        work_dir=HERE,
+    )
+    print(json.dumps(res["exports"], ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+    write_text(script_path, code)
+
+
+def _render_chart_stdlib_svg(
+    spec: Dict[str, Any],
+    panel_records: List[Dict[str, Any]],
+    colors: List[str],
+    font_stack: List[str],
+    svg_path: Path,
+) -> Dict[str, Any]:
+    """Clean pure-stdlib SVG fallback when matplotlib is unavailable."""
+    n_panels = max(len(panel_records), 1)
+    panel_w, panel_h = 520, 360
+    total_w = panel_w * n_panels
+    total_h = panel_h + (36 if spec.get("title") else 0) + (28 if spec.get("caption") else 0)
+    top_pad = 36 if spec.get("title") else 0
+    ff = ", ".join(font_stack[:4])
+
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{total_w}" height="{total_h}" viewBox="0 0 {total_w} {total_h}">',
+        f'  <rect width="{total_w}" height="{total_h}" fill="#FFFFFF"/>',
+    ]
+    if spec.get("title"):
+        lines.append(
+            f'  <text id="fig_title" x="{total_w / 2:.1f}" y="24" text-anchor="middle" '
+            f'font-family="{xml_escape(ff)}" font-size="14" font-weight="bold" fill="#111111">{xml_escape(str(spec["title"]))}</text>'
+        )
+
+    for idx, prec in enumerate(panel_records):
+        ox = idx * panel_w
+        oy = top_pad
+        ml, mr, mt, mb = 72, 24, 38, 62
+        pw = panel_w - ml - mr
+        ph = panel_h - mt - mb
+        lines.append(f'  <g id="panel_{idx}" transform="translate({ox},{oy})">')
+        if prec.get("title"):
+            lines.append(
+                f'    <text x="{ml + pw/2:.1f}" y="22" text-anchor="middle" font-family="{xml_escape(ff)}" '
+                f'font-size="12" font-weight="bold" fill="#111111">{xml_escape(str(prec["title"]))}</text>'
+            )
+        # Axes
+        lines.append(f'    <line x1="{ml}" y1="{mt}" x2="{ml}" y2="{mt+ph}" stroke="#222222" stroke-width="1.2"/>')
+        lines.append(f'    <line x1="{ml}" y1="{mt+ph}" x2="{ml+pw}" y2="{mt+ph}" stroke="#222222" stroke-width="1.2"/>')
+        # Compute y range from elements
+        elems = prec.get("elements", [])
+        ys = [e["plotted_value"] for e in elems if e.get("plotted_value") is not None]
+        ymax = max(ys) * 1.15 if ys else 1.0
+        ymin = min(0.0, min(ys)) if ys else 0.0
+        if ymax <= ymin:
+            ymax = ymin + 1.0
+
+        for k in range(5):
+            yv = ymin + (ymax - ymin) * k / 4.0
+            py = mt + ph - (yv - ymin) / (ymax - ymin) * ph
+            lines.append(f'    <line x1="{ml}" y1="{py:.1f}" x2="{ml+pw}" y2="{py:.1f}" stroke="#E2E8F0" stroke-width="0.7" stroke-dasharray="3,3"/>')
+            lines.append(f'    <text x="{ml-8}" y="{py+3:.1f}" text-anchor="end" font-family="{xml_escape(ff)}" font-size="9" fill="#333333">{yv:.3g}</text>')
+
+        # Simple bar rendering for fallback
+        n_el = max(len(elems), 1)
+        bw = min(38.0, (pw / n_el) * 0.65)
+        for ei, el in enumerate(elems):
+            val = el.get("plotted_value")
+            if val is None:
+                continue
+            cx = ml + (ei + 0.5) * (pw / n_el)
+            y0 = mt + ph - (0.0 - ymin) / (ymax - ymin) * ph
+            y1 = mt + ph - (val - ymin) / (ymax - ymin) * ph
+            top_y = min(y0, y1)
+            bh = max(abs(y1 - y0), 1.0)
+            col = colors[el.get("series_index", 0) % len(colors)]
+            eid = xml_escape(str(el["element_id"]))
+            lines.append(
+                f'    <rect id="{eid}" x="{cx - bw/2:.1f}" y="{top_y:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+                f'fill="{col}" stroke="#222222" stroke-width="0.7"/>'
+            )
+            cat_lbl = str(el.get("category_or_x", ""))[:16]
+            lines.append(
+                f'    <text x="{cx:.1f}" y="{mt+ph+16}" text-anchor="middle" font-family="{xml_escape(ff)}" font-size="9" fill="#222222">{xml_escape(cat_lbl)}</text>'
+            )
+
+        xlbl = prec.get("x_label", "")
+        ylbl = prec.get("y_label", "")
+        if xlbl:
+            lines.append(f'    <text x="{ml+pw/2:.1f}" y="{panel_h-10}" text-anchor="middle" font-family="{xml_escape(ff)}" font-size="10.5" fill="#111111">{xml_escape(xlbl)}</text>')
+        if ylbl:
+            lines.append(f'    <text x="18" y="{mt+ph/2:.1f}" text-anchor="middle" transform="rotate(-90 18 {mt+ph/2:.1f})" font-family="{xml_escape(ff)}" font-size="10.5" fill="#111111">{xml_escape(ylbl)}</text>')
+        lines.append("  </g>")
+
+    if spec.get("caption"):
+        lines.append(
+            f'  <text id="fig_caption" x="16" y="{total_h - 10}" font-family="{xml_escape(ff)}" font-size="9" fill="#444444">{xml_escape(str(spec["caption"]))}</text>'
+        )
+    lines.append("</svg>\n")
+    write_text(svg_path, "\n".join(lines))
+    return {"backend": "stdlib_svg_fallback", "svg": str(svg_path)}
+
+
+def render_chart_figure(
+    spec: Dict[str, Any],
+    input_dir: Path,
+    output_dir: Path,
+    work_dir: Path,
+) -> Dict[str, Any]:
+    """Render single or multi-panel publication scientific data chart with full provenance."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    presets_doc = load_presets()
+    journal_name = spec.get("journal", "nature")
+    preset = presets_doc["presets"].get(journal_name, presets_doc["presets"]["nature"])
+    colors = _resolve_palette(presets_doc, preset, spec)
+    markers = presets_doc["markers"]
+    linestyles = presets_doc["linestyles"]
+    discouraged_cmaps = {c.lower() for c in presets_doc.get("discouraged_colormaps", [])}
+
+    panels_spec = spec.get("panels", [])
+    if not panels_spec:
+        raise ValueError("Chart spec has no 'panels' defined.")
+
+    # Load all referenced tables up front (strict zero-fabrication binding)
+    loaded_tables: Dict[str, Dict[str, Any]] = {}
+    source_hashes: Dict[str, str] = {}
+    all_text_corpus: List[str] = [str(spec.get("title") or ""), str(spec.get("caption") or "")]
+
+    for p in panels_spec:
+        df_ref = p.get("data_file")
+        if not df_ref:
+            raise ValueError(f"Panel '{p.get('panel_id')}' missing 'data_file'.")
+        sheet = p.get("sheet")
+        cache_key = f"{df_ref}::{sheet or ''}"
+        if cache_key not in loaded_tables:
+            resolved = resolve_input_path(df_ref, input_dir=input_dir, work_dir=work_dir)
+            tbl = load_table(resolved, sheet=sheet)
+            if not tbl["rows"]:
+                raise ValueError(f"Source data file '{resolved}' has 0 data rows.")
+            loaded_tables[cache_key] = tbl
+            source_hashes[tbl["filename"]] = tbl["sha256"]
+        for k in ("title", "x_label", "y_label", "y2_label", "colorbar_label", "x_unit", "y_unit"):
+            if p.get(k):
+                all_text_corpus.append(str(p[k]))
+        for r in loaded_tables[cache_key]["rows"][:100]:
+            all_text_corpus.append(" ".join(str(v) for k, v in r.items() if k != "_row_index"))
+
+    need_cjk = has_cjk(all_text_corpus) or has_cjk(spec)
+    font_info = discover_fonts(preset_name=journal_name, need_cjk=need_cjk)
+
+    # Save normalized spec copy in output_dir for reproducibility
+    spec_copy_name = f"{spec['export']['basename']}_spec.json"
+    write_json(output_dir / spec_copy_name, spec)
+
+    # Try matplotlib backend
+    mpl_available = False
+    try:
+        import matplotlib  # type: ignore
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt  # type: ignore
+        import matplotlib.gridspec as gridspec  # type: ignore
+        import numpy as np  # type: ignore
+
+        mpl_available = True
+    except Exception as exc:
+        mpl_err = f"{type(exc).__name__}: {exc}"
+        mpl_available = False
+
+    mapping_elements: List[Dict[str, Any]] = []
+    by_source_row: Dict[str, Dict[str, List[str]]] = {}
+    panel_audits: List[Dict[str, Any]] = []
+    warnings_out: List[Dict[str, str]] = []
+
+    def register_element(
+        element_id: str,
+        panel_id: str,
+        series_name: str,
+        series_index: int,
+        category_or_x: Any,
+        plotted_value: Optional[float],
+        error_value: Optional[float],
+        error_type: str,
+        n: int,
+        tbl: Dict[str, Any],
+        columns: List[str],
+        row_indices: List[int],
+        raw_values: List[float],
+    ) -> None:
+        rec = {
+            "element_id": element_id,
+            "panel_id": panel_id,
+            "series_name": series_name,
+            "series_index": series_index,
+            "category_or_x": category_or_x,
+            "plotted_value": plotted_value,
+            "error_value": error_value,
+            "error_type": error_type,
+            "n": n,
+            "source_file": tbl["filename"],
+            "source_path": tbl["source_path"],
+            "source_sha256": tbl["sha256"],
+            "columns": columns,
+            "row_indices": row_indices,
+            "raw_values": raw_values,
+        }
+        mapping_elements.append(rec)
+        by_source_row.setdefault(tbl["filename"], {})
+        for r_idx in row_indices:
+            by_source_row[tbl["filename"]].setdefault(str(r_idx), []).append(element_id)
+
+    basename = spec["export"]["basename"]
+    svg_path = output_dir / f"{basename}.svg"
+    pdf_path = output_dir / f"{basename}.pdf"
+    png_path = output_dir / f"{basename}.png"
+    repro_path = output_dir / "plot_reproduce.py"
+
+    if not mpl_available:
+        # Prepare lightweight panel summaries and emit pure-stdlib SVG fallback
+        panel_records = []
+        for p_idx, p in enumerate(panels_spec):
+            tbl = loaded_tables[f"{p['data_file']}::{p.get('sheet') or ''}"]
+            rows = _filter_rows(tbl["rows"], p.get("filters"))
+            x_col = p.get("x_col") or tbl["columns"][0]
+            y_col = p.get("y_col") or (tbl["numeric_columns"][0] if tbl["numeric_columns"] else tbl["columns"][1])
+            entries = _aggregate_series(rows, x_col, y_col, p.get("yerr_col"), p.get("aggregate", "none"), False)
+            p_elems = []
+            for ei, ent in enumerate(entries):
+                eid = f"el_p{p_idx}_s0_i{ei}"
+                register_element(eid, p["panel_id"], y_col, 0, ent["x"], ent["y"], ent["err"], ent["err_kind"], ent["n"], tbl, [x_col, y_col], ent["row_indices"], ent["raw_values"])
+                p_elems.append(mapping_elements[-1])
+            panel_records.append({
+                "title": p.get("title", ""),
+                "x_label": _format_axis_label(p.get("x_label"), p.get("x_unit"), x_col),
+                "y_label": _format_axis_label(p.get("y_label"), p.get("y_unit"), y_col),
+                "elements": p_elems,
+            })
+            panel_audits.append({
+                "panel_id": p["panel_id"],
+                "chart_type": p["chart_type"],
+                "x_label": panel_records[-1]["x_label"],
+                "y_label": panel_records[-1]["y_label"],
+                "series_plotted": [y_col],
+                "legend_labels": [],
+                "has_error_bars": False,
+                "error_type_declared": p.get("error_type", ""),
+                "bar_ylim_bottom": 0.0,
+                "colormap_used": None,
+            })
+        _render_chart_stdlib_svg(spec, panel_records, colors, font_info["font_stack"], svg_path)
+        conv = convert_svg_to_pdf_and_png(svg_path, pdf_path=pdf_path, png_path=png_path, dpi=spec["export"]["dpi"])
+        _write_reproduce_script(repro_path, spec_copy_name, input_dir, output_dir, source_hashes)
+        mapping_doc = {
+            "mode": "chart",
+            "backend": "stdlib_svg_fallback",
+            "matplotlib_error": mpl_err,
+            "source_files": [{"filename": k, "sha256": v} for k, v in source_hashes.items()],
+            "element_count": len(mapping_elements),
+            "elements": mapping_elements,
+            "by_source_row": by_source_row,
+        }
+        write_json(output_dir / "source_data_mapping.json", mapping_doc)
+        return {
+            "backend": "stdlib_svg_fallback",
+            "exports": {"svg": str(svg_path), "pdf": conv.get("pdf"), "png": conv.get("png"), "reproduce_script": str(repro_path)},
+            "font_info": font_info,
+            "panel_audits": panel_audits,
+            "mapping": mapping_doc,
+            "warnings": warnings_out,
+            "figsize": [len(panels_spec) * 5.2, 3.6],
+            "dpi": spec["export"]["dpi"],
+        }
+
+    # --- MATPLOTLIB PUBLICATION-GRADE RENDERING ---
+    plt.rcParams.update({
+        "font.family": "sans-serif",
+        "font.sans-serif": font_info["font_stack"],
+        "axes.unicode_minus": False,
+        "svg.fonttype": "none",          # Preserve 100% editable <text> elements in SVG
+        "pdf.fonttype": 42,              # Embed TrueType fonts in PDF (never outlined)
+        "ps.fonttype": 42,
+        "axes.linewidth": preset["spine_width"],
+        "axes.titlesize": preset["title_size"],
+        "axes.titleweight": "bold",
+        "axes.labelsize": preset["axis_label_size"],
+        "xtick.labelsize": preset["tick_size"],
+        "ytick.labelsize": preset["tick_size"],
+        "legend.fontsize": preset["legend_size"],
+        "xtick.direction": preset["tick_direction"],
+        "ytick.direction": preset["tick_direction"],
+        "xtick.major.width": preset["spine_width"],
+        "ytick.major.width": preset["spine_width"],
+        "xtick.major.size": 3.5,
+        "ytick.major.size": 3.5,
+        "figure.facecolor": preset["facecolor"],
+        "axes.facecolor": "#FFFFFF",
+        "savefig.facecolor": "none" if spec["export"]["transparent"] else preset["facecolor"],
+    })
+
+    n_panels = len(panels_spec)
+    layout = spec.get("layout")
+    if isinstance(layout, list) and len(layout) == 2:
+        nrows, ncols = int(layout[0]), int(layout[1])
+    else:
+        ncols = min(n_panels, 2) if n_panels > 1 else 1
+        nrows = math.ceil(n_panels / ncols)
+
+    if spec.get("figsize") and len(spec["figsize"]) == 2:
+        fig_w, fig_h = float(spec["figsize"][0]), float(spec["figsize"][1])
+    else:
+        col_layout = spec.get("column_layout", "double" if ncols >= 2 else "one_half")
+        width_map = {
+            "single": preset["single_col_in"],
+            "one_half": preset["one_half_col_in"],
+            "double": preset["double_col_in"],
+        }
+        fig_w = float(width_map.get(col_layout, preset["double_col_in"]))
+        if ncols >= 2 and fig_w < 6.8:
+            fig_w = max(fig_w, 7.2)
+        base_row_h = float(preset["default_height_in"])
+        fig_h = base_row_h * nrows + (0.45 if spec.get("title") else 0.0) + (0.42 if spec.get("caption") else 0.0)
+
+    fig = plt.figure(figsize=(fig_w, fig_h), dpi=spec["export"]["dpi"], constrained_layout=True)
+    caption_wrapped = ""
+    cap_reserve = 0.0
+    if spec.get("caption"):
+        max_cap_chars = max(65, int(fig_w * 15.5))
+        caption_wrapped = "\n".join(textwrap.wrap(str(spec["caption"]), width=max_cap_chars))
+        n_cap_lines = caption_wrapped.count("\n") + 1
+        cap_reserve = min(0.22, 0.045 + n_cap_lines * 0.042)
+    top_limit = 0.89 if spec.get("title") else 0.98
+    if cap_reserve > 0.0 or spec.get("title"):
+        # Note: ConstrainedLayoutEngine rect is (left, bottom, width, height)
+        rect_h = max(0.45, top_limit - cap_reserve)
+        fig.get_layout_engine().set(rect=(0.0, cap_reserve, 1.0, rect_h), h_pad=0.08, w_pad=0.08)
+    gs_kwargs: Dict[str, Any] = {}
+    if spec.get("width_ratios") and len(spec["width_ratios"]) == ncols:
+        gs_kwargs["width_ratios"] = spec["width_ratios"]
+    if spec.get("height_ratios") and len(spec["height_ratios"]) == nrows:
+        gs_kwargs["height_ratios"] = spec["height_ratios"]
+    gs = gridspec.GridSpec(nrows, ncols, figure=fig, **gs_kwargs)
+
+    # Pre-assign panel grid slots
+    slot_idx = 0
+    for p_idx, p in enumerate(panels_spec):
+        r_span = int(p.get("rowspan", 1))
+        c_span = int(p.get("colspan", 1))
+        if "grid_pos" in p and len(p["grid_pos"]) == 2:
+            gr, gc = int(p["grid_pos"][0]), int(p["grid_pos"][1])
+        else:
+            gr = slot_idx // ncols
+            gc = slot_idx % ncols
+            slot_idx += c_span
+        ax = fig.add_subplot(gs[gr : min(gr + r_span, nrows), gc : min(gc + c_span, ncols)])
+        ax.set_gid(f"panel_{p_idx}")
+
+        tbl = loaded_tables[f"{p['data_file']}::{p.get('sheet') or ''}"]
+        rows = _filter_rows(tbl["rows"], p.get("filters"))
+        if not rows:
+            raise ValueError(f"Panel '{p['panel_id']}' filter produced 0 rows from '{tbl['filename']}'.")
+
+        ctype = p["chart_type"]
+        x_col = p.get("x_col") or tbl["columns"][0]
+        y_col = p.get("y_col") or (tbl["numeric_columns"][0] if tbl["numeric_columns"] else (tbl["columns"][1] if len(tbl["columns"]) > 1 else tbl["columns"][0]))
+        y_cols = p.get("y_cols") or []
+        group_col = p.get("group_col")
+        yerr_col = p.get("yerr_col")
+        agg = p.get("aggregate", "none")
+
+        # Validate referenced columns exist
+        for req_col in [c for c in [x_col, y_col, group_col, yerr_col, p.get("y2_col")] + list(y_cols) if c]:
+            if req_col not in tbl["columns"]:
+                raise ValueError(f"Column '{req_col}' not found in '{tbl['filename']}'. Available: {tbl['columns']}")
+
+        x_hint = tbl["unit_hints"].get(x_col, {})
+        y_hint = tbl["unit_hints"].get(y_col, {})
+        x_label_text = _format_axis_label(p.get("x_label"), p.get("x_unit"), x_col)
+        y_label_text = _format_axis_label(p.get("y_label"), p.get("y_unit"), y_col)
+
+        series_plotted: List[str] = []
+        legend_labels: List[str] = []
+        auxiliary_legend_labels: List[str] = []
+        has_error_bars = False
+        error_kinds_seen: set[str] = set()
+        n_values_seen: List[int] = []
+        colormap_used: Optional[str] = None
+
+        if preset["despine"] and ctype not in {"heatmap", "dual_axis", "pie", "donut"}:
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+
+        if ctype not in {"heatmap", "pie", "donut"}:
+            ax.set_axisbelow(True)
+            ax.grid(axis="y", linestyle="--", alpha=preset["grid_alpha"], linewidth=0.6, color="#94A3B8")
+
+        # Helper to render significance brackets cleanly above plotted bars/boxes
+        def draw_significance_brackets(cat_positions: Dict[str, float], y_top_data: float, item_tops: Optional[Dict[str, float]] = None) -> None:
+            sigs = p.get("significance") or []
+            if not sigs:
+                return
+            y_lo, y_hi = ax.get_ylim()
+            span = max(y_hi - y_lo, abs(y_top_data) * 0.2, 1e-6)
+            step = span * 0.095
+            max_y_used = y_hi
+            placed_spans: List[Tuple[float, float, float]] = []
+            for sig in sigs:
+                g1, g2 = str(sig.get("group1", "")), str(sig.get("group2", ""))
+                lbl = str(sig.get("label", "*"))
+                if g1 not in cat_positions or g2 not in cat_positions:
+                    continue
+                x1, x2 = sorted([cat_positions[g1], cat_positions[g2]])
+                local_top = max(
+                    (item_tops or {}).get(g1, y_top_data),
+                    (item_tops or {}).get(g2, y_top_data),
+                )
+                y_b = local_top + span * 0.065
+                if sig.get("y_fraction") is not None:
+                    y_b = y_lo + float(sig["y_fraction"]) * span
+                else:
+                    # Only lift vertically if horizontally overlapping a previously placed bracket
+                    for px1, px2, py in placed_spans:
+                        if not (x2 < px1 - 0.05 or x1 > px2 + 0.05):
+                            y_b = max(y_b, py + step)
+                placed_spans.append((x1, x2, y_b))
+                h_tick = span * 0.024
+                ax.plot([x1, x1, x2, x2], [y_b - h_tick, y_b, y_b, y_b - h_tick], color="#1A202C", lw=0.9, clip_on=False)
+                ax.text((x1 + x2) / 2.0, y_b + span * 0.012, lbl, ha="center", va="bottom",
+                        fontsize=preset["annotation_size"], fontweight="bold", color="#1A202C")
+                max_y_used = max(max_y_used, y_b + span * 0.12)
+            if max_y_used > y_hi:
+                ax.set_ylim(y_lo, max_y_used)
+
+        # ---- 1. LINE CHART ----
+        if ctype == "line":
+            is_x_num = x_col in tbl["numeric_columns"]
+            series_groups: List[Tuple[str, List[Dict[str, Any]], str]] = []
+            if group_col:
+                seen_g: List[str] = []
+                for r in rows:
+                    gv = str(r.get(group_col, "")).strip()
+                    if gv and gv not in seen_g:
+                        seen_g.append(gv)
+                for gv in seen_g:
+                    series_groups.append((gv, [r for r in rows if str(r.get(group_col, "")).strip() == gv], y_col))
+            elif y_cols:
+                for yc in y_cols:
+                    series_groups.append((yc, rows, yc))
+            else:
+                series_groups.append((y_col, rows, y_col))
+
+            x_cat_index: Dict[str, int] = {}
+            for s_idx, (s_name, s_rows, sy_col) in enumerate(series_groups):
+                entries = _aggregate_series(s_rows, x_col, sy_col, yerr_col, agg, is_x_num)
+                if not entries:
+                    continue
+                series_plotted.append(s_name)
+                col = colors[s_idx % len(colors)]
+                mk = markers[s_idx % len(markers)]
+                ls = linestyles[s_idx % len(linestyles)] if len(series_groups) > 4 else "-"
+
+                xs_plot: List[float] = []
+                for ent in entries:
+                    if is_x_num:
+                        xs_plot.append(float(ent["x"]))
+                    else:
+                        if ent["x"] not in x_cat_index:
+                            x_cat_index[ent["x"]] = len(x_cat_index)
+                        xs_plot.append(float(x_cat_index[ent["x"]]))
+                ys_plot = [float(ent["y"]) for ent in entries]
+                errs_plot = [ent["err"] for ent in entries]
+                has_err = any(e is not None and e > 0 for e in errs_plot)
+                if has_err:
+                    has_error_bars = True
+                    for ent in entries:
+                        if ent["err_kind"]:
+                            error_kinds_seen.add(ent["err_kind"])
+
+                line_artist, = ax.plot(
+                    xs_plot, ys_plot, color=col, marker=mk, linestyle=ls,
+                    linewidth=preset["line_width"], markersize=preset["marker_size"],
+                    markeredgecolor="#FFFFFF", markeredgewidth=0.5, label=s_name, zorder=3,
+                )
+                line_artist.set_gid(f"el_p{p_idx}_s{s_idx}_line")
+
+                if has_err:
+                    err_clean = [float(e or 0.0) for e in errs_plot]
+                    if p.get("error_style") == "band":
+                        lo_b = [y - e for y, e in zip(ys_plot, err_clean)]
+                        hi_b = [y + e for y, e in zip(ys_plot, err_clean)]
+                        band = ax.fill_between(xs_plot, lo_b, hi_b, color=col, alpha=0.18, linewidth=0, zorder=2)
+                        band.set_gid(f"el_p{p_idx}_s{s_idx}_band")
+                    else:
+                        ax.errorbar(
+                            xs_plot, ys_plot, yerr=err_clean, fmt="none", ecolor=col,
+                            elinewidth=1.0, capsize=2.8, capthick=0.9, zorder=2.5,
+                        )
+
+                for ei, ent in enumerate(entries):
+                    eid = f"el_p{p_idx}_s{s_idx}_i{ei}"
+                    n_values_seen.append(ent["n"])
+                    register_element(eid, p["panel_id"], s_name, s_idx, ent["x"], ent["y"], ent["err"],
+                                     ent["err_kind"] or p.get("error_type", ""), ent["n"], tbl,
+                                     [c for c in [x_col, sy_col, group_col, yerr_col] if c],
+                                     ent["row_indices"], ent["raw_values"])
+                    if p.get("show_points") and len(ent["raw_values"]) > 1:
+                        for ri, rv in enumerate(ent["raw_values"]):
+                            ax.scatter(
+                                xs_plot[ei] + _deterministic_jitter(eid, ri, 0.06), rv,
+                                s=14, color=col, alpha=0.45, edgecolors="none", zorder=2.2,
+                            )
+
+            if not is_x_num and x_cat_index:
+                ax.set_xticks(list(x_cat_index.values()))
+                ax.set_xticklabels([_wrap_tick_label(k) for k in x_cat_index.keys()], rotation=p.get("x_tick_rotation", 0))
+
+        # ---- 2. BAR / GROUPED_BAR / STACKED_BAR ----
+        elif ctype in {"bar", "grouped_bar", "stacked_bar"}:
+            cat_order: List[str] = []
+            for r in rows:
+                cv = str(r.get(x_col, "")).strip()
+                if cv and cv not in cat_order:
+                    cat_order.append(cv)
+
+            if ctype == "bar" and not group_col and not y_cols:
+                entries = _aggregate_series(rows, x_col, y_col, yerr_col, agg, False)
+                ent_map = {str(e["x"]): e for e in entries}
+                xs = np.arange(len(cat_order), dtype=float)
+                series_plotted.append(y_col)
+                y_top = 0.0
+                cat_pos_map: Dict[str, float] = {}
+                for ci, cat in enumerate(cat_order):
+                    ent = ent_map.get(cat)
+                    if not ent:
+                        continue
+                    cat_pos_map[cat] = float(xs[ci])
+                    col = colors[ci % len(colors)] if p.get("color_by_category") else colors[0]
+                    bars = ax.bar(xs[ci], ent["y"], width=0.58, color=col, edgecolor="#1F2937", linewidth=0.75, zorder=3)
+                    eid = f"el_p{p_idx}_s0_i{ci}"
+                    bars[0].set_gid(eid)
+                    n_values_seen.append(ent["n"])
+                    err_v = ent["err"]
+                    if err_v is not None and err_v > 0:
+                        has_error_bars = True
+                        if ent["err_kind"]:
+                            error_kinds_seen.add(ent["err_kind"])
+                        ax.errorbar(xs[ci], ent["y"], yerr=err_v, fmt="none", ecolor="#1A202C", elinewidth=1.0, capsize=3.2, capthick=0.9, zorder=4)
+                        y_top = max(y_top, ent["y"] + err_v)
+                    else:
+                        y_top = max(y_top, ent["y"])
+                    if p.get("show_points") and len(ent["raw_values"]) > 1:
+                        for ri, rv in enumerate(ent["raw_values"]):
+                            jx = xs[ci] + _deterministic_jitter(eid, ri, 0.14)
+                            ax.scatter(jx, rv, s=18, color="#111827", facecolor="#FFFFFF", edgecolor="#111827", linewidth=0.8, alpha=0.9, zorder=5)
+                            y_top = max(y_top, rv)
+                    if p.get("show_values"):
+                        off = (err_v or 0.0) + max(abs(ent["y"]) * 0.03, 0.02)
+                        ax.text(xs[ci], ent["y"] + off, f"{ent['y']:.3g}", ha="center", va="bottom", fontsize=preset["annotation_size"], color="#111827")
+                    register_element(eid, p["panel_id"], y_col, 0, cat, ent["y"], err_v,
+                                     ent["err_kind"] or p.get("error_type", ""), ent["n"], tbl,
+                                     [c for c in [x_col, y_col, yerr_col] if c], ent["row_indices"], ent["raw_values"])
+
+                x_labels_disp = [
+                    f"{_wrap_tick_label(cat)}\n(n={ent_map[cat]['n']})" if (p.get("show_n") and cat in ent_map and ent_map[cat]["n"] > 1) else _wrap_tick_label(cat)
+                    for cat in cat_order
+                ]
+                ax.set_xticks(xs)
+                ax.set_xticklabels(x_labels_disp, rotation=p.get("x_tick_rotation", 0))
+                if not p.get("ylim"):
+                    y_min_d = min([e["y"] for e in entries] + [0.0])
+                    ax.set_ylim(0.0 if y_min_d >= 0 else y_min_d * 1.15, max(y_top * 1.18, 1e-6))
+                draw_significance_brackets(cat_pos_map, y_top)
+
+            else:
+                # Grouped or stacked bar
+                series_defs: List[Tuple[str, List[Dict[str, Any]], str]] = []
+                if group_col:
+                    g_order: List[str] = []
+                    for r in rows:
+                        gv = str(r.get(group_col, "")).strip()
+                        if gv and gv not in g_order:
+                            g_order.append(gv)
+                    for gv in g_order:
+                        series_defs.append((gv, [r for r in rows if str(r.get(group_col, "")).strip() == gv], y_col))
+                elif y_cols:
+                    for yc in y_cols:
+                        series_defs.append((yc, rows, yc))
+                else:
+                    series_defs.append((y_col, rows, y_col))
+
+                xs = np.arange(len(cat_order), dtype=float)
+                n_s = max(len(series_defs), 1)
+                total_w = 0.76
+                bar_w = total_w / n_s if ctype != "stacked_bar" else 0.56
+                bottoms = np.zeros(len(cat_order), dtype=float)
+                y_top = 0.0
+                cat_pos_map = {cat: float(xs[ci]) for ci, cat in enumerate(cat_order)}
+                item_tops: Dict[str, float] = {}
+
+                for s_idx, (s_name, s_rows, sy_col) in enumerate(series_defs):
+                    entries = _aggregate_series(s_rows, x_col, sy_col, yerr_col, agg, False)
+                    ent_map = {str(e["x"]): e for e in entries}
+                    series_plotted.append(s_name)
+                    col = colors[s_idx % len(colors)]
+
+                    for ci, cat in enumerate(cat_order):
+                        ent = ent_map.get(cat)
+                        if not ent:
+                            continue
+                        x_pos = xs[ci] if ctype == "stacked_bar" else (xs[ci] - total_w / 2.0 + (s_idx + 0.5) * bar_w)
+                        b_base = bottoms[ci] if ctype == "stacked_bar" else 0.0
+                        bars = ax.bar(
+                            x_pos, ent["y"], width=bar_w * 0.92, bottom=b_base, color=col,
+                            edgecolor="#1F2937", linewidth=0.65, label=s_name if ci == 0 else None, zorder=3,
+                        )
+                        eid = f"el_p{p_idx}_s{s_idx}_i{ci}"
+                        bars[0].set_gid(eid)
+                        cat_pos_map[f"{cat}:{s_name}"] = float(x_pos)
+                        n_values_seen.append(ent["n"])
+
+                        err_v = ent["err"]
+                        bar_top = b_base + ent["y"]
+                        if ctype != "stacked_bar" and err_v is not None and err_v > 0:
+                            has_error_bars = True
+                            if ent["err_kind"]:
+                                error_kinds_seen.add(ent["err_kind"])
+                            ax.errorbar(x_pos, ent["y"], yerr=err_v, fmt="none", ecolor="#1A202C", elinewidth=0.95, capsize=2.6, capthick=0.85, zorder=4)
+                            bar_top = max(bar_top, ent["y"] + err_v)
+
+                        if ctype != "stacked_bar" and p.get("show_points") and len(ent["raw_values"]) > 1:
+                            for ri, rv in enumerate(ent["raw_values"]):
+                                jx = x_pos + _deterministic_jitter(eid, ri, bar_w * 0.24)
+                                ax.scatter(jx, rv, s=15, facecolor="#FFFFFF", edgecolor="#111827", linewidth=0.75, alpha=0.92, zorder=5)
+                                bar_top = max(bar_top, rv)
+
+                        y_top = max(y_top, bar_top)
+                        item_tops[f"{cat}:{s_name}"] = bar_top
+                        item_tops[cat] = max(item_tops.get(cat, 0.0), bar_top)
+
+                        if ctype == "stacked_bar":
+                            bottoms[ci] += ent["y"]
+                        register_element(eid, p["panel_id"], s_name, s_idx, cat, ent["y"], err_v,
+                                         ent["err_kind"] or p.get("error_type", ""), ent["n"], tbl,
+                                         [c for c in [x_col, sy_col, group_col, yerr_col] if c],
+                                         ent["row_indices"], ent["raw_values"])
+
+                ax.set_xticks(xs)
+                ax.set_xticklabels([_wrap_tick_label(c) for c in cat_order], rotation=p.get("x_tick_rotation", 0))
+                if not p.get("ylim"):
+                    ax.set_ylim(0.0, max(y_top * 1.24, 1e-6))
+                draw_significance_brackets(cat_pos_map, y_top, item_tops=item_tops)
+
+        # ---- 3. SCATTER / PARITY ----
+        elif ctype in {"scatter", "parity"}:
+            groups: List[Tuple[str, List[Dict[str, Any]]]] = []
+            if group_col:
+                g_order = []
+                for r in rows:
+                    gv = str(r.get(group_col, "")).strip()
+                    if gv and gv not in g_order:
+                        g_order.append(gv)
+                for gv in g_order:
+                    groups.append((gv, [r for r in rows if str(r.get(group_col, "")).strip() == gv]))
+            else:
+                groups.append((y_col, rows))
+
+            all_x: List[float] = []
+            all_y: List[float] = []
+            for s_idx, (s_name, s_rows) in enumerate(groups):
+                xs_s, ys_s, rids_s, lbls_s = [], [], [], []
+                for r in s_rows:
+                    xv, yv = parse_float(r.get(x_col)), parse_float(r.get(y_col))
+                    if xv is None or yv is None:
+                        continue
+                    xs_s.append(xv)
+                    ys_s.append(yv)
+                    rids_s.append(int(r.get("_row_index", -1)))
+                    lbls_s.append(str(r.get(p["label_col"], "")).strip() if p.get("label_col") else "")
+                if not xs_s:
+                    continue
+                series_plotted.append(s_name)
+                col = colors[s_idx % len(colors)]
+                mk = markers[s_idx % len(markers)]
+                sc = ax.scatter(xs_s, ys_s, s=34, color=col, marker=mk, alpha=0.86, edgecolor="#FFFFFF", linewidth=0.5, label=s_name if group_col else None, zorder=3)
+                sc.set_gid(f"el_p{p_idx}_s{s_idx}_scatter")
+                all_x.extend(xs_s)
+                all_y.extend(ys_s)
+                for ei, (xv, yv, rid, plbl) in enumerate(zip(xs_s, ys_s, rids_s, lbls_s)):
+                    eid = f"el_p{p_idx}_s{s_idx}_i{ei}"
+                    register_element(eid, p["panel_id"], s_name, s_idx, xv, yv, None, "", 1, tbl,
+                                     [c for c in [x_col, y_col, group_col] if c], [rid], [yv])
+                    if plbl:
+                        ax.annotate(plbl, (xv, yv), xytext=(4, 3), textcoords="offset points", fontsize=preset["annotation_size"] - 0.5, color="#1F2937")
+
+            if all_x and all_y:
+                if ctype == "parity" or p.get("show_parity"):
+                    lo = min(min(all_x), min(all_y))
+                    hi = max(max(all_x), max(all_y))
+                    pad = (hi - lo) * 0.06 if hi > lo else 1.0
+                    ax.plot([lo - pad, hi + pad], [lo - pad, hi + pad], "--", color="#475569", linewidth=1.1, label="y = x", zorder=2)
+                    auxiliary_legend_labels.append("y = x")
+                    if ctype == "parity" and not p.get("xlim") and not p.get("ylim"):
+                        ax.set_xlim(lo - pad, hi + pad)
+                        ax.set_ylim(lo - pad, hi + pad)
+                if p.get("show_regression") or ctype == "parity":
+                    ols = compute_ols(all_x, all_y)
+                    if ols:
+                        x_line = np.linspace(min(all_x), max(all_x), 100)
+                        y_line = ols["slope"] * x_line + ols["intercept"]
+                        if p.get("show_regression"):
+                            ax.plot(x_line, y_line, "-", color="#111827", linewidth=1.35, zorder=4)
+                        if ctype == "parity":
+                            stat_txt = f"$R^2$ = {ols['r2']:.3f}\nRMSE = {ols['parity_rmse']:.3g}\nMAE = {ols['parity_mae']:.3g}\nn = {ols['n']}"
+                        else:
+                            stat_txt = f"y = {ols['slope']:.3g}x {ols['intercept']:+.3g}\n$R^2$ = {ols['r2']:.3f}\nRMSE = {ols['fit_rmse']:.3g}, n = {ols['n']}"
+                        ax.text(
+                            0.04, 0.96, stat_txt, transform=ax.transAxes, ha="left", va="top",
+                            fontsize=preset["annotation_size"],
+                            bbox=dict(boxstyle="round,pad=0.35", facecolor="#F8FAFC", edgecolor="#CBD5E1", alpha=0.92),
+                            zorder=6,
+                        )
+
+        # ---- 4. BOX / VIOLIN ----
+        elif ctype in {"box", "violin"}:
+            cat_order = []
+            grouped: Dict[str, List[Tuple[float, int]]] = {}
+            for r in rows:
+                cat = str(r.get(x_col, "")).strip()
+                yv = parse_float(r.get(y_col))
+                if not cat or yv is None:
+                    continue
+                if cat not in grouped:
+                    cat_order.append(cat)
+                    grouped[cat] = []
+                grouped[cat].append((yv, int(r.get("_row_index", -1))))
+            data_arrays = [[v for v, _ in grouped[c]] for c in cat_order]
+            positions = np.arange(1, len(cat_order) + 1, dtype=float)
+            series_plotted.append(y_col)
+            y_top = max((max(arr) for arr in data_arrays if arr), default=1.0)
+
+            if ctype == "box":
+                bp = ax.boxplot(
+                    data_arrays, positions=positions, widths=0.52, patch_artist=True,
+                    medianprops=dict(color="#111827", linewidth=1.4),
+                    whiskerprops=dict(color="#374151", linewidth=1.0),
+                    capprops=dict(color="#374151", linewidth=1.0),
+                    flierprops=dict(marker="o", markersize=3.5, markerfacecolor="#6B7280", markeredgecolor="none", alpha=0.7),
+                )
+                for ci, patch in enumerate(bp["boxes"]):
+                    patch.set_facecolor(colors[ci % len(colors)])
+                    patch.set_alpha(0.72)
+                    patch.set_edgecolor("#1F2937")
+                    patch.set_linewidth(0.85)
+                    patch.set_gid(f"el_p{p_idx}_s0_i{ci}")
+            else:
+                vp = ax.violinplot(data_arrays, positions=positions, widths=0.62, showmeans=False, showmedians=True)
+                for ci, body in enumerate(vp["bodies"]):
+                    body.set_facecolor(colors[ci % len(colors)])
+                    body.set_alpha(0.68)
+                    body.set_edgecolor("#1F2937")
+                    body.set_linewidth(0.8)
+                    body.set_gid(f"el_p{p_idx}_s0_i{ci}")
+                if "cmedians" in vp:
+                    vp["cmedians"].set_color("#111827")
+                    vp["cmedians"].set_linewidth(1.5)
+
+            cat_pos_map = {}
+            for ci, cat in enumerate(cat_order):
+                vals = [v for v, _ in grouped[cat]]
+                rids = [ri for _, ri in grouped[cat]]
+                st = compute_stats(vals)
+                eid = f"el_p{p_idx}_s0_i{ci}"
+                cat_pos_map[cat] = float(positions[ci])
+                n_values_seen.append(st["n"])
+                if p.get("show_points", True):
+                    for ri, rv in enumerate(vals):
+                        jx = positions[ci] + _deterministic_jitter(eid, ri, 0.14)
+                        ax.scatter(jx, rv, s=16, facecolor="#FFFFFF", edgecolor="#111827", linewidth=0.75, alpha=0.85, zorder=5)
+                register_element(eid, p["panel_id"], y_col, 0, cat, st["median"], st["iqr"], "IQR", st["n"], tbl, [x_col, y_col], rids, vals)
+
+            ax.set_xticks(positions)
+            x_disp = [f"{_wrap_tick_label(c)}\n(n={len(grouped[c])})" if p.get("show_n", True) else _wrap_tick_label(c) for c in cat_order]
+            ax.set_xticklabels(x_disp, rotation=p.get("x_tick_rotation", 0))
+            draw_significance_brackets(cat_pos_map, y_top)
+
+        # ---- 5. HEATMAP ----
+        elif ctype == "heatmap":
+            cmap_name = str(p.get("colormap") or "viridis")
+            colormap_used = cmap_name
+            if cmap_name.lower() in discouraged_cmaps:
+                warnings_out.append({
+                    "code": "RAINBOW_COLORMAP_ADVISORY",
+                    "message": f"Panel '{p['panel_id']}' requested discouraged colormap '{cmap_name}'; consider 'viridis' or 'cividis'.",
+                })
+            # Supports wide matrix (row label col + numeric value cols) OR tidy long format (x_col, group_col/y_col, value_col)
+            if p.get("y_cols") or (not p.get("group_col") and len(tbl["numeric_columns"]) >= 2 and x_col in tbl["categorical_columns"]):
+                val_cols = list(p.get("y_cols") or tbl["numeric_columns"])
+                row_labels = [str(r.get(x_col, "")).strip() for r in rows]
+                mat = np.full((len(rows), len(val_cols)), np.nan, dtype=float)
+                for ri, r in enumerate(rows):
+                    for ci, vc in enumerate(val_cols):
+                        v = parse_float(r.get(vc))
+                        if v is not None:
+                            mat[ri, ci] = v
+                            eid = f"el_p{p_idx}_r{ri}_c{ci}"
+                            register_element(eid, p["panel_id"], vc, ci, f"{row_labels[ri]}|{vc}", v, None, "", 1, tbl, [x_col, vc], [int(r.get("_row_index", -1))], [v])
+                col_labels = val_cols
+            else:
+                # Long tidy table: x_col (columns), group_col (rows), y_col (values)
+                row_col = group_col or tbl["categorical_columns"][0]
+                row_labels, col_labels = [], []
+                grid_map: Dict[Tuple[str, str], Tuple[float, int]] = {}
+                for r in rows:
+                    rl, cl, v = str(r.get(row_col, "")).strip(), str(r.get(x_col, "")).strip(), parse_float(r.get(y_col))
+                    if rl and rl not in row_labels:
+                        row_labels.append(rl)
+                    if cl and cl not in col_labels:
+                        col_labels.append(cl)
+                    if rl and cl and v is not None:
+                        grid_map[(rl, cl)] = (v, int(r.get("_row_index", -1)))
+                mat = np.full((len(row_labels), len(col_labels)), np.nan, dtype=float)
+                for ri, rl in enumerate(row_labels):
+                    for ci, cl in enumerate(col_labels):
+                        if (rl, cl) in grid_map:
+                            v, rid = grid_map[(rl, cl)]
+                            mat[ri, ci] = v
+                            eid = f"el_p{p_idx}_r{ri}_c{ci}"
+                            register_element(eid, p["panel_id"], y_col, ci, f"{rl}|{cl}", v, None, "", 1, tbl, [row_col, x_col, y_col], [rid], [v])
+
+            series_plotted.append(p.get("colorbar_label") or y_col)
+            diverging_cmaps = {"rdbu_r", "rdbu", "coolwarm", "bwr", "seismic", "brbg", "piyg", "prgn", "puor"}
+            im_kwargs: Dict[str, Any] = {"cmap": cmap_name, "aspect": "auto"}
+            vmin_raw = float(np.nanmin(mat)) if not np.all(np.isnan(mat)) else 0.0
+            vmax_raw = float(np.nanmax(mat)) if not np.all(np.isnan(mat)) else 1.0
+            if cmap_name.lower() in diverging_cmaps and vmin_raw < 0 < vmax_raw:
+                lim_sym = max(abs(vmin_raw), abs(vmax_raw))
+                im_kwargs["vmin"] = -lim_sym
+                im_kwargs["vmax"] = lim_sym
+            im = ax.imshow(mat, **im_kwargs)
+            im.set_gid(f"el_p{p_idx}_heatmap")
+            cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+            cbar_lbl = p.get("colorbar_label") or _format_axis_label(p.get("y_label"), p.get("y_unit"), y_col)
+            cbar.set_label(cbar_lbl, fontsize=preset["axis_label_size"])
+            cbar.ax.tick_params(labelsize=preset["tick_size"])
+
+            ax.set_xticks(np.arange(len(col_labels)))
+            ax.set_xticklabels([_wrap_tick_label(c, 12) for c in col_labels], rotation=p.get("x_tick_rotation", 30), ha="right" if p.get("x_tick_rotation", 30) else "center")
+            ax.set_yticks(np.arange(len(row_labels)))
+            ax.set_yticklabels([_wrap_tick_label(r, 18) for r in row_labels])
+
+            # Subtle cell gridlines and contrast-adaptive numeric annotations
+            ax.set_xticks(np.arange(-0.5, len(col_labels), 1), minor=True)
+            ax.set_yticks(np.arange(-0.5, len(row_labels), 1), minor=True)
+            ax.grid(which="minor", color="#FFFFFF", linestyle="-", linewidth=0.9)
+            ax.tick_params(which="minor", bottom=False, left=False)
+            if p.get("show_values", True) and mat.size <= 144:
+                vmin_m, vmax_m = float(np.nanmin(mat)), float(np.nanmax(mat))
+                norm_fn = im.norm
+                cmap_obj = im.cmap
+                for ri in range(mat.shape[0]):
+                    for ci in range(mat.shape[1]):
+                        v = mat[ri, ci]
+                        if math.isnan(v):
+                            continue
+                        rgba = cmap_obj(norm_fn(v))
+                        lum = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+                        txt_col = "#111111" if lum > 0.54 else "#FFFFFF"
+                        fmt_s = f"{v:.2f}" if abs(v) < 100 and (v != int(v)) else f"{v:.3g}"
+                        ax.text(ci, ri, fmt_s, ha="center", va="center", color=txt_col, fontsize=max(preset["annotation_size"] - 0.5, 6.5))
+
+        # ---- 6. DUAL AXIS ----
+        elif ctype == "dual_axis":
+            y2_col = p.get("y2_col")
+            if not y2_col:
+                raise ValueError("dual_axis panel requires 'y2_col'.")
+            is_x_num = x_col in tbl["numeric_columns"]
+            e1 = _aggregate_series(rows, x_col, y_col, yerr_col, agg, is_x_num)
+            e2 = _aggregate_series(rows, x_col, y2_col, None, agg, is_x_num)
+            xs1 = [float(e["x"]) if is_x_num else float(i) for i, e in enumerate(e1)]
+            xs2 = [float(e["x"]) if is_x_num else float(i) for i, e in enumerate(e2)]
+            c1, c2 = colors[0], colors[1]
+            l1, = ax.plot(xs1, [e["y"] for e in e1], color=c1, marker="o", lw=preset["line_width"], label=y_col)
+            l1.set_gid(f"el_p{p_idx}_s0_line")
+            ax.set_ylabel(y_label_text, color=c1)
+            ax.tick_params(axis="y", labelcolor=c1)
+            ax2 = ax.twinx()
+            ax2.spines["top"].set_visible(False)
+            l2, = ax2.plot(xs2, [e["y"] for e in e2], color=c2, marker="s", ls="--", lw=preset["line_width"], label=y2_col)
+            l2.set_gid(f"el_p{p_idx}_s1_line")
+            ax2.set_ylabel(p.get("y2_label") or y2_col, color=c2)
+            ax2.tick_params(axis="y", labelcolor=c2)
+            series_plotted.extend([y_col, y2_col])
+            for ei, ent in enumerate(e1):
+                register_element(f"el_p{p_idx}_s0_i{ei}", p["panel_id"], y_col, 0, ent["x"], ent["y"], ent["err"], ent["err_kind"], ent["n"], tbl, [x_col, y_col], ent["row_indices"], ent["raw_values"])
+            for ei, ent in enumerate(e2):
+                register_element(f"el_p{p_idx}_s1_i{ei}", p["panel_id"], y2_col, 1, ent["x"], ent["y"], ent["err"], ent["err_kind"], ent["n"], tbl, [x_col, y2_col], ent["row_indices"], ent["raw_values"])
+            lines_h = [l1, l2]
+            lbls_h = [l1.get_label(), l2.get_label()]
+            ax.legend(lines_h, lbls_h, loc=p.get("legend_loc", "best"), frameon=False)
+            legend_labels = list(lbls_h)
+
+        # ---- 7. DOT_ERROR / FOREST ----
+        elif ctype == "dot_error":
+            entries = _aggregate_series(rows, x_col, y_col, yerr_col, agg, False)
+            ys_idx = np.arange(len(entries), dtype=float)
+            series_plotted.append(y_col)
+            for ei, ent in enumerate(entries):
+                eid = f"el_p{p_idx}_s0_i{ei}"
+                col = colors[ei % len(colors)] if p.get("color_by_category") else colors[0]
+                err_v = ent["err"]
+                if err_v is not None and err_v > 0:
+                    has_error_bars = True
+                    if ent["err_kind"]:
+                        error_kinds_seen.add(ent["err_kind"])
+                    ax.errorbar(ent["y"], ys_idx[ei], xerr=err_v, fmt="o", color=col, ecolor="#1F2937", elinewidth=1.1, capsize=3.0, markersize=preset["marker_size"] + 1.0, zorder=4)
+                else:
+                    pt = ax.scatter(ent["y"], ys_idx[ei], color=col, s=38, zorder=4)
+                    pt.set_gid(eid)
+                n_values_seen.append(ent["n"])
+                register_element(eid, p["panel_id"], y_col, 0, ent["x"], ent["y"], err_v, ent["err_kind"] or p.get("error_type", ""), ent["n"], tbl, [c for c in [x_col, y_col, yerr_col] if c], ent["row_indices"], ent["raw_values"])
+            ax.set_yticks(ys_idx)
+            ax.set_yticklabels([_wrap_tick_label(str(e["x"]), 22) for e in entries])
+            ax.invert_yaxis()
+            ax.grid(axis="x", linestyle="--", alpha=preset["grid_alpha"], linewidth=0.6)
+            ax.grid(axis="y", visible=False)
+
+        # ---- 8. PIE / DONUT ----
+        elif ctype in {"pie", "donut"}:
+            entries = _aggregate_series(rows, x_col, y_col, None, agg, False)
+            vals = [max(float(e["y"]), 0.0) for e in entries]
+            lbls = [str(e["x"]) for e in entries]
+            series_plotted.extend(lbls)
+            wedge_props = dict(width=0.45, edgecolor="#FFFFFF", linewidth=1.2) if ctype == "donut" else dict(edgecolor="#FFFFFF", linewidth=1.0)
+            wedges, texts, autotexts = ax.pie(
+                vals, labels=lbls, autopct="%1.1f%%", startangle=90,
+                colors=[colors[i % len(colors)] for i in range(len(vals))],
+                wedgeprops=wedge_props, textprops=dict(fontsize=preset["tick_size"]),
+            )
+            for ei, (w, ent) in enumerate(zip(wedges, entries)):
+                eid = f"el_p{p_idx}_s0_i{ei}"
+                w.set_gid(eid)
+                register_element(eid, p["panel_id"], lbls[ei], ei, lbls[ei], ent["y"], None, "", ent["n"], tbl, [x_col, y_col], ent["row_indices"], ent["raw_values"])
+            if ctype == "donut":
+                ax.text(0, 0, f"Total\n{sum(vals):.3g}", ha="center", va="center", fontsize=preset["axis_label_size"], fontweight="bold")
+            legend_labels = list(lbls)
+
+        else:
+            raise ValueError(f"Unsupported chart_type: '{ctype}'")
+
+        # Common axes labels, scales, limits, reference lines, annotations, legend
+        if ctype == "dot_error":
+            ax.set_xlabel(y_label_text)
+            ax.set_ylabel(x_label_text)
+        elif ctype not in {"pie", "donut"}:
+            if ctype == "heatmap":
+                if p.get("x_label"):
+                    ax.set_xlabel(x_label_text)
+                if p.get("y_label"):
+                    ax.set_ylabel(p["y_label"])
+            elif ctype != "dual_axis":
+                ax.set_xlabel(x_label_text)
+                ax.set_ylabel(y_label_text)
+            else:
+                ax.set_xlabel(x_label_text)
+
+        if p.get("x_scale") == "log" and ctype not in {"bar", "grouped_bar", "stacked_bar", "heatmap", "pie", "donut"}:
+            ax.set_xscale("log")
+        if p.get("y_scale") == "log" and ctype not in {"heatmap", "pie", "donut"}:
+            ax.set_yscale("log")
+        if p.get("xlim") and len(p["xlim"]) == 2:
+            ax.set_xlim(float(p["xlim"][0]), float(p["xlim"][1]))
+        if p.get("ylim") and len(p["ylim"]) == 2:
+            ax.set_ylim(float(p["ylim"][0]), float(p["ylim"][1]))
+            if ctype in {"bar", "grouped_bar", "stacked_bar"} and float(p["ylim"][0]) != 0.0 and p.get("baseline_override_justification"):
+                ax.text(0.02, 0.02, f"Note: y-axis starts at {p['ylim'][0]} ({p['baseline_override_justification']})",
+                        transform=ax.transAxes, fontsize=max(preset["annotation_size"] - 1.0, 6.0), color="#991B1B")
+
+        for ref in p.get("reference_lines") or []:
+            rv = float(ref["value"])
+            ls_r = ref.get("style", "--")
+            if ref.get("axis") == "x":
+                ax.axvline(rv, linestyle=ls_r, color="#64748B", linewidth=0.95, zorder=1.5)
+            else:
+                ax.axhline(rv, linestyle=ls_r, color="#64748B", linewidth=0.95, zorder=1.5)
+            if ref.get("label"):
+                if ref.get("axis") == "x":
+                    ax.text(rv, ax.get_ylim()[1], f" {ref['label']}", va="top", ha="left", fontsize=preset["annotation_size"] - 0.5, color="#475569")
+                else:
+                    ax.text(ax.get_xlim()[1], rv, f"{ref['label']} ", va="bottom", ha="right", fontsize=preset["annotation_size"] - 0.5, color="#475569")
+
+        for ann in p.get("annotations") or []:
+            txt = str(ann.get("text", ""))
+            if not txt:
+                continue
+            coords = ann.get("coords", "axes")
+            if ann.get("xy") and ann.get("xytext"):
+                ax.annotate(
+                    txt, xy=tuple(ann["xy"]), xytext=tuple(ann["xytext"]),
+                    xycoords="data" if coords == "data" else "axes fraction",
+                    textcoords="data" if coords == "data" else "axes fraction",
+                    fontsize=preset["annotation_size"], color="#111827",
+                    arrowprops=dict(arrowstyle="->", color="#374151", lw=0.85),
+                )
+            elif ann.get("xy"):
+                tr = ax.transData if coords == "data" else ax.transAxes
+                ax.text(ann["xy"][0], ann["xy"][1], txt, transform=tr, fontsize=preset["annotation_size"], color="#111827")
+
+        if p.get("title"):
+            ax.set_title(str(p["title"]), pad=7)
+
+        if len(series_plotted) > 1 and ctype not in {"dual_axis", "pie", "donut", "heatmap"}:
+            handles, lbls_leg = ax.get_legend_handles_labels()
+            if handles:
+                leg = ax.legend(handles, lbls_leg, loc=p.get("legend_loc", "best"), frameon=True, framealpha=0.88, edgecolor="#E2E8F0")
+                leg.set_gid(f"legend_p{p_idx}")
+                legend_labels = list(lbls_leg)
+
+        if n_panels > 1 or p.get("panel_label"):
+            ptag = p.get("panel_label") or _format_panel_tag(p_idx, preset["panel_label_style"])
+            ax.text(-0.13, 1.02, ptag, transform=ax.transAxes, fontsize=preset["panel_label_size"], fontweight="bold", va="bottom", ha="left", color="#111111")
+
+        ylim_cur = ax.get_ylim() if ctype not in {"pie", "donut"} else (0.0, 1.0)
+        panel_audits.append({
+            "panel_id": p["panel_id"],
+            "chart_type": ctype,
+            "data_file": tbl["filename"],
+            "x_col": x_col,
+            "y_col": y_col,
+            "x_unit_in_source": x_hint.get("unit"),
+            "y_unit_in_source": y_hint.get("unit"),
+            "x_label": ax.get_xlabel() if ctype not in {"pie", "donut"} else x_col,
+            "y_label": ax.get_ylabel() if ctype not in {"pie", "donut"} else y_col,
+            "series_plotted": series_plotted,
+            "legend_labels": legend_labels,
+            "auxiliary_legend_labels": auxiliary_legend_labels,
+            "has_error_bars": has_error_bars,
+            "error_type_declared": p.get("error_type") or (", ".join(sorted(error_kinds_seen)) if error_kinds_seen else ""),
+            "error_kinds_seen": sorted(error_kinds_seen),
+            "n_values_seen": sorted(set(n_values_seen)),
+            "bar_ylim_bottom": float(ylim_cur[0]),
+            "baseline_override_justification": p.get("baseline_override_justification", ""),
+            "colormap_used": colormap_used,
+        })
+
+    if spec.get("title"):
+        fig.suptitle(str(spec["title"]), y=0.985, fontsize=preset["title_size"] + 1.5, fontweight="bold", color="#111111")
+
+    if caption_wrapped:
+        fig.text(0.015, 0.012, caption_wrapped, ha="left", va="bottom", fontsize=max(preset["annotation_size"] - 0.5, 6.5), color="#334155")
+
+    # Export deliverables
+    exports_out: Dict[str, Any] = {}
+    dpi = int(spec["export"]["dpi"])
+    transp = bool(spec["export"]["transparent"])
+    save_kw = {"transparent": transp, "bbox_inches": "tight", "pad_inches": 0.12}
+
+    fig.savefig(svg_path, format="svg", **save_kw)
+    exports_out["svg"] = str(svg_path)
+    fig.savefig(pdf_path, format="pdf", **save_kw)
+    exports_out["pdf"] = str(pdf_path)
+    fig.savefig(png_path, format="png", dpi=dpi, **save_kw)
+    exports_out["png"] = str(png_path)
+
+    for extra_fmt in spec["export"]["formats"]:
+        if extra_fmt in {"svg", "pdf", "png"}:
+            continue
+        if extra_fmt in {"tiff", "eps"}:
+            ep = output_dir / f"{basename}.{extra_fmt}"
+            fig.savefig(ep, format=extra_fmt, dpi=dpi, **save_kw)
+            exports_out[extra_fmt] = str(ep)
+        elif extra_fmt == "pptx":
+            try:
+                from pptx import Presentation  # type: ignore
+                from pptx.util import Inches  # type: ignore
+
+                prs = Presentation()
+                slide = prs.slides.add_slide(prs.slide_layouts[6])
+                slide.shapes.add_picture(str(png_path), Inches(0.5), Inches(0.5), width=Inches(min(fig_w, 9.0)))
+                pp = output_dir / f"{basename}.pptx"
+                prs.save(str(pp))
+                exports_out["pptx"] = str(pp)
+            except Exception as exc:
+                warnings_out.append({
+                    "code": "OPTIONAL_EXPORT_UNAVAILABLE",
+                    "message": f"Optional PPTX export skipped (python-pptx unavailable: {exc}).",
+                })
+
+    plt.close(fig)
+
+    _write_reproduce_script(repro_path, spec_copy_name, input_dir, output_dir, source_hashes)
+    exports_out["reproduce_script"] = str(repro_path)
+    exports_out["spec_json"] = str(output_dir / spec_copy_name)
+
+    mapping_doc = {
+        "mode": "chart",
+        "backend": "matplotlib",
+        "journal_preset": journal_name,
+        "source_files": [{"filename": k, "sha256": v} for k, v in sorted(source_hashes.items())],
+        "element_count": len(mapping_elements),
+        "elements": mapping_elements,
+        "by_source_row": by_source_row,
+    }
+    write_json(output_dir / "source_data_mapping.json", mapping_doc)
+    exports_out["source_data_mapping"] = str(output_dir / "source_data_mapping.json")
+
+    return {
+        "backend": "matplotlib",
+        "exports": exports_out,
+        "font_info": font_info,
+        "panel_audits": panel_audits,
+        "mapping": mapping_doc,
+        "warnings": warnings_out,
+        "figsize": [fig_w, fig_h],
+        "dpi": dpi,
+    }

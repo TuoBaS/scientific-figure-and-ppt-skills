@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ScientificFigureSpec",
+  "description": "Unified declarative specification for source-bound scientific data charts, biological mechanism/schematic/flowchart diagrams, and source-preserving SVG/script/spec edits.",
+  "type": "object",
+  "required": ["mode"],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["chart", "diagram", "edit"],
+      "description": "Execution mode: 'chart' for data-bound statistical/experimental figures, 'diagram' for biological mechanisms/pathways/schematics/flowcharts, 'edit' for source-preserving surgical edits of existing SVG/script/spec."
+    },
+    "case_id": { "type": "string" },
+    "title": { "type": "string", "description": "Optional overall figure title / suptitle." },
+    "caption": { "type": "string", "description": "Figure legend/caption note (error-bar meaning, sample size n, source provenance)." },
+    "journal": {
+      "type": "string",
+      "enum": ["nature", "science", "cell", "ieee", "lancet", "chinese_journal", "presentation"],
+      "default": "nature"
+    },
+    "palette": { "type": "string", "default": "okabe_ito" },
+    "column_layout": {
+      "type": "string",
+      "enum": ["single", "one_half", "double", "custom"],
+      "default": "double"
+    },
+    "figsize": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Explicit [width_in, height_in] in inches."
+    },
+    "layout": {
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[nrows, ncols] grid for multi-panel figures."
+    },
+    "width_ratios": { "type": "array", "items": { "type": "number" } },
+    "height_ratios": { "type": "array", "items": { "type": "number" } },
+    "source_files": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Authoritative source files (CSV/TSV/XLSX/JSON/PDF/MD/SVG/PY) relative to input_dir or absolute."
+    },
+    "required_entities": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Scientific entity names (genes, proteins, species, compounds, experimental groups) whose exact spelling must be preserved."
+    },
+    "panels": {
+      "type": "array",
+      "description": "Panels for 'chart' mode. Each panel binds strictly to a real source table or explicit source-anchored records.",
+      "items": {
+        "type": "object",
+        "required": ["chart_type"],
+        "properties": {
+          "panel_id": { "type": "string" },
+          "panel_label": { "type": "string" },
+          "title": { "type": "string" },
+          "chart_type": {
+            "type": "string",
+            "enum": [
+              "line", "bar", "grouped_bar", "stacked_bar",
+              "scatter", "parity", "box", "violin",
+              "heatmap", "pie", "donut", "dual_axis", "dot_error"
+            ]
+          },
+          "data_file": { "type": "string" },
+          "sheet": { "type": "string" },
+          "filters": { "type": "object" },
+          "x_col": { "type": "string" },
+          "y_col": { "type": "string" },
+          "y_cols": { "type": "array", "items": { "type": "string" } },
+          "y2_col": { "type": "string" },
+          "yerr_col": { "type": "string" },
+          "group_col": { "type": "string" },
+          "label_col": { "type": "string" },
+          "aggregate": {
+            "type": "string",
+            "enum": ["none", "mean_sd", "mean_sem", "mean_ci95", "median_iqr"],
+            "default": "none"
+          },
+          "error_type": {
+            "type": "string",
+            "description": "Human-readable error-bar meaning, e.g., 'SD', 'SEM', '95% CI', 'IQR'."
+          },
+          "error_style": {
+            "type": "string",
+            "enum": ["bars", "band"],
+            "default": "bars"
+          },
+          "show_points": { "type": "boolean", "default": false },
+          "show_values": { "type": "boolean", "default": false },
+          "show_regression": { "type": "boolean", "default": false },
+          "show_parity": { "type": "boolean", "default": false },
+          "show_n": { "type": "boolean", "default": false },
+          "x_label": { "type": "string" },
+          "y_label": { "type": "string" },
+          "y2_label": { "type": "string" },
+          "colorbar_label": { "type": "string" },
+          "x_unit": { "type": "string" },
+          "y_unit": { "type": "string" },
+          "x_scale": { "type": "string", "enum": ["linear", "log"], "default": "linear" },
+          "y_scale": { "type": "string", "enum": ["linear", "log"], "default": "linear" },
+          "xlim": { "type": "array", "items": { "type": "number" } },
+          "ylim": { "type": "array", "items": { "type": "number" } },
+          "baseline_override_justification": { "type": "string" },
+          "colormap": { "type": "string", "default": "viridis" },
+          "legend_loc": { "type": "string", "default": "best" },
+          "x_tick_rotation": { "type": "number", "default": 0 },
+          "significance": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "group1": { "type": "string" },
+                "group2": { "type": "string" },
+                "label": { "type": "string" },
+                "y_fraction": { "type": "number" }
+              }
+            }
+          },
+          "annotations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": { "type": "string" },
+                "xy": { "type": "array", "items": { "type": "number" } },
+                "xytext": { "type": "array", "items": { "type": "number" } },
+                "coords": { "type": "string", "enum": ["data", "axes"], "default": "axes" }
+              }
+            }
+          },
+          "reference_lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "axis": { "type": "string", "enum": ["x", "y"] },
+                "value": { "type": "number" },
+                "label": { "type": "string" },
+                "style": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "diagram": {
+      "type": "object",
+      "description": "Structured specification for 'diagram' mode (biological mechanism, pathway, schematic, or workflow).",
+      "properties": {
+        "orientation": { "type": "string", "enum": ["TB", "LR"], "default": "TB" },
+        "compartments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "bounds": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+              "fill": { "type": "string" },
+              "edge": { "type": "string" },
+              "border_style": { "type": "string", "enum": ["solid", "dashed", "membrane"], "default": "solid" },
+              "source_anchor": { "type": "object" }
+            }
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "sublabel": { "type": "string" },
+              "type": { "type": "string", "default": "protein" },
+              "compartment": { "type": "string" },
+              "layer": { "type": "integer" },
+              "pos": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+              "size": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+              "italic": { "type": "boolean" },
+              "fill": { "type": "string" },
+              "edge": { "type": "string" },
+              "source_anchor": { "type": "object" }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "target"],
+            "properties": {
+              "id": { "type": "string" },
+              "source": { "type": "string" },
+              "target": { "type": "string" },
+              "relation": {
+                "type": "string",
+                "enum": ["activates", "inhibits", "phosphorylates", "modifies", "binds", "translocates", "indirect", "flow", "feedback"],
+                "default": "activates"
+              },
+              "label": { "type": "string" },
+              "badge": { "type": "string" },
+              "curve": { "type": "number", "default": 0.0 },
+              "color": { "type": "string" },
+              "source_anchor": { "type": "object" }
+            }
+          }
+        },
+        "show_legend": { "type": "boolean", "default": true }
+      }
+    },
+    "edit": {
+      "type": "object",
+      "description": "Surgical source-preserving edit plan for 'edit' mode.",
+      "properties": {
+        "target_type": { "type": "string", "enum": ["svg", "script", "spec"] },
+        "source_svg": { "type": "string" },
+        "source_script": { "type": "string" },
+        "base_spec": { "type": "string" },
+        "operations": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "export": {
+      "type": "object",
+      "properties": {
+        "basename": { "type": "string", "default": "figure_main" },
+        "formats": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["svg", "pdf", "png", "tiff", "eps", "pptx"] },
+          "default": ["svg", "pdf", "png"]
+        },
+        "dpi": { "type": "integer", "default": 300 },
+        "transparent": { "type": "boolean", "default": false },
+        "colorspace": { "type": "string", "default": "RGB" }
+      }
+    }
+  }
+}
