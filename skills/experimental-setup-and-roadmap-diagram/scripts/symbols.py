@@ -190,7 +190,9 @@ def default_symbol_size(symbol: str, entity: Dict[str, Any]) -> Tuple[float, flo
     badges = entity.get("badges", [])
 
     if sym == "decision_gate":
-        return (176.0, 96.0)
+        lbl_w = estimate_text_width(label, 11.0, bold=True)
+        w = max(188.0, min(232.0, lbl_w * 0.95 + 68.0))
+        return (w, 102.0)
     if sym in ("milestone_card", "deliverable_card", "process_step"):
         w = 216.0
         title_lines = wrap_text(label, w - 28, 12.0, bold=True, max_lines=2)
@@ -528,13 +530,23 @@ def render_entity_svg(
 
     if sym == "decision_gate":
         pts = f"{cx:.1f},{y:.1f} {x + w:.1f},{cy:.1f} {cx:.1f},{y + h:.1f} {x:.1f},{cy:.1f}"
-        lines.append(f'    <polygon points="{pts}" fill="#FFFBEB" stroke="{accent}" stroke-width="2.0"/>')
-        lbl_lines = wrap_text(label, w * 0.62, 11.0, bold=True, max_lines=3)
-        start_y = cy - (len(lbl_lines) - 1) * 7.0 + 4.0
+        inner_pts = f"{cx:.1f},{y + 4.5:.1f} {x + w - 7.5:.1f},{cy:.1f} {cx:.1f},{y + h - 4.5:.1f} {x + 7.5:.1f},{cy:.1f}"
+        lines.append(f'    <polygon points="{pts}" fill="#FFFBEB" stroke="{accent}" stroke-width="2.1"/>')
+        lines.append(f'    <polygon points="{inner_pts}" fill="none" stroke="{accent}" stroke-width="0.8" stroke-opacity="0.35"/>')
+        if step_num:
+            tw_s = max(24.0, estimate_text_width(step_num, 8.8, bold=True) + 10.0)
+            lines.append(f'    <rect x="{cx - tw_s / 2:.1f}" y="{y + 7.5:.1f}" width="{tw_s:.1f}" height="15" rx="7.5" fill="{accent}"/>')
+            lines.append(
+                f'    <text x="{cx:.1f}" y="{y + 18.0:.1f}" text-anchor="middle" '
+                f'font-size="8.8" font-weight="700" fill="#FFFFFF">{xml_escape(step_num)}</text>'
+            )
+        lbl_lines = wrap_text(label, w * 0.62, 10.8, bold=True, max_lines=3)
+        y_shift = 7.0 if step_num else 2.0
+        start_y = cy - (len(lbl_lines) - 1) * 6.8 + y_shift
         for idx, tline in enumerate(lbl_lines):
             lines.append(
-                f'    <text x="{cx:.1f}" y="{start_y + idx * 14.0:.1f}" text-anchor="middle" '
-                f'font-size="11" font-weight="700" fill="{palette["text_primary"]}">{xml_escape(tline)}</text>'
+                f'    <text x="{cx:.1f}" y="{start_y + idx * 13.8:.1f}" text-anchor="middle" '
+                f'font-size="10.8" font-weight="700" fill="{palette["text_primary"]}">{xml_escape(tline)}</text>'
             )
 
     elif sym == "data_store":

@@ -1109,6 +1109,7 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
             "target_port": str(fl.get("target_port") or fl.get("to_port") or "").strip().lower(),
             "modality": mod,
             "label": str(fl.get("label") or fl.get("annotation") or fl.get("condition") or "").strip(),
+            "branch": str(fl.get("branch") or fl.get("branch_label") or fl.get("outcome") or "").strip(),
             "bidirectional": bool(fl.get("bidirectional") or fl.get("two_way") or False),
             "step_order": int(step_ord) if step_ord is not None and str(step_ord).strip() != "" else None,
             "waypoints": fl.get("waypoints") if isinstance(fl.get("waypoints"), list) else [],
@@ -1178,8 +1179,32 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
             "source_ref": _normalize_source_ref(raw_dp.get("source_ref") or raw_dp.get("source_file")),
         }
 
+    # Normalize optional quantitative parameter summary table inset
+    raw_pt = raw.get("parameter_table") or raw.get("param_table") or raw.get("operating_conditions") or raw.get("summary_table")
+    parameter_table: Optional[Dict[str, Any]] = None
+    if isinstance(raw_pt, dict):
+        headers = [str(h).strip() for h in _as_list(raw_pt.get("headers") or raw_pt.get("columns")) if str(h).strip()]
+        rows_out: List[List[str]] = []
+        raw_rows = raw_pt.get("rows") or raw_pt.get("data") or []
+        for r in _as_list(raw_rows):
+            if isinstance(r, list):
+                rows_out.append([str(c).strip() for c in r])
+            elif isinstance(r, dict):
+                if not headers:
+                    headers = [str(k).strip() for k in r.keys()]
+                rows_out.append([str(r.get(h, "")).strip() for h in headers])
+        if headers and rows_out:
+            parameter_table = {
+                "title": str(raw_pt.get("title") or ("关键运行参数表 / Key Operating Parameters" if language == "bilingual" else "Key Operating Parameters")).strip(),
+                "headers": headers,
+                "rows": rows_out,
+                "position": str(raw_pt.get("position") or "bottom").strip().lower(),
+                "width": float(raw_pt.get("width") or 0.0),
+                "source_ref": _normalize_source_ref(raw_pt.get("source_ref") or raw_pt.get("source")),
+            }
+
     return {
-        "schema_version": "3.0.0",
+        "schema_version": "4.0.0",
         "diagram_type": diagram_type,
         "title": title,
         "subtitle": subtitle,
@@ -1192,6 +1217,7 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
         "flows": flows,
         "insets": insets,
         "data_panel": data_panel,
+        "parameter_table": parameter_table,
         "uncertainties": uncertainties,
         "source_materials": source_materials,
         "notes": str(raw.get("notes") or raw.get("caption") or "").strip(),

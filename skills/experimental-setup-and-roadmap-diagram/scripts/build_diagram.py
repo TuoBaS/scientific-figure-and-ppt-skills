@@ -337,6 +337,73 @@ def _render_data_panel_svg(
     return "\n".join(lines), meta
 
 
+def _render_parameter_table_svg(
+    pt: Dict[str, Any],
+    box: Tuple[float, float, float, float],
+    palette: Dict[str, Any],
+) -> str:
+    """Render a crisp publication-grade quantitative operating parameter summary table inset."""
+    x, y, w, h = box
+    headers: List[str] = pt.get("headers", [])
+    rows: List[List[str]] = pt.get("rows", [])
+    title: str = pt.get("title", "Key Operating Parameters")
+    n_cols = max(1, len(headers))
+
+    # Proportional column widths based on max text width in each column
+    col_weights: List[float] = []
+    for ci in range(n_cols):
+        mw = estimate_text_width(headers[ci], 10.0, bold=True) + 22.0
+        for row in rows:
+            cell = row[ci] if ci < len(row) else ""
+            mw = max(mw, estimate_text_width(cell, 9.6, bold=False) + 20.0)
+        col_weights.append(max(72.0, mw))
+    tot_w = sum(col_weights) or 1.0
+    inner_w = w - 16.0
+    col_widths = [inner_w * (cw / tot_w) for cw in col_weights]
+
+    lines: List[str] = [
+        f'  <g id="layer-parameter-table" class="diagram-parameter-table" data-rows="{len(rows)}">',
+        f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="8" fill="#FFFFFF" stroke="{palette["canvas_border"]}" stroke-width="1.3"/>',
+        f'    <text x="{x + 14:.1f}" y="{y + 19.5:.1f}" font-size="10.8" font-weight="700" fill="{palette["title"]}">{xml_escape(title)}</text>',
+    ]
+
+    # Table top academic rule + header band
+    ty = y + 28.0
+    hdr_h = 24.0
+    lines.append(f'    <line x1="{x + 8:.1f}" y1="{ty:.1f}" x2="{x + w - 8:.1f}" y2="{ty:.1f}" stroke="{palette["title"]}" stroke-width="1.6"/>')
+    lines.append(f'    <rect x="{x + 8:.1f}" y="{ty + 0.8:.1f}" width="{inner_w:.1f}" height="{hdr_h:.1f}" fill="{palette["badge_bg"]}"/>')
+
+    cx = x + 8.0
+    for ci, hdr in enumerate(headers):
+        cw = col_widths[ci]
+        h_fit = wrap_text(hdr, cw - 12.0, 9.8, bold=True, max_lines=1)[0]
+        lines.append(f'    <text x="{cx + 8:.1f}" y="{ty + 16.0:.1f}" font-size="9.8" font-weight="700" fill="{palette["text_primary"]}">{xml_escape(h_fit)}</text>')
+        cx += cw
+    ty += hdr_h
+    lines.append(f'    <line x1="{x + 8:.1f}" y1="{ty:.1f}" x2="{x + w - 8:.1f}" y2="{ty:.1f}" stroke="#94A3B8" stroke-width="1.0"/>')
+
+    # Data rows with subtle zebra tinting
+    row_h = 22.0
+    for ri, row in enumerate(rows):
+        if ri % 2 == 1:
+            lines.append(f'    <rect x="{x + 8:.1f}" y="{ty:.1f}" width="{inner_w:.1f}" height="{row_h:.1f}" fill="#F8FAFC"/>')
+        cx = x + 8.0
+        for ci in range(n_cols):
+            cw = col_widths[ci]
+            cell = row[ci] if ci < len(row) else ""
+            c_fit = wrap_text(cell, cw - 12.0, 9.5, max_lines=1)[0] if cell else "—"
+            fweight = ' font-weight="600"' if ci == 0 else ""
+            fill_c = palette["text_primary"] if ci in (0, 1) else palette["text_secondary"]
+            lines.append(f'    <text x="{cx + 8:.1f}" y="{ty + 14.8:.1f}" font-size="9.5"{fweight} fill="{fill_c}">{xml_escape(c_fit)}</text>')
+            cx += cw
+        ty += row_h
+
+    # Bottom academic closing rule
+    lines.append(f'    <line x1="{x + 8:.1f}" y1="{ty:.1f}" x2="{x + w - 8:.1f}" y2="{ty:.1f}" stroke="{palette["title"]}" stroke-width="1.4"/>')
+    lines.append("  </g>")
+    return "\n".join(lines)
+
+
 def _shorten_segment_end(p1: Tuple[float, float], p2: Tuple[float, float], trim: float) -> Tuple[float, float]:
     dx = p2[0] - p1[0]
     dy = p2[1] - p1[1]
@@ -708,6 +775,24 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
             content_right = max(content_right, dp_x + dp_w)
             after_content_y = max(after_content_y, dp_y + dp_h + 24.0)
 
+    # Optional Quantitative Parameter Summary Table Inset
+    param_table_box: Optional[Tuple[float, float, float, float]] = None
+    pt = ir.get("parameter_table")
+    if isinstance(pt, dict) and pt.get("rows"):
+        pt_rows = len(pt["rows"])
+        pt_h = 28.0 + 24.0 + pt_rows * 22.0 + 12.0
+        if pt.get("position") == "right" and data_panel_box is None:
+            pt_w = max(340.0, float(pt.get("width") or 380.0))
+            pt_x = content_right + 36.0
+            pt_y = content_top
+            param_table_box = (pt_x, pt_y, pt_w, pt_h)
+            content_right = max(content_right, pt_x + pt_w)
+            after_content_y = max(after_content_y, pt_y + pt_h + 22.0)
+        else:
+            pt_w = max(560.0, content_right - margin)
+            param_table_box = (margin, after_content_y, pt_w, pt_h)
+            after_content_y += pt_h + 16.0
+
     # Legend box height & width
     active_modalities = []
     for fl in flows:
@@ -717,11 +802,12 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
     legend_h = 0.0
     legend_box = None
     if ir.get("show_legend", True) and active_modalities:
-        cols_per_row = min(4, max(2, len(active_modalities)))
-        n_rows = math.ceil(len(active_modalities) / cols_per_row)
+        est_leg_w = max(560.0, content_right - margin)
+        max_cols_fit = max(2, min(4, int((est_leg_w - 28.0) // 255.0)))
+        cols_per_row = min(max_cols_fit, len(active_modalities))
+        n_rows = math.ceil(len(active_modalities) / max(1, cols_per_row))
         legend_h = 34.0 + n_rows * 24.0 + 10.0
-        leg_w = max(560.0, content_right - margin)
-        legend_box = (margin, after_content_y, leg_w, legend_h)
+        legend_box = (margin, after_content_y, est_leg_w, legend_h)
         after_content_y += legend_h + 14.0
 
     # Footer (notes + explicit uncertainties disclosure)
@@ -740,7 +826,9 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
     final_w = max(float(ir["canvas"].get("width") or 0), content_right + margin, 860.0)
     final_h = max(float(ir["canvas"].get("height") or 0), after_content_y + footer_h + margin, 460.0)
 
-    # Stretch legend cleanly to match canvas width if canvas was wider
+    # Stretch bottom-placed parameter table and legend cleanly to match canvas width
+    if param_table_box is not None and isinstance(ir.get("parameter_table"), dict) and ir["parameter_table"].get("position", "bottom") != "right":
+        param_table_box = (margin, param_table_box[1], final_w - margin * 2, param_table_box[3])
     if legend_box is not None:
         legend_box = (margin, legend_box[1], final_w - margin * 2, legend_box[3])
 
@@ -754,6 +842,7 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
         "zone_boxes": zone_boxes,
         "inset_boxes": inset_boxes,
         "data_panel_box": data_panel_box,
+        "param_table_box": param_table_box,
         "legend_box": legend_box,
         "active_modalities": active_modalities,
         "feedback_corridor_y": feedback_corridor_y,
@@ -1033,6 +1122,10 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
     zone_text_rects: List[Tuple[float, float, float, float]] = [(margin, margin, W - margin * 2, layout["header_h"])]
     if layout["legend_box"] is not None:
         zone_text_rects.append(layout["legend_box"])
+    if layout.get("param_table_box") is not None:
+        zone_text_rects.append(layout["param_table_box"])
+    if layout.get("data_panel_box") is not None:
+        zone_text_rects.append(layout["data_panel_box"])
     svg.append('  <g id="layer-zones">')
     for idx, z in enumerate(ir["zones"]):
         zid = z["id"]
@@ -1208,14 +1301,32 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
         fg.append("    </g>")
         flow_svgs.append("\n".join(fg))
 
-        # Haloed flow label in dedicated top layer
-        if fl.get("label"):
-            lrx, lry, lrw, lrh = _pick_label_position(pts, fl["label"], occupied_for_labels, canvas_bounds=(W, H, 16.0))
+        # Haloed flow label in dedicated top layer (with semantic emerald/rose pill styling for decision_gate branches!)
+        branch_tag = fl.get("branch", "")
+        disp_label = fl.get("label", "")
+        if branch_tag and disp_label and branch_tag.lower() not in disp_label.lower():
+            disp_label = f"{branch_tag}: {disp_label}"
+        elif branch_tag and not disp_label:
+            disp_label = branch_tag
+
+        if disp_label:
+            lrx, lry, lrw, lrh = _pick_label_position(pts, disp_label, occupied_for_labels, canvas_bounds=(W, H, 16.0))
             occupied_for_labels.append((lrx, lry, lrw, lrh))
+            src_ent = next((e for e in ir["entities"] if e["id"] == src), None)
+            is_gate_branch = bool(branch_tag) or (src_ent is not None and resolve_symbol(src_ent.get("symbol", "")) == "decision_gate")
+            pill_fill = "#FFFFFF"
+            pill_stroke = stroke_c
+            pill_text_c = palette["text_primary"]
+            if is_gate_branch:
+                low_lbl = disp_label.lower()
+                if any(k in low_lbl for k in ("no", "fail", "iterate", "reject", "未达标", "反馈", "否")):
+                    pill_fill, pill_stroke, pill_text_c = "#FFF1F2", "#BE123C", "#9F1239"
+                elif any(k in low_lbl for k in ("yes", "pass", "ok", "accept", "达标", "通过", "是")):
+                    pill_fill, pill_stroke, pill_text_c = "#ECFDF5", "#047857", "#065F46"
             flow_label_svgs.append(
                 f'    <g id="flow-label-{xml_escape(fl["id"])}" class="flow-label" data-flow-id="{xml_escape(fl["id"])}">\n'
-                f'      <rect x="{lrx:.1f}" y="{lry:.1f}" width="{lrw:.1f}" height="{lrh:.1f}" rx="4" fill="#FFFFFF" fill-opacity="0.95" stroke="{stroke_c}" stroke-width="0.9" stroke-opacity="0.55"/>\n'
-                f'      <text x="{lrx + lrw / 2:.1f}" y="{lry + 12.4:.1f}" text-anchor="middle" font-size="9.6" font-weight="600" fill="{palette["text_primary"]}">{xml_escape(fl["label"])}</text>\n'
+                f'      <rect x="{lrx:.1f}" y="{lry:.1f}" width="{lrw:.1f}" height="{lrh:.1f}" rx="4" fill="{pill_fill}" fill-opacity="0.96" stroke="{pill_stroke}" stroke-width="1.0" stroke-opacity="0.75"/>\n'
+                f'      <text x="{lrx + lrw / 2:.1f}" y="{lry + 12.4:.1f}" text-anchor="middle" font-size="9.6" font-weight="700" fill="{pill_text_c}">{xml_escape(disp_label)}</text>\n'
                 f'    </g>'
             )
 
@@ -1286,6 +1397,10 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
         dp_svg, data_panel_meta = _render_data_panel_svg(ir["data_panel"], layout["data_panel_box"], palette)
         svg.append(dp_svg)
 
+    # Layer 7c: Optional Quantitative Parameter Summary Table Inset
+    if ir.get("parameter_table") and layout.get("param_table_box") is not None:
+        svg.append(_render_parameter_table_svg(ir["parameter_table"], layout["param_table_box"], palette))
+
     # Layer 8: Standardized Modality Legend
     legend_entries: List[Dict[str, Any]] = []
     if layout["legend_box"] is not None:
@@ -1297,8 +1412,9 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
             f'    <text x="{lx + 14:.1f}" y="{ly + 20:.1f}" font-size="10.8" font-weight="700" '
             f'fill="{palette["text_primary"]}">{xml_escape(ir["legend_title"])}</text>'
         )
-        cols_per_row = min(4, max(2, len(active_mods)))
-        col_w = (lw - 28.0) / cols_per_row
+        max_cols_fit = max(2, min(4, int((lw - 28.0) // 255.0)))
+        cols_per_row = min(max_cols_fit, max(1, len(active_mods)))
+        col_w = (lw - 28.0) / max(1, cols_per_row)
         for idx, mod in enumerate(active_mods):
             mcfg = FLOW_MODALITIES.get(mod, FLOW_MODALITIES["workflow_sequence"])
             r_i = idx // cols_per_row
@@ -1382,6 +1498,7 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
         ],
         "legend_entries": legend_entries,
         "data_panel": data_panel_meta,
+        "parameter_table": ir.get("parameter_table") or {},
         "uncertainties": ir["uncertainties"],
     }
 

@@ -1,6 +1,6 @@
-# Diagram Specification Schema (Entity–Connection–Step–Flow IR v2.0)
+# Diagram Specification Schema (Entity–Connection–Step–Flow IR v4.0)
 
-Defines the canonical JSON IR (`diagram_spec.json`) for `scripts/build_diagram.py` / `scripts/run_pipeline.py --mode build`, optional CSV/TSV/JSON `data_panel` binding, and surgical `edit_ops.json` for `scripts/edit_svg.py`.
+Defines the canonical JSON IR (`spec.json`) for `scripts/build_diagram.py` / `scripts/run_pipeline.py --mode build`, optional CSV/TSV/JSON `data_panel` binding, quantitative `parameter_table` summary inset, `decision_gate` semantic branch pills, and surgical `edit_ops.json` for `scripts/edit_svg.py`.
 
 ## 1. Canonical Build IR (`diagram_spec.json`)
 
@@ -46,7 +46,8 @@ Defines the canonical JSON IR (`diagram_spec.json`) for `scripts/build_diagram.p
       "id": "flow_1",
       "source": "ent_1",
       "target": "ent_2",
-      "modality": "optical_beam | activation | inhibition | phosphorylation | ...",
+      "modality": "optical_beam | activation | inhibition | phosphorylation | workflow_sequence | feedback_loop | ...",
+      "branch": "Optional Pass | Yes | Iterate | No (renders emerald/rose badge on decision_gate branches)",
       "label": "532 nm excitation",
       "bidirectional": false,
       "source_ref": {"file": "paper.pdf", "location": "p.3", "quote": "..."}
@@ -68,6 +69,16 @@ Defines the canonical JSON IR (`diagram_spec.json`) for `scripts/build_diagram.p
     "position": "right | bottom",
     "show_values": true
   },
+  "parameter_table": {
+    "title": "关键运行参数表 / Key Operating Parameters",
+    "headers": ["Parameter", "Value", "Unit", "Source Ref"],
+    "rows": [
+      ["Temperature (T)", "298", "K", "paper.pdf p.3"],
+      ["Pressure (P)", "101.3", "kPa", "paper.pdf p.3"],
+      ["Sample Size (n)", "3", "replicates", "paper.pdf p.4"]
+    ],
+    "position": "bottom | right"
+  },
   "insets": [],
   "uncertainties": [],
   "source_materials": [{"file": "paper.pdf", "role": "Primary Methods"}],
@@ -86,6 +97,6 @@ Defines the canonical JSON IR (`diagram_spec.json`) for `scripts/build_diagram.p
 
 Supported `op` values: `replace_text` (`update_label`, `update_parameter`), `update_style` (`recolor`), `switch_palette`, `add_entity` (`add_node`), `add_flow` (`add_edge`, obstacle-aware routing + automatic legend slot reuse), `reverse_flow`, `translate_element` (`nudge_label`), `remove_element`.
 
-## 3. Path B Bespoke SVG Audit (`--mode audit-existing`)
+## 3. Contract Auto-Loading (`/app/work/extra_contract_fields.json`)
 
-For custom biological illustrations or hand-edited complex SVGs, pass `--mode audit-existing --svg <edited.svg> [--source-svg <orig.svg>]` to `run_pipeline.py` to execute rendering, layer-diff computation, calibrated QA, `figure_gold_standard.json/.md`, and zero-`null` `result.json` packaging directly.
+To populate case-specific `output_contract` keys cleanly without modifying scripts, save a JSON object at `/app/work/extra_contract_fields.json` (auto-loaded by `run_pipeline.py` before merging any `--extra-result-fields` override).

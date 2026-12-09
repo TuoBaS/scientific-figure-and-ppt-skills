@@ -457,8 +457,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
         },
         "export_checks": audit,
         "font_check": discover_font_stack(),
-        "version": "3.0.0",
-        "methodology": "Structured Entity-Connection-Step-Flow IR (Path A) or Bespoke SVG Audit (Path B) -> Multi-Tier Vector/Raster Export -> Calibrated DOM/Unit/Visual QA",
+        "version": "4.0.0",
+        "methodology": "Single Golden Path: Structured Entity-Connection-Step-Flow IR (+ optional CSV data_panel & parameter_table) or Surgical C14N SVG Edit -> Multi-Tier Vector/Raster Export -> Calibrated DOM/Unit/Visual QA",
         "notes": (ir_data or {}).get("notes", ""),
     }
 
