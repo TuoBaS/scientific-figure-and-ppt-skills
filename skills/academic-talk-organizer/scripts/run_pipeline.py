@@ -174,8 +174,25 @@ def main() -> int:
         r_args.extend(["--template", tpl_for_dim])
     if case_path:
         r_args.extend(["--case-json", str(case_path)])
+    # Auto-load work_dir/extra_contract_fields.json if present (merged with optional CLI --extra-result-fields)
+    merged_extra: Dict[str, Any] = {}
+    auto_extra_path = work_dir / "extra_contract_fields.json"
+    if auto_extra_path.exists():
+        try:
+            loaded_auto = load_json(auto_extra_path)
+            if isinstance(loaded_auto, dict):
+                merged_extra.update(loaded_auto)
+        except Exception:
+            pass
     if args.extra_result_fields:
-        r_args.extend(["--extra-result-fields", args.extra_result_fields])
+        ef_p = Path(args.extra_result_fields)
+        loaded_cli = load_json(ef_p) if ef_p.exists() else json.loads(args.extra_result_fields)
+        if isinstance(loaded_cli, dict):
+            merged_extra.update(loaded_cli)
+    if merged_extra:
+        merged_extra_path = work_dir / "_merged_extra_contract_fields.json"
+        merged_extra_path.write_text(json.dumps(merged_extra, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        r_args.extend(["--extra-result-fields", str(merged_extra_path)])
 
     p_ren = _run_step("render_and_audit.py", r_args)
     # Surface any [CONTRACT_GAP] line directly to stdout

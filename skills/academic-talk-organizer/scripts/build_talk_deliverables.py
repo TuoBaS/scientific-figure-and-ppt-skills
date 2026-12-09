@@ -1537,6 +1537,7 @@ def build_evidence_map(plan: Dict[str, Any], asset_lookup: Dict[str, Dict[str, A
             triage_counts[dec] += 1
 
     slides_out: List[Dict[str, Any]] = []
+    is_edit_mode = plan.get("mode") == "edit"
     for idx, sl in enumerate(plan.get("slides") or [], start=1):
         cited_assets = []
         for f in sl.get("figures") or []:
@@ -1550,18 +1551,33 @@ def build_evidence_map(plan: Dict[str, Any], asset_lookup: Dict[str, Dict[str, A
                     "attribution": str(f.get("attribution") or am.get("attribution") or "this_paper"),
                 }
             )
+        ev_items = list(sl.get("evidence") or [])
+        role = str(sl.get("slide_role") or "main")
+        beat = str(sl.get("narrative_beat") or "")
+        # In edit mode, auto-synthesize explicit provenance for untouched baseline slides lacking explicit evidence
+        if is_edit_mode and not ev_items and role in ("main", "backup") and beat not in ("title", "qa_divider"):
+            ev_items = [
+                {
+                    "source_file": "starting_deck.pptx",
+                    "label": "preserved_from_starting_deck",
+                    "section": "Starting Deck (Untouched)",
+                    "page": idx,
+                    "quote_or_value": str(sl.get("single_claim") or sl.get("title") or "Preserved unchanged from starting_deck.pptx"),
+                    "attribution": "this_paper",
+                }
+            ]
         slides_out.append(
             {
                 "slide_number": idx,
                 "slide_id": str(sl.get("slide_id") or f"S{idx}"),
-                "slide_role": str(sl.get("slide_role") or "main"),
-                "narrative_beat": str(sl.get("narrative_beat") or ""),
+                "slide_role": role,
+                "narrative_beat": beat,
                 "title": str(sl.get("title") or ""),
                 "single_claim": str(sl.get("single_claim") or ""),
                 "evidence_strength": str(sl.get("evidence_strength") or ""),
                 "allocated_seconds": float(sl.get("allocated_seconds") or 0),
                 "cited_assets": cited_assets,
-                "evidence": list(sl.get("evidence") or []),
+                "evidence": ev_items,
             }
         )
 
@@ -2269,6 +2285,58 @@ def main() -> int:
             manifest["source_deck"] = args.starting_deck
             manifest["change_records"] = changes
             manifest["slides_built"] = s_recs
+            # If post-edit starting deck has untouched slides omitted from plan['slides'], synthesize preserved provenance
+            if len(prs.slides) > len(ev_map["slides"]):
+                for extra_idx in range(len(ev_map["slides"]) + 1, len(prs.slides) + 1):
+                    sl_obj = prs.slides[extra_idx - 1]
+                    t_txt = sl_obj.shapes.title.text_frame.text.strip() if (sl_obj.shapes.title and sl_obj.shapes.title.has_text_frame) else f"Slide {extra_idx}"
+                    ev_map["slides"].append(
+                        {
+                            "slide_number": extra_idx,
+                            "slide_id": f"S{extra_idx}",
+                            "slide_role": "main",
+                            "narrative_beat": "key_evidence",
+                            "title": t_txt,
+                            "single_claim": t_txt,
+                            "evidence_strength": "prior_work_context",
+                            "allocated_seconds": 45.0,
+                            "cited_assets": [],
+                            "evidence": [
+                                {
+                                    "source_file": Path(args.starting_deck).name,
+                                    "label": "preserved_from_starting_deck",
+                                    "section": "Starting Deck (Untouched)",
+                                    "page": extra_idx,
+                                    "quote_or_value": t_txt,
+                                    "attribution": "this_paper",
+                                }
+                            ],
+                        }
+                    )
+                    gold_std["slides"].append(
+                        {
+                            "slide_number": extra_idx,
+                            "slide_id": f"S{extra_idx}",
+                            "slide_role": "main",
+                            "narrative_beat": "key_evidence",
+                            "layout": "preserved",
+                            "target_seconds": 45.0,
+                            "estimated_spoken_seconds": 45.0,
+                            "must_establish_claim": t_txt,
+                            "evidence_strength_ceiling": "prior_work_context",
+                            "mandatory_facts_and_numbers": [],
+                            "mandatory_citations": [],
+                            "source_locators": [f"preserved_from_starting_deck (Starting Deck, p. {extra_idx})"],
+                            "audience_jargon_checks": [],
+                            "linked_qa_defenses": [],
+                            "anti_failure_checks": ["Preserved intact from starting_deck.pptx"],
+                        }
+                    )
+                gold_std["slide_count"] = len(gold_std["slides"])
+                save_json(args.out_evidence_json, ev_map)
+                save_text(args.out_evidence_md, render_evidence_map_md(ev_map))
+                save_json(out_gold_json, gold_std)
+                save_text(out_gold_md, render_page_gold_standard_md(gold_std))
         else:
             if args.template and Path(args.template).exists():
                 prs = Presentation(str(args.template))

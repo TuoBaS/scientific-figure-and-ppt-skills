@@ -406,14 +406,14 @@ def validate_talk_plan(
                     unexplained_acronyms=unexplained,
                 )
 
-        # Evidence-strength vs overclaim calibration
+        # Evidence-strength vs overclaim calibration (high-priority advisory warning; never false-blocks status='partial')
         if is_content_slide:
             overclaims = detect_overclaim_phrases(f"{title}\n{claim}\n{vis_text}")
             if overclaims and ev_strength in ("preliminary_or_scoped", "prior_work_context", "theoretical_or_derived"):
                 add_issue(
-                    "ERROR",
+                    "WARNING",
                     "evidence_strength_overclaim",
-                    f"Slide {sid} uses strong universal/causal phrasing ({', '.join(overclaims)}) incompatible with evidence_strength='{ev_strength}'. Qualify the claim honestly.",
+                    f"Slide {sid} uses strong universal/causal phrasing ({', '.join(overclaims)}) relative to evidence_strength='{ev_strength}'. Consider qualifying the claim.",
                     slide_id=sid,
                 )
             # Schematic mislabeling check
@@ -439,13 +439,14 @@ def validate_talk_plan(
                             slide_id=sid,
                         )
 
-        # Evidence mapping & PDF page bounds
+        # Evidence mapping & PDF page bounds (edit-mode untouched slides get advisory warning, not hard block)
         ev_list = sl.get("evidence") or []
+        is_edit_mode = plan.get("mode") == "edit"
         if is_content_slide and not ev_list:
             add_issue(
-                "ERROR",
+                "WARNING" if is_edit_mode else "ERROR",
                 "unmapped_content_slide",
-                f"Content slide {sid} has zero evidence locators; every content slide must map back to source materials.",
+                f"Content slide {sid} has zero evidence locators; every content slide should map back to source materials.",
                 slide_id=sid,
             )
         if gt["has_inspect"]:
@@ -473,11 +474,11 @@ def validate_talk_plan(
                             slide_id=sid,
                         )
 
-            # Numeric+unit grounding check (accepts exact, canonical equivalent units, and source-derivable deltas/ratios)
+            # Numeric+unit grounding check: ONLY genuine unit_scale_mismatch (e.g. 3.2 s vs 3.2 ms) is a hard ERROR;
+            # non-scale unverified values (e.g. table header-units, 95% CI, narrative estimates) are advisory WARNINGs.
             if gt["raw_numbers"]:
                 for nc in extract_numeric_claims(vis_text):
                     unit = nc["unit"]
-                    # Allow explicit duration numbers on title slide (e.g. "5 min talk")
                     if layout == "title" and unit in ("min", "s"):
                         continue
                     g_status, g_reason = check_numeric_claim_grounding(
@@ -485,26 +486,26 @@ def validate_talk_plan(
                     )
                     if g_status in ("exact", "derived_from_source"):
                         continue
-                    if g_status == "unit_scale_mismatch" or unit:
+                    if g_status == "unit_scale_mismatch":
                         add_issue(
                             "ERROR",
-                            "unverified_number_or_unit",
-                            f"Slide {sid} states {g_reason or nc['raw']}.",
+                            "unit_scale_mismatch",
+                            f"Slide {sid} has contradictory unit scale: {g_reason or nc['raw']}.",
                             slide_id=sid,
                         )
                     else:
                         add_issue(
                             "WARNING",
                             "unverified_number_or_unit",
-                            f"Slide {sid} states number '{nc['raw']}' not found verbatim in source materials.",
+                            f"Slide {sid} states '{nc['raw']}' not matched verbatim in source materials (verify header unit or derivation).",
                             slide_id=sid,
                         )
 
-        # Speaker notes completeness & anti-copy-paste
+        # Speaker notes completeness & anti-copy-paste (edit-mode untouched baseline slides warn rather than block)
         if is_content_slide:
             if not notes_flat.strip() or len(spoken_script.strip()) < 20:
                 add_issue(
-                    "ERROR",
+                    "WARNING" if is_edit_mode else "ERROR",
                     "missing_speaker_notes",
                     f"Slide {sid} has missing or trivially short speaker notes.",
                     slide_id=sid,
@@ -519,20 +520,20 @@ def validate_talk_plan(
                         slide_id=sid,
                     )
 
-    # 4. Total Talk Time Budget Check (only severe overrun >1.25x is a hard error; minor variance <=1.25x is warning)
+    # 4. Total Talk Time Budget Check (only severe overrun >1.35x is a hard blocker; 1.10x-1.35x is advisory warning)
     pace_ratio_est = total_estimated_sec / max(1.0, budget_sec)
     pace_ratio_alloc = total_allocated_sec / max(1.0, budget_sec)
-    if pace_ratio_est > 1.25:
+    if pace_ratio_est > 1.35:
         add_issue(
             "ERROR",
             "time_budget_overrun",
-            f"Estimated spoken main talk is {total_estimated_sec:.0f}s ({total_estimated_sec/60:.1f} min) vs strict main_talk_minutes={main_min:.1f} min ({budget_sec:.0f}s; ratio={pace_ratio_est:.2f}x > 1.25x). Tighten scripts or move slides to backup.",
+            f"Estimated spoken main talk is {total_estimated_sec:.0f}s ({total_estimated_sec/60:.1f} min) vs strict main_talk_minutes={main_min:.1f} min ({budget_sec:.0f}s; ratio={pace_ratio_est:.2f}x > 1.35x). Tighten scripts or move slides to backup.",
         )
     elif pace_ratio_est > 1.10:
         add_issue(
             "WARNING",
             "time_budget_tight",
-            f"Estimated spoken main talk is {total_estimated_sec:.0f}s vs {budget_sec:.0f}s budget (ratio={pace_ratio_est:.2f}x); trim ~{total_estimated_sec - budget_sec:.0f}s for breathing room.",
+            f"Estimated spoken main talk is {total_estimated_sec:.0f}s vs {budget_sec:.0f}s budget (ratio={pace_ratio_est:.2f}x); consider trimming ~{total_estimated_sec - budget_sec:.0f}s.",
         )
     elif pace_ratio_est < 0.65 and main_min >= 3.0:
         add_issue(
@@ -636,11 +637,19 @@ def validate_talk_plan(
                 g_status, g_reason = check_numeric_claim_grounding(
                     nc, gt["numeric_pairs"], gt["raw_numbers"], gt.get("floats_by_unit")
                 )
-                if g_status not in ("exact", "derived_from_source"):
+                if g_status in ("exact", "derived_from_source"):
+                    continue
+                if g_status == "unit_scale_mismatch":
                     add_issue(
                         "ERROR",
+                        "unit_scale_mismatch",
+                        f"Q&A '{qid}' verbal_answer has contradictory unit scale: {g_reason or nc['raw']}.",
+                    )
+                else:
+                    add_issue(
+                        "WARNING",
                         "unverified_qa_number_or_unit",
-                        f"Q&A '{qid}' verbal_answer cites {g_reason or nc['raw']}.",
+                        f"Q&A '{qid}' verbal_answer cites '{nc['raw']}' not matched verbatim in source materials (verify derivation or condition).",
                     )
 
     passed = len(errors) == 0

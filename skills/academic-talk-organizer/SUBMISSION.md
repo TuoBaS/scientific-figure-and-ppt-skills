@@ -36,7 +36,7 @@
 - `scripts/extract_figures.py`：高 DPI（`220–260 DPI`）图注引导裁剪与显式 `bbox_norm` 提取，纯 Pillow 自动裁切白边并标注 `asset_kind` 与 `attribution`。
 - `scripts/plan_and_validate_talk.py`（**核心创新：亚秒级预编译门禁**）：在真正编译与渲染 PPTX 前（`< 0.3s`）拦截 9 大类汇报组织错误：Schema 与主副页排序、双语语速超时/欠时、听众×叙事节拍占比失衡、跨学科未解释缩略语超标、泛化标题与**证据强度越界宣称**、取舍台账悬空引用、幻觉引用/数值单位偏差、复读备注以及 4 轴 Q&A 覆盖与口径一致性。
 - `scripts/build_talk_deliverables.py`：支持 **`create`** 与 **`edit`** 双模式，内置 **12 类 100% 原生可编辑 OOXML 学术版式**（含专属 Q&A 备用答辩卡 `qa_backup_card`、2–4 栏 **KPI 量化指标条**、累计时间戳与证据强度角标、醒目 **`BACKUP B# — Q&A DEFENSE`** 备用页标识、模板角标 Logo 避让及双槽 `<a:latin>`+`<a:ea>` 字体 XML），同步自动产出全套可核验产物：`evidence_map.json/.md`、**`page_gold_standard.json/.md`（页级金标准）**、`talk_organization.md`、**`cut_keep_rationale.md`（独立取舍理由台账）**、`speaker_script.md` 与 `qa_prep.md`。
-- `scripts/render_and_audit.py`：隔离临时 profile 调用无头 LibreOffice 导出 `.pdf`/`.png` 预览，执行 **12 项自动化质检 + 导出 PDF 嵌字与图片一致度核查（`pdf_audit`）**；严格区分**硬事实/结构阻塞项（`HARD_BLOCKER_CODES`）**与良性模板属性（如模板自带 7.5–8.5pt 页脚/页码、母版装饰元素）、可由原文精确推导的演讲差值/比值以及轻微语速浮动（`<= 1.25x`），杜绝误将 `status` 降级为 `partial`；完整支持全语义别名映射、`--extra-result-fields` 合并及未映射键 `[CONTRACT_GAP]` 显式告警，杜绝 `output_contract` 必填键返回 `null`。
+- `scripts/render_and_audit.py`：隔离临时 profile 调用无头 LibreOffice 导出 `.pdf`/`.png` 预览，执行 **12 项自动化质检 + 导出 PDF 嵌字与图片一致度核查（`pdf_audit`）**；严格区分**真实硬阻塞项（`HARD_BLOCKER_CODES`：幻觉引用、矛盾量级单位 `unit_scale_mismatch`、严重超时 `> 1.35x`、超页数/主副页错序、词边界占位符残留、不可编辑/空白页等）**与建议性告警（如表头单位数值、95% CI、措辞强度提示、模板 7.5–8.5pt 页脚、轻微语速浮动 `1.10–1.35x` 及 `edit` 模式未改动基线页），彻底杜绝误将 `status` 降级为 `partial`；完整支持全语义别名映射、自动合并 `/app/work/extra_contract_fields.json`、`--extra-result-fields` 与未映射键 `[CONTRACT_GAP]` 显式告警。
 - `scripts/run_pipeline.py` 与 `scripts/self_check.py`：提供 **1 命令全链路编排**（含 Path B **`--audit-existing`** 逃生通道，可在保留定制 `.pptx` 的同时输出全套证据映射/页级金标准/取舍台账/PDF 质检与零 `null` `result.json`），以及零外部依赖的独立交付复核工具 `self_check.py`。
 - `references/` 与 `examples/`：提供 `talk_plan.schema.json`、`evidence_map.schema.json`、听众×时长手册、叙事与版式规范、**可复用页级金标准模板（`talk_gold_standard_template.md`）**、异常处理手册及显式标注为示例的最小可运行范例。
 
@@ -60,8 +60,8 @@
 | 问答与备用页闭环 | 缺少追问预案或备用页混入主讲页数 | 主副页分离 + 4 轴 Q&A 防御库（绑定主/备用页、原文依据、一致口径与诚实边界声明） |
 | 改稿与导出可靠性 | 破坏母版、残留占位符、缺渲染器崩溃 | 支持 `edit` 模式输出 `change_records`、纯 Pillow 视觉质检与缺失渲染器诚实 `partial` 降级 |
 
-### 2. 本地 11 组全链路与边界回归测试实测记录（全部通过）
-在独立 `local_test/` 测试套件中对全部 8 个脚本执行端到端与异常回归验证，**11/11 组测试 100% 通过**：
+### 2. 本地 12 组全链路与边界回归测试实测记录（全部通过）
+在独立 `local_test/` 测试套件中对全部 8 个脚本执行端到端与异常回归验证，**12/12 组测试 100% 通过**：
 - **Test 0（最小示例端到端与 Schema 校验）**：`examples/illustrative_talk_plan.json` 与生成的 `evidence_map.json` 均 0 错误通过 JSON Schema 校验；12 项 QA **0 Error / 0 Warning**，预估语速拟合比 `0.829`，无 LibreOffice 环境下诚实返回 `render_status: "renderer_unavailable"` 与 `status: "partial"`。
 - **Test 1A（5 分钟跨学科快讲端到端 + KPI 指标条 + 真实 PDF/PNG 渲染与一致度核查）**：自动从 5 页 PDF 提取 3 张高 DPI 标注图，生成含 3 栏 KPI 指标条、累计时间戳角标与 `BACKUP B1 — Q&A DEFENSE` 备用卡的 7 页可编辑文稿及 `cut_keep_rationale.md`，真实导出 PDF 嵌字 4 种且 `image_parity_ok == true`，7 张 PNG 视觉审图清晰无重叠，**0 Error**，`status: "completed"`。
 - **Test 1B（同一篇论文 → 10 分钟学位答辩委员会对照测试）**：在完全相同的源论文 PDF 上切换听众与时长，主报告自动扩展为 9 页，证据节拍占比由 `23.1%` 提升至 `37.9%`，将完整 4 基线 `Table 1` 与 `Fig. 3` 消融实验提拔至主舞台，**0 Error**。
@@ -73,3 +73,4 @@
 - **Test 7（26 字段 `output_contract` 语义映射、`--extra-result-fields` 与 `[CONTRACT_GAP]` 验证）**：25 项内置别名与自定义字段均非 `null` 填充，蓄意未映射键精准触发 `[CONTRACT_GAP]` 标准输出告警；补齐后实现零 `null`、零告警通过。
 - **Test 8（`--emit-skeleton` + 宽容简写 JSON + 1 命令 `run_pipeline.py` + `page_gold_standard` + `self_check.py`）**：预检骨架成功预填 5 页主线与 4 轴 Q&A 槽位；纯简写 JSON 经 1 命令编排自动生成 5 页 `page_gold_standard.json/.md`、`cut_keep_rationale.md` 及全套产物，`hard_blocker_count == 0`、`self_check_pass == true`、`status == "completed"`。
 - **Test 9（Path B `--audit-existing` 定制 `.pptx` 逃生通道 + 推导差值与等价单位校准）**：在完全不覆写定制 `.pptx` 前提下完成全套证据/金标准/取舍台账/PDF 一致度质检与零 `null` `result.json` 装配；验证合法推导差值（`+4.1 pp`、`-11.9 pp`、`1.5x`）与等价单位（`ug/mL == μg/mL`、`degC == °C`、`4.2-fold == 4.2x`）零误报，同时仍精准拦截量级错误（`10 mg/mL` vs `10 μg/mL`），`hard_blocker_count == 0`、`status == "completed"`。
+- **Test 10（v4 硬阻塞精准校准回归）**：验证表头单位数值（`12.4 ms`）、`95% CI`、Q&A 时长口播（`2 min`/`10 min`）、含 `todo` 子串的科研词汇（`ectodomain`/`methodological`）、范围页措辞提示、自动加载 `extra_contract_fields.json` 以及 `edit` 模式未改动基线页均实现 `0` 硬阻塞与 `status == "completed"`；同时真实量级错误（`3.2 s` vs `3.2 ms`）仍 100% 触发 `unit_scale_mismatch` 硬阻塞。

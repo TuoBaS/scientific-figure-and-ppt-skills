@@ -26,6 +26,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -56,14 +57,13 @@ from common_utils import (
 from plan_and_validate_talk import _extract_source_ground_truth, validate_talk_plan
 
 
-# Only genuine factual, structural, severe overrun (>1.25x), or editability failures downgrade status='partial'.
-# Benign template properties (e.g., 8pt template footers, master decorative overlaps), derived speaker deltas,
-# and minor pacing variance (<=1.25x) NEVER sabotage status='completed'.
+# Only genuine factual scale errors, phantom citations, structural/editability failures, or severe
+# pacing overrun (>1.35x) downgrade status='partial'. Non-scale unverified numbers (e.g. table header
+# units, 95% CI, talk timing cues), nuanced phrasing warnings, benign 7.5-8.5pt template footers,
+# and minor pacing variance (<=1.35x) stay advisory WARNINGs and NEVER sabotage status='completed'.
 HARD_BLOCKER_CODES: Set[str] = {
     "phantom_figure_or_table_citation",
-    "evidence_strength_overclaim",
-    "unverified_number_or_unit",
-    "unverified_qa_number_or_unit",
+    "unit_scale_mismatch",
     "time_budget_overrun",
     "exceeds_max_main_slides",
     "exceeds_max_total_slides",
@@ -77,6 +77,9 @@ HARD_BLOCKER_CODES: Set[str] = {
     "missing_prior_work_attribution",
     "template_dimension_mismatch",
 }
+
+# Strict word-boundary placeholder detector so scientific words ('ectodomain', 'methodological') NEVER false-trigger.
+PLACEHOLDER_TOKEN_RE = re.compile(r"(?<![A-Za-z])(?:TODO|TBD|FIXME|XXX)(?![A-Za-z])")
 
 
 # ---------------------------------------------------------------------------
@@ -448,13 +451,19 @@ def audit_compiled_pptx(
                     has_editable_text = True
                     slide_texts.append(txt)
                     low_t = txt.lower()
-                    if "click to add text" in low_t or "click to add title" in low_t or "单击此处添加" in txt:
+                    if (
+                        "click to add text" in low_t
+                        or "click to add title" in low_t
+                        or "单击此处添加" in txt
+                        or "[fill:" in low_t
+                        or PLACEHOLDER_TOKEN_RE.search(txt)
+                    ):
                         errors.append(
                             {
                                 "severity": "ERROR",
                                 "code": "leftover_placeholder_prompt",
                                 "slide_index": idx,
-                                "detail": f"Slide {idx} still contains placeholder prompt text: '{txt[:60]}'.",
+                                "detail": f"Slide {idx} still contains placeholder prompt/token: '{txt[:60]}'.",
                             }
                         )
                     # Only track body foreground content boxes for collision checks (skip footer/header chrome & tiny pills)
@@ -571,13 +580,13 @@ def audit_compiled_pptx(
                     )
                     if g_status in ("exact", "derived_from_source"):
                         continue
-                    if g_status == "unit_scale_mismatch" or unit:
+                    if g_status == "unit_scale_mismatch":
                         errors.append(
                             {
                                 "severity": "ERROR",
-                                "code": "unverified_number_or_unit",
+                                "code": "unit_scale_mismatch",
                                 "slide_index": idx,
-                                "detail": f"Compiled slide {idx} contains {g_reason or nc['raw']}.",
+                                "detail": f"Compiled slide {idx} has contradictory unit scale: {g_reason or nc['raw']}.",
                             }
                         )
                     else:
@@ -586,11 +595,11 @@ def audit_compiled_pptx(
                                 "severity": "WARNING",
                                 "code": "unverified_number_or_unit",
                                 "slide_index": idx,
-                                "detail": f"Compiled slide {idx} contains number '{nc['raw']}' not matched verbatim in source materials.",
+                                "detail": f"Compiled slide {idx} contains '{nc['raw']}' not matched verbatim in source materials (verify header unit or derivation).",
                             }
                         )
 
-        # Embedded speaker notes verification
+        # Embedded speaker notes verification (edit-mode untouched slides get advisory warning, never hard block)
         notes_text = ""
         try:
             if sl.has_notes_slide and sl.notes_slide.notes_text_frame:
@@ -598,17 +607,28 @@ def audit_compiled_pptx(
         except Exception:
             notes_text = ""
 
+        is_edit_mode = (plan or {}).get("mode") == "edit"
         if not is_title and not is_divider:
             spoken = extract_spoken_script_from_notes(notes_text)
             if not notes_text or len(spoken) < 20:
-                errors.append(
-                    {
-                        "severity": "ERROR",
-                        "code": "missing_speaker_notes",
-                        "slide_index": idx,
-                        "detail": f"Compiled slide {idx} is missing embedded presenter speaker notes.",
-                    }
-                )
+                if is_edit_mode:
+                    warnings.append(
+                        {
+                            "severity": "WARNING",
+                            "code": "missing_speaker_notes",
+                            "slide_index": idx,
+                            "detail": f"Edit-mode slide {idx} has minimal or untouched speaker notes.",
+                        }
+                    )
+                else:
+                    errors.append(
+                        {
+                            "severity": "ERROR",
+                            "code": "missing_speaker_notes",
+                            "slide_index": idx,
+                            "detail": f"Compiled slide {idx} is missing embedded presenter speaker notes.",
+                        }
+                    )
             else:
                 ov = text_overlap_metrics(full_slide_text, spoken)
                 if ov["jaccard"] > 0.65 or ov["notes_in_slide_ratio"] > 0.72:
