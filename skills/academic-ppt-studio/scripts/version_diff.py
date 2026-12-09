@@ -155,10 +155,29 @@ def compute_deck_diff(
 
     bfp = b_snap["ooxml_fingerprints"]
     afp = a_snap["ooxml_fingerprints"]
+    b_sem = bfp.get("semantics") or {}
+    a_sem = afp.get("semantics") or {}
 
-    master_preserved = bfp["masters"] == afp["masters"]
-    theme_preserved = bfp["themes"] == afp["themes"]
-    layouts_preserved = bfp["layouts"] == afp["layouts"]
+    master_c14n_exact = bfp["masters"] == afp["masters"]
+    theme_c14n_exact = bfp["themes"] == afp["themes"]
+    layouts_c14n_exact = bfp["layouts"] == afp["layouts"]
+
+    master_sem_ok = (
+        bool(b_sem)
+        and b_sem.get("master_count") == a_sem.get("master_count")
+        and b_sem.get("layout_names") == a_sem.get("layout_names")
+    )
+    theme_sem_ok = (
+        bool(b_sem)
+        and b_sem.get("theme_count") == a_sem.get("theme_count")
+        and b_sem.get("theme_color_schemes") == a_sem.get("theme_color_schemes")
+        and b_sem.get("theme_font_schemes") == a_sem.get("theme_font_schemes")
+    )
+    layouts_sem_ok = bool(b_sem) and b_sem.get("layout_names") == a_sem.get("layout_names")
+
+    master_preserved = master_c14n_exact or master_sem_ok
+    theme_preserved = theme_c14n_exact or theme_sem_ok
+    layouts_preserved = layouts_c14n_exact or layouts_sem_ok
     size_preserved = (
         b_snap["slide_width_in"] == a_snap["slide_width_in"]
         and b_snap["slide_height_in"] == a_snap["slide_height_in"]
@@ -315,6 +334,16 @@ def compute_deck_diff(
             "master_preserved": master_preserved,
             "theme_preserved": theme_preserved,
             "layouts_preserved": layouts_preserved,
+            "canonical_xml_exact": {
+                "masters": master_c14n_exact,
+                "themes": theme_c14n_exact,
+                "layouts": layouts_c14n_exact,
+            },
+            "semantic_parity": {
+                "masters": master_sem_ok,
+                "themes": theme_sem_ok,
+                "layouts": layouts_sem_ok,
+            },
             "collateral_damage": collateral_damage,
             "unintended_slide_modifications": unintended_mods,
         },

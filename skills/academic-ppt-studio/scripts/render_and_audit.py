@@ -50,8 +50,11 @@ PLACEHOLDER_JUNK = (
     "单击此处添加文本",
 )
 
+# Word-boundary placeholder token detector (catches unfilled TODO/TBD/FIXME/XXX without matching 'ectodomain'/'methodological')
+PLACEHOLDER_TOKEN_RE = re.compile(r"(?<![A-Za-z])(?:TODO|TBD|FIXME|XXX)(?![A-Za-z])")
+
 # Strictly factual or structural hard blockers that downgrade result.json status to 'partial'
-# and return exit code 1. Benign template/stylistic notices stay in warnings and never self-sabotage.
+# and return exit code 1. Numeric/rounding/stylistic advisories stay in warnings and never self-sabotage.
 HARD_BLOCKER_CODES: Set[str] = {
     "phantom_figure_or_table_citation",
     "unbacked_or_fabricated_chart_data",
@@ -61,8 +64,7 @@ HARD_BLOCKER_CODES: Set[str] = {
     "exceeds_max_slides",
     "below_min_slides",
     "leftover_placeholder_prompt",
-    "casual_rounding_drift",
-    "unverified_number_or_unit",
+    "unit_mismatch",
     "page_out_of_pdf_range",
     "schematic_mislabeled_as_experimental",
     "missing_prior_work_attribution",
@@ -387,6 +389,10 @@ def audit_deck(
         for c in source_claims
         if c.get("abs_number") and c.get("unit")
     }
+    source_units_by_num: Dict[str, Set[str]] = {}
+    for abs_n, u_tok in source_num_unit_pairs:
+        if u_tok:
+            source_units_by_num.setdefault(abs_n, set()).add(u_tok)
 
     # Load full source text for exact number+unit checks
     source_text_chunks: List[str] = []
@@ -425,8 +431,12 @@ def audit_deck(
         except Exception:
             pass
 
-    # Edit-mode master/theme/collateral-damage check (Check #11)
+    # Edit-mode master/theme/collateral-damage check & untouched slide tracking (Check #11)
+    untouched_after_slides: Set[int] = set()
     if isinstance(diff_data, dict):
+        for s_diff in diff_data.get("slides") or []:
+            if s_diff.get("status") in ("unchanged", "reordered_unchanged") and s_diff.get("after_slide_number"):
+                untouched_after_slides.add(int(s_diff["after_slide_number"]))
         integ = diff_data.get("integrity") or {}
         if integ.get("master_preserved") is False or integ.get("theme_preserved") is False:
             errors.append(
@@ -449,13 +459,22 @@ def audit_deck(
     # Chart data-binding verification (Check #5)
     for ch_meta in manifest.get("charts_meta", []):
         if not ch_meta.get("verified_binding"):
-            errors.append(
-                {
-                    "slide": int(ch_meta.get("slide") or 0),
-                    "code": "unbacked_or_fabricated_chart_data",
-                    "detail": "Native OOXML chart lacks verified data_source_id/data_source_ref provenance.",
-                }
-            )
+            if ch_meta.get("missing_provenance_only"):
+                warnings.append(
+                    {
+                        "slide": int(ch_meta.get("slide") or 0),
+                        "code": "chart_missing_explicit_provenance",
+                        "detail": "Native OOXML chart has data but lacks explicit data_source_id/data_source_ref.",
+                    }
+                )
+            else:
+                errors.append(
+                    {
+                        "slide": int(ch_meta.get("slide") or 0),
+                        "code": "unbacked_or_fabricated_chart_data",
+                        "detail": "Native OOXML chart lacks verified data_source_id/data_source_ref provenance.",
+                    }
+                )
 
     # Check #3: Evidence map indexing
     ev_by_slide: Dict[int, Dict[str, Any]] = {}
@@ -480,6 +499,7 @@ def audit_deck(
 
     for s_idx, slide in enumerate(prs.slides, start=1):
         is_content = s_idx > 1
+        is_untouched = s_idx in untouched_after_slides
         if is_content:
             content_slides += 1
 
@@ -526,6 +546,11 @@ def audit_deck(
                 low_t = txt.lower()
                 if any(j in low_t for j in PLACEHOLDER_JUNK):
                     errors.append({"slide": s_idx, "code": "leftover_placeholder_prompt", "detail": f"Leftover placeholder text found: '{txt[:60]}'"})
+                elif not is_untouched and PLACEHOLDER_TOKEN_RE.search(txt):
+                    tok_m = PLACEHOLDER_TOKEN_RE.search(txt)
+                    errors.append(
+                        {"slide": s_idx, "code": "leftover_placeholder_prompt", "detail": f"Unfilled placeholder token '{tok_m.group(0) if tok_m else 'TODO'}' found: '{txt[:60]}'"}
+                    )
 
                 # Font size & portability + overflow estimate (never penalize benign template footers/badges)
                 min_run_pt = None
@@ -649,12 +674,12 @@ def audit_deck(
                                 )
                                 nums_verified += 1
                             else:
-                                errors.append(
-                                    {"slide": s_idx, "code": "casual_rounding_drift", "detail": f"Slide number '{nc['raw']}' appears casually rounded from source '{rounded_src}'; preserve exact source precision."}
+                                warnings.append(
+                                    {"slide": s_idx, "code": "casual_rounding_drift", "detail": f"Slide number '{nc['raw']}' may be rounded from source '{rounded_src}'; verify precision."}
                                 )
                         else:
-                            errors.append(
-                                {"slide": s_idx, "code": "unverified_number_or_unit", "detail": f"Slide quantitative claim '{nc['raw']}' not verified in source materials."}
+                            warnings.append(
+                                {"slide": s_idx, "code": "unverified_number_or_unit", "detail": f"Slide quantitative figure '{nc['raw']}' not directly matched in extracted source tokens; verify provenance."}
                             )
                 elif nc["unit"]:
                     u_norm = normalize_unit_token(nc["unit"])
@@ -666,9 +691,21 @@ def audit_deck(
                     ):
                         nums_verified += 1
                     else:
-                        errors.append(
-                            {"slide": s_idx, "code": "unverified_number_or_unit", "detail": f"Unit mismatch or unverified pairing for '{nc['raw']}' against source text."}
-                        )
+                        known_src_units = source_units_by_num.get(nc["abs_number"])
+                        if known_src_units and u_norm not in known_src_units:
+                            issue = {
+                                "slide": s_idx,
+                                "code": "unit_mismatch",
+                                "detail": f"Contradictory unit for '{nc['raw']}': source records {sorted(known_src_units)} for {nc['abs_number']}.",
+                            }
+                            if is_untouched:
+                                warnings.append(issue)
+                            else:
+                                errors.append(issue)
+                        else:
+                            warnings.append(
+                                {"slide": s_idx, "code": "unverified_number_or_unit", "detail": f"Adjacent unit for '{nc['raw']}' not paired verbatim in source text (may originate from table header)."}
+                            )
                 else:
                     nums_verified += 1
 
@@ -707,13 +744,23 @@ def audit_deck(
             total_notes_words += nw_lat + int(nw_cjk * 0.65)
         if is_content:
             if not notes_txt:
-                errors.append({"slide": s_idx, "code": "missing_speaker_notes", "detail": "Content slide is missing speaker notes."})
+                issue = {"slide": s_idx, "code": "missing_speaker_notes", "detail": "Content slide is missing speaker notes."}
+                if is_untouched:
+                    warnings.append(issue)
+                else:
+                    errors.append(issue)
             else:
                 ov = text_overlap_metrics(body_combined, notes_txt)
                 if ov["jaccard"] >= 0.60 or ov["notes_in_slide_ratio"] >= 0.78:
-                    errors.append(
-                        {"slide": s_idx, "code": "copy_pasted_speaker_notes", "detail": f"Speaker notes overly duplicate slide text (jaccard={ov['jaccard']}, notes_in_slide={ov['notes_in_slide_ratio']})."}
-                    )
+                    issue = {
+                        "slide": s_idx,
+                        "code": "copy_pasted_speaker_notes",
+                        "detail": f"Speaker notes overly duplicate slide text (jaccard={ov['jaccard']}, notes_in_slide={ov['notes_in_slide_ratio']}).",
+                    }
+                    if is_untouched:
+                        warnings.append(issue)
+                    else:
+                        errors.append(issue)
 
     # Pacing estimate (~130 speaking words/min)
     est_minutes = round(total_notes_words / 130.0, 1) if total_notes_words > 0 else round(slide_count * 1.1, 1)

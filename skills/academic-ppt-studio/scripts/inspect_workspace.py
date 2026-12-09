@@ -1266,40 +1266,37 @@ def main() -> int:
         }
         if recommended_mode == "edit" and starting_deck_out:
             diag = starting_deck_out.get("diagnostics") or {}
-            starter_ops: List[Dict[str, Any]] = []
+            suggested_hints: List[Dict[str, Any]] = []
+            for item in diag.get("phantom_citations", []):
+                suggested_hints.append({"slide": item["slide"], "issue": "phantom_citation", "detail": item["citation"]})
+            for item in diag.get("casual_rounding_drift", []):
+                suggested_hints.append({"slide": item["slide"], "issue": "casual_rounding_drift", "detail": f"{item['slide_value']} vs source {item['source_value']}"})
+            for item in diag.get("numeric_or_unit_drift", []):
+                suggested_hints.append({"slide": item["slide"], "issue": item["reason"], "detail": item["slide_value"]})
             for item in diag.get("leftover_placeholders", []):
-                starter_ops.append(
-                    {"op": "fix_layout_defects", "slide": item["slide"], "remove_empty_placeholders": True, "reason": "Remove leftover placeholder prompt"}
-                )
+                suggested_hints.append({"slide": item["slide"], "issue": "leftover_placeholder", "suggested_op": "fix_layout_defects"})
             for item in diag.get("image_aspect_distorted", []):
-                starter_ops.append(
-                    {"op": "fix_layout_defects", "slide": item["slide"], "fix_distorted_images": True, "clamp_bounds": True, "reason": "Restore natural image aspect ratio"}
-                )
+                suggested_hints.append({"slide": item["slide"], "issue": "image_aspect_distorted", "suggested_op": "fix_layout_defects"})
             for sn in diag.get("missing_notes_slides", []):
-                starter_ops.append(
-                    {
-                        "op": "update_notes",
-                        "slide": sn,
-                        "speaker_notes": {"opening_transition": "TODO transition", "talking_points": ["TODO talking point"], "conditions_and_qa": ["TODO condition/Q&A"]},
-                        "reason": f"Add missing structured speaker notes on Slide {sn}",
-                    }
-                )
+                suggested_hints.append({"slide": sn, "issue": "missing_notes", "suggested_op": "update_notes"})
             for item in diag.get("copy_pasted_notes_slides", []):
-                starter_ops.append(
-                    {
-                        "op": "update_notes",
-                        "slide": item["slide"],
-                        "speaker_notes": {"opening_transition": "TODO transition", "talking_points": ["TODO non-redundant talking point"], "conditions_and_qa": ["TODO Q&A"]},
-                        "reason": f"Replace copy-pasted speaker notes on Slide {item['slide']}",
-                    }
-                )
-            draft["edit_operations"] = starter_ops
+                suggested_hints.append({"slide": item["slide"], "issue": "copy_pasted_notes", "suggested_op": "update_notes"})
+            # Keep edit_operations empty & clean (no literal 'TODO' stubs that could leak into slides/notes!)
+            draft["edit_operations"] = []
+            draft["_suggested_repairs_hint"] = suggested_hints
             draft["slides"] = [
                 {
                     "slide_number": s["slide_number"],
                     "narrative_role": "title" if s["slide_number"] == 1 else "content",
                     "title": s["title"] or f"Slide {s['slide_number']}",
-                    "evidence": [] if s["slide_number"] == 1 else [{"label": "TODO_SOURCE", "section": "TODO", "attribution": "this_paper"}],
+                    "evidence": (
+                        []
+                        if s["slide_number"] == 1
+                        else (
+                            [{"label": c, "section": "Starting deck baseline", "attribution": "preserved_from_starting_deck"} for c in (s.get("citations") or [])[:3]]
+                            or [{"label": "Starting Deck Baseline", "section": "Preserved from starting deck", "attribution": "preserved_from_starting_deck"}]
+                        )
+                    ),
                 }
                 for s in starting_deck_out.get("slides", [])
             ]

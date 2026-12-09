@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import unicodedata
+import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -183,12 +184,83 @@ def sha256_file(path: str | Path) -> str:
     return h.hexdigest()
 
 
-def fingerprint_pptx_parts(pptx_path: str | Path) -> Dict[str, Any]:
-    """Compute deterministic SHA-256 hashes of OOXML parts inside a .pptx archive.
+def canonicalize_xml_bytes(xml_bytes: bytes) -> bytes:
+    """Canonicalize OOXML XML so benign lxml/PowerPoint re-serialization never breaks hash parity."""
+    try:
+        return ET.canonicalize(xml_bytes.decode("utf-8", errors="replace"), strip_text=True).encode("utf-8")
+    except Exception:
+        try:
+            from lxml import etree  # type: ignore
 
-    Separates masters, layouts, themes, slides, notes, and charts so surgical edits
-    can prove master/theme/untouched-slide integrity mathematically.
-    """
+            root = etree.fromstring(xml_bytes)
+            return etree.tostring(root, method="c14n")
+        except Exception:
+            return xml_bytes
+
+
+def extract_master_theme_semantics(zf: zipfile.ZipFile) -> Dict[str, Any]:
+    """Extract semantic master/layout/theme invariants resilient to benign rId/extLst re-serialization."""
+    ns_a = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    ns_p = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
+    masters = sorted(n for n in zf.namelist() if re.match(r"^ppt/slideMasters/slideMaster\d+\.xml$", n))
+    layouts = sorted(n for n in zf.namelist() if re.match(r"^ppt/slideLayouts/slideLayout\d+\.xml$", n))
+    themes = sorted(n for n in zf.namelist() if re.match(r"^ppt/theme/theme\d+\.xml$", n))
+
+    layout_names: List[str] = []
+    for l_part in layouts:
+        try:
+            root = ET.fromstring(zf.read(l_part))
+            c_sld = root.find("p:cSld", ns_p)
+            nm = (c_sld.attrib.get("name") or "").strip() if c_sld is not None else ""
+            layout_names.append(nm or l_part)
+        except Exception:
+            layout_names.append(l_part)
+
+    theme_colors: Dict[str, Dict[str, str]] = {}
+    theme_fonts: Dict[str, Dict[str, str]] = {}
+    for t_part in themes:
+        cs: Dict[str, str] = {}
+        fs: Dict[str, str] = {}
+        try:
+            root = ET.fromstring(zf.read(t_part))
+            clr_scheme = root.find(".//a:clrScheme", ns_a)
+            if clr_scheme is not None:
+                for child in clr_scheme:
+                    tag = child.tag.split("}")[-1]
+                    srgb = child.find("a:srgbClr", ns_a)
+                    sys_clr = child.find("a:sysClr", ns_a)
+                    if srgb is not None and srgb.attrib.get("val"):
+                        cs[tag] = "#" + srgb.attrib["val"].upper()
+                    elif sys_clr is not None and sys_clr.attrib.get("lastClr"):
+                        cs[tag] = "#" + sys_clr.attrib["lastClr"].upper()
+            font_scheme = root.find(".//a:fontScheme", ns_a)
+            if font_scheme is not None:
+                for kind_tag, prefix in (("a:majorFont", "major"), ("a:minorFont", "minor")):
+                    el = font_scheme.find(kind_tag, ns_a)
+                    if el is not None:
+                        lat = el.find("a:latin", ns_a)
+                        ea = el.find("a:ea", ns_a)
+                        if lat is not None and lat.attrib.get("typeface"):
+                            fs[f"{prefix}_latin"] = lat.attrib["typeface"]
+                        if ea is not None and ea.attrib.get("typeface"):
+                            fs[f"{prefix}_ea"] = ea.attrib["typeface"]
+        except Exception:
+            pass
+        theme_colors[t_part] = cs
+        theme_fonts[t_part] = fs
+
+    return {
+        "master_count": len(masters),
+        "layout_count": len(layouts),
+        "layout_names": sorted(layout_names),
+        "theme_count": len(themes),
+        "theme_color_schemes": theme_colors,
+        "theme_font_schemes": theme_fonts,
+    }
+
+
+def fingerprint_pptx_parts(pptx_path: str | Path) -> Dict[str, Any]:
+    """Compute canonicalized XML SHA-256 hashes & semantic invariants of OOXML parts inside a .pptx archive."""
     p = Path(pptx_path)
     out: Dict[str, Any] = {
         "file_sha256": None,
@@ -198,6 +270,7 @@ def fingerprint_pptx_parts(pptx_path: str | Path) -> Dict[str, Any]:
         "slides": {},
         "notes": {},
         "charts": {},
+        "semantics": {},
         "valid_zip": False,
     }
     if not p.exists():
@@ -206,10 +279,15 @@ def fingerprint_pptx_parts(pptx_path: str | Path) -> Dict[str, Any]:
     try:
         with zipfile.ZipFile(p, "r") as zf:
             out["valid_zip"] = True
+            out["semantics"] = extract_master_theme_semantics(zf)
             for name in sorted(zf.namelist()):
                 if not name.endswith(".xml"):
                     continue
-                digest = sha256_bytes(zf.read(name))
+                raw_bytes = zf.read(name)
+                if re.match(r"^ppt/(?:slideMasters/slideMaster|slideLayouts/slideLayout|theme/theme)\d+\.xml$", name):
+                    digest = sha256_bytes(canonicalize_xml_bytes(raw_bytes))
+                else:
+                    digest = sha256_bytes(raw_bytes)
                 if re.match(r"^ppt/slideMasters/slideMaster\d+\.xml$", name):
                     out["masters"][name] = digest
                 elif re.match(r"^ppt/slideLayouts/slideLayout\d+\.xml$", name):

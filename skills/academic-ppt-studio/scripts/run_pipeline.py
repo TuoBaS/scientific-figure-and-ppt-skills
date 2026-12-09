@@ -455,7 +455,39 @@ def main() -> int:
         audit_args.extend(["--max-slides", str(int(max_s))])
     if dur_m is not None:
         audit_args.extend(["--duration-minutes", str(float(dur_m))])
+    # Auto-load work_dir/extra_contract_fields.json if present (merged with optional CLI --extra-result-fields)
+    auto_extra_path = work_dir / "extra_contract_fields.json"
+    merged_extra: Dict[str, Any] = {}
+    if auto_extra_path.exists():
+        try:
+            d_auto = load_json(auto_extra_path)
+            if isinstance(d_auto, dict):
+                merged_extra.update(d_auto)
+        except Exception:
+            pass
     if args.extra_result_fields:
+        p_cli = Path(args.extra_result_fields)
+        if p_cli.exists() and p_cli.is_file():
+            try:
+                d_cli = load_json(p_cli)
+                if isinstance(d_cli, dict):
+                    merged_extra.update(d_cli)
+            except Exception:
+                pass
+        else:
+            import json as _json
+
+            try:
+                d_cli = _json.loads(args.extra_result_fields)
+                if isinstance(d_cli, dict):
+                    merged_extra.update(d_cli)
+            except Exception:
+                pass
+    if merged_extra:
+        merged_extra_path = work_dir / "_merged_extra_result_fields.json"
+        save_json(merged_extra_path, merged_extra)
+        audit_args.extend(["--extra-result-fields", str(merged_extra_path)])
+    elif args.extra_result_fields:
         audit_args.extend(["--extra-result-fields", str(args.extra_result_fields)])
     for u in args.uncertainty:
         audit_args.extend(["--uncertainty", str(u)])

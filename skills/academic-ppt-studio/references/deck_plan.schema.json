@@ -94,7 +94,7 @@
         },
         "attribution": {
           "type": "string",
-          "enum": ["this_paper", "prior_work", "adapted_from_prior_work"],
+          "enum": ["this_paper", "prior_work", "adapted_from_prior_work", "preserved_from_starting_deck"],
           "default": "this_paper"
         }
       }

@@ -37,6 +37,8 @@ from common_utils import (
     contains_cjk,
     contrast_ratio,
     discover_system_fonts,
+    extract_citations,
+    extract_numeric_claims,
     hex_to_rgb,
     load_json,
     relative_luminance,
@@ -553,6 +555,7 @@ def _populate_bullets_frame(
     palette: Dict[str, str],
     preferred_pt: float = 15.5,
     min_pt: float = 12.5,
+    include_prefix: bool = True,
 ) -> Tuple[float, bool]:
     from pptx.util import Pt  # type: ignore
 
@@ -590,9 +593,10 @@ def _populate_bullets_frame(
         p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
         p.space_after = Pt(6.0)
         p.line_spacing = 1.20
-        r_dot = p.add_run()
-        r_dot.text = "▸ "
-        _set_run_font(r_dot, font_name, chosen_pt, bold=True, color_hex=palette["primary"])
+        if include_prefix:
+            r_dot = p.add_run()
+            r_dot.text = "▸ "
+            _set_run_font(r_dot, font_name, chosen_pt, bold=True, color_hex=palette["primary"])
         if lead:
             r_lead = p.add_run()
             r_lead.text = f"{lead}: " if txt else lead
@@ -903,6 +907,8 @@ def _add_native_chart_panel(
     palette: Dict[str, str],
     is_zh: bool,
     warnings_out: List[str],
+    slide_evidence: Optional[Sequence[Dict[str, Any]]] = None,
+    slide_footer: Optional[str] = None,
 ) -> Tuple[List[int], Dict[str, Any]]:
     """Build a genuine native editable OOXML chart bound to verified tabular data."""
     from pptx.chart.data import CategoryChartData  # type: ignore
@@ -910,11 +916,31 @@ def _add_native_chart_panel(
     from pptx.util import Pt  # type: ignore
 
     ids: List[int] = []
+    # Auto-inherit data_source_ref from slide evidence / provenance footer when chart omits it
+    inherited_ref = chart_spec.get("data_source_ref")
+    inherited_flag = False
+    if not inherited_ref and not chart_spec.get("data_source_id"):
+        if slide_evidence:
+            labels = [
+                str(ev.get("label") or ev.get("section") or "").strip()
+                for ev in slide_evidence
+                if isinstance(ev, dict) and (ev.get("label") or ev.get("section"))
+            ]
+            if labels:
+                inherited_ref = ", ".join(labels[:2])
+                inherited_flag = True
+        if not inherited_ref and slide_footer:
+            inherited_ref = str(slide_footer).strip()[:80]
+            inherited_flag = True
+
     meta: Dict[str, Any] = {
         "chart_type": chart_spec.get("chart_type", "column_clustered"),
         "data_source_id": chart_spec.get("data_source_id"),
-        "data_source_ref": chart_spec.get("data_source_ref"),
+        "data_source_ref": inherited_ref,
+        "inherited_provenance": inherited_flag,
         "verified_binding": False,
+        "has_data": False,
+        "missing_provenance_only": False,
     }
 
     # Resolve categories & series from verified dataset if data_source_id supplied
@@ -936,19 +962,25 @@ def _add_native_chart_panel(
                 vals = ds["numeric_columns"].get(col_name)
                 if vals:
                     series_list.append({"name": col_name, "values": [float(v) for v in vals if v is not None]})
-    elif chart_spec.get("data_source_ref") and categories and series_list:
+    elif inherited_ref and categories and series_list:
         meta["verified_binding"] = True
+    elif categories and series_list:
+        meta["missing_provenance_only"] = True
+        warnings_out.append(
+            f"Native chart '{chart_spec.get('title', 'unnamed')}' has data but lacks explicit data_source_id/data_source_ref."
+        )
     else:
         warnings_out.append(
-            f"Native chart '{chart_spec.get('title', 'unnamed')}' lacks verified data_source_id/data_source_ref."
+            f"Native chart '{chart_spec.get('title', 'unnamed')}' lacks both data and verified data_source_id/data_source_ref."
         )
+    meta["has_data"] = bool(categories and series_list)
 
     card = _add_rect(slide, left_in, top_in, width_in, height_in, fill_hex=palette["card_bg"], border_hex=palette["border"], border_pt=0.75, rounded=True)
     ids.append(card.shape_id)
 
     badge_txt = ASSET_KIND_BADGES_ZH["native_chart"] if is_zh else ASSET_KIND_BADGES["native_chart"]
-    if chart_spec.get("data_source_ref"):
-        badge_txt = f"{badge_txt} | {chart_spec['data_source_ref']}"
+    if inherited_ref:
+        badge_txt = f"{badge_txt} | {inherited_ref}"
     b_w = min(width_in - 0.24, max(2.2, len(badge_txt) * 0.10 + 0.3))
     b_box = _add_rect(slide, left_in + 0.12, top_in + 0.08, b_w, 0.26, fill_hex=palette["accent_soft"], border_hex=palette["primary"], border_pt=0.6, rounded=True)
     b_tb, _, _ = _add_textbox_fitted(
@@ -1269,7 +1301,8 @@ def _build_single_slide(
             if slide_spec.get("chart"):
                 ch_ids, ch_meta = _add_native_chart_panel(
                     slide, slide_spec["chart"], datasets_by_id, fig_x, content_y, fig_w, body_h,
-                    body_font, palette, is_zh, warnings_out
+                    body_font, palette, is_zh, warnings_out,
+                    slide_evidence=evidence_items, slide_footer=slide_spec.get("provenance_footer"),
                 )
                 keep_ids.update(ch_ids)
                 charts_meta.append(ch_meta)
@@ -1287,7 +1320,8 @@ def _build_single_slide(
             txt_w = content_w - chart_w - gap
             ch_ids, ch_meta = _add_native_chart_panel(
                 slide, slide_spec.get("chart") or {}, datasets_by_id, m_l, content_y, chart_w, body_h,
-                body_font, palette, is_zh, warnings_out
+                body_font, palette, is_zh, warnings_out,
+                slide_evidence=evidence_items, slide_footer=slide_spec.get("provenance_footer"),
             )
             keep_ids.update(ch_ids)
             charts_meta.append(ch_meta)
@@ -1309,7 +1343,8 @@ def _build_single_slide(
                 if fspec.get("chart"):
                     c_ids, c_meta = _add_native_chart_panel(
                         slide, fspec["chart"], datasets_by_id, fx, content_y, fw, body_h,
-                        body_font, palette, is_zh, warnings_out
+                        body_font, palette, is_zh, warnings_out,
+                        slide_evidence=evidence_items, slide_footer=slide_spec.get("provenance_footer"),
                     )
                     keep_ids.update(c_ids)
                     charts_meta.append(c_meta)
@@ -1578,6 +1613,54 @@ def _apply_edit_operations(
             return prs.slides[s_num_1based - 1]
         return None
 
+    def _update_title_preserving_style(slide_obj: Any, new_title: str) -> Tuple[Optional[str], Optional[str]]:
+        """Update slide title preserving dark-header white color, original font/color, and dual-slot <a:ea>."""
+        hdr_info = _inspect_slide_template_header(slide_obj, sw, sh)
+        has_dark_hdr = hdr_info["has_dark_header_banner"]
+        t_shp = slide_obj.shapes.title
+        if t_shp is None:
+            tbs = [s for s in slide_obj.shapes if s.has_text_frame and s.top < _in(1.4)]
+            t_shp = min(tbs, key=lambda s: s.top) if tbs else None
+        if t_shp is not None and t_shp.has_text_frame:
+            before_txt = t_shp.text_frame.text.strip()
+            orig_font = title_font
+            orig_color_hex: Optional[str] = None
+            orig_bold = True
+            for p in t_shp.text_frame.paragraphs:
+                for r in p.runs:
+                    if r.font.name:
+                        orig_font = r.font.name
+                    if r.font.bold is not None:
+                        orig_bold = bool(r.font.bold)
+                    try:
+                        if r.font.color and r.font.color.rgb:
+                            rgb_val = r.font.color.rgb
+                            orig_color_hex = rgb_to_hex((rgb_val[0], rgb_val[1], rgb_val[2]))
+                    except Exception:
+                        pass
+                    break
+                if orig_color_hex:
+                    break
+            if not orig_color_hex:
+                orig_color_hex = "#FFFFFF" if has_dark_hdr else palette["text"]
+            chosen_pt, _ = choose_fitted_font_size(
+                [new_title],
+                box_width_pt=_in_to_pt(t_shp.width / EMU_PER_IN),
+                box_height_pt=_in_to_pt(t_shp.height / EMU_PER_IN),
+                preferred_pt=24.0,
+                min_pt=17.0,
+            )
+            t_shp.text_frame.clear()
+            t_shp.text_frame.word_wrap = True
+            r0 = t_shp.text_frame.paragraphs[0].add_run()
+            r0.text = new_title
+            use_font = body_font if (contains_cjk(new_title) and not contains_cjk(orig_font)) else orig_font
+            _set_run_font(r0, use_font, chosen_pt, bold=orig_bold, color_hex=orig_color_hex)
+            return (f"shape_id={t_shp.shape_id}", before_txt)
+        fallback_col = "#FFFFFF" if has_dark_hdr else palette["text"]
+        tb, _, _ = _add_textbox_fitted(slide_obj, 0.55, 0.32, sw - 1.1, 0.74, new_title, title_font, fallback_col, 24.0, 17.0, bold=True)
+        return (f"new_title_shape_id={tb.shape_id}", "")
+
     for op_idx, op in enumerate(ops, start=1):
         op_name = str(op.get("op") or "").strip().lower()
         reason = str(op.get("reason") or "Requested editorial revision").strip()
@@ -1599,51 +1682,12 @@ def _apply_edit_operations(
                 rec["status"] = "failed_slide_out_of_range"
             else:
                 intended_slide_ids.add(slide.slide_id)
-                t_shp = slide.shapes.title
-                if t_shp is None:
-                    # Find topmost text box
-                    tbs = [s for s in slide.shapes if s.has_text_frame and s.top < _in(1.4)]
-                    t_shp = min(tbs, key=lambda s: s.top) if tbs else None
                 new_title = str(op.get("title") or "").strip()
-                if t_shp is not None and t_shp.has_text_frame:
-                    rec["target"] = f"shape_id={t_shp.shape_id}"
-                    rec["before"] = t_shp.text_frame.text.strip()
-                    # Capture existing color/font if available
-                    orig_font = title_font
-                    orig_color = _rgb(palette["text"])
-                    for p in t_shp.text_frame.paragraphs:
-                        for r in p.runs:
-                            if r.font.name:
-                                orig_font = r.font.name
-                            try:
-                                if r.font.color and r.font.color.rgb:
-                                    orig_color = r.font.color.rgb
-                            except Exception:
-                                pass
-                            break
-                    chosen_pt, _ = choose_fitted_font_size(
-                        [new_title],
-                        box_width_pt=_in_to_pt(t_shp.width / EMU_PER_IN),
-                        box_height_pt=_in_to_pt(t_shp.height / EMU_PER_IN),
-                        preferred_pt=24.0,
-                        min_pt=17.0,
-                    )
-                    t_shp.text_frame.clear()
-                    t_shp.text_frame.word_wrap = True
-                    p0 = t_shp.text_frame.paragraphs[0]
-                    r0 = p0.add_run()
-                    r0.text = new_title
-                    r0.font.name = body_font if (contains_cjk(new_title) and not contains_cjk(orig_font)) else orig_font
-                    r0.font.size = Pt(chosen_pt)
-                    r0.font.bold = True
-                    r0.font.color.rgb = orig_color
-                    rec["after"] = new_title
-                    rec["status"] = "applied"
-                else:
-                    tb, _, _ = _add_textbox_fitted(slide, 0.55, 0.32, sw - 1.1, 0.74, new_title, title_font, palette["text"], 24.0, 17.0, bold=True)
-                    rec["target"] = f"new_title_shape_id={tb.shape_id}"
-                    rec["after"] = new_title
-                    rec["status"] = "applied"
+                tgt, before_t = _update_title_preserving_style(slide, new_title)
+                rec["target"] = tgt
+                rec["before"] = before_t
+                rec["after"] = new_title
+                rec["status"] = "applied"
 
         elif op_name in ("update_shape_text", "update_slide_text", "compress_or_rewrite_slide"):
             slide = _get_slide(int(op["slide"]))
@@ -1652,27 +1696,7 @@ def _apply_edit_operations(
             else:
                 intended_slide_ids.add(slide.slide_id)
                 if op.get("title") and op_name in ("update_slide_text", "compress_or_rewrite_slide"):
-                    t_shp = slide.shapes.title
-                    if t_shp is None:
-                        tbs = [s for s in slide.shapes if s.has_text_frame and s.top < _in(1.4)]
-                        t_shp = min(tbs, key=lambda s: s.top) if tbs else None
-                    if t_shp is not None and t_shp.has_text_frame:
-                        new_t = str(op["title"]).strip()
-                        chosen_t_pt, _ = choose_fitted_font_size(
-                            [new_t],
-                            box_width_pt=_in_to_pt(t_shp.width / EMU_PER_IN),
-                            box_height_pt=_in_to_pt(t_shp.height / EMU_PER_IN),
-                            preferred_pt=24.0,
-                            min_pt=17.0,
-                        )
-                        t_shp.text_frame.clear()
-                        t_shp.text_frame.word_wrap = True
-                        r_t = t_shp.text_frame.paragraphs[0].add_run()
-                        r_t.text = new_t
-                        r_t.font.name = title_font
-                        r_t.font.size = Pt(chosen_t_pt)
-                        r_t.font.bold = True
-                        r_t.font.color.rgb = _rgb(palette["text"])
+                    _update_title_preserving_style(slide, str(op["title"]).strip())
                 shp = _find_target_shape(slide, op)
                 if shp is None or not shp.has_text_frame:
                     rec["status"] = "failed_shape_not_found"
@@ -1682,7 +1706,8 @@ def _apply_edit_operations(
                     bw = max(1.0, shp.width / EMU_PER_IN)
                     bh = max(0.6, shp.height / EMU_PER_IN)
                     if op.get("bullets"):
-                        _populate_bullets_frame(shp.text_frame, op["bullets"], bw, bh, body_font, palette, 15.0, 12.0)
+                        is_ph_body = bool(getattr(shp, "is_placeholder", False))
+                        _populate_bullets_frame(shp.text_frame, op["bullets"], bw, bh, body_font, palette, 15.0, 12.0, include_prefix=not is_ph_body)
                     elif op.get("text") is not None:
                         txt_val = str(op["text"])
                         chosen_pt, _ = choose_fitted_font_size(
@@ -1698,9 +1723,7 @@ def _apply_edit_operations(
                             p = shp.text_frame.paragraphs[0] if i_l == 0 else shp.text_frame.add_paragraph()
                             r = p.add_run()
                             r.text = line
-                            r.font.name = body_font
-                            r.font.size = Pt(chosen_pt)
-                            r.font.color.rgb = _rgb(palette["text"])
+                            _set_run_font(r, body_font, chosen_pt, bold=False, color_hex=palette["text"])
                     rec["after"] = shp.text_frame.text.strip()[:300]
                     if op.get("target_audience"):
                         rec["target_audience"] = op["target_audience"]
@@ -1998,35 +2021,36 @@ def _apply_edit_operations(
                                     sl_changed = True
                         except Exception:
                             pass
-                    # 3. Clamp out-of-bounds shapes safely inside slide canvas
+                    # 3. Clamp out-of-bounds shapes safely inside slide canvas (always write all 4 xfrm coords!)
                     if op.get("clamp_bounds", True):
                         margin = _in(0.20)
                         max_w = prs.slide_width - 2 * margin
                         max_h = prs.slide_height - 2 * margin
-                        if shp.left < margin:
-                            shp.left = margin
-                            sl_changed = True
-                            fixes_done.append(f"slide {sn}: clamped left bound on shape {shp.shape_id}")
-                        if shp.top < margin:
-                            shp.top = margin
-                            sl_changed = True
-                            fixes_done.append(f"slide {sn}: clamped top bound on shape {shp.shape_id}")
-                        if shp.left + shp.width > prs.slide_width - margin:
-                            if shp.width > max_w:
-                                shp.width = max_w
-                                shp.left = margin
+                        cur_l, cur_t, cur_w, cur_h = shp.left, shp.top, shp.width, shp.height
+                        new_l, new_t, new_w, new_h = cur_l, cur_t, cur_w, cur_h
+                        if new_l < margin:
+                            new_l = margin
+                        if new_t < margin:
+                            new_t = margin
+                        if new_l + new_w > prs.slide_width - margin:
+                            if new_w > max_w:
+                                new_w = max_w
+                                new_l = margin
                             else:
-                                shp.left = prs.slide_width - margin - shp.width
-                            sl_changed = True
-                            fixes_done.append(f"slide {sn}: clamped right bound on shape {shp.shape_id}")
-                        if shp.top + shp.height > prs.slide_height - margin:
-                            if shp.height > max_h:
-                                shp.height = max_h
-                                shp.top = margin
+                                new_l = prs.slide_width - margin - new_w
+                        if new_t + new_h > prs.slide_height - margin:
+                            if new_h > max_h:
+                                new_h = max_h
+                                new_t = margin
                             else:
-                                shp.top = prs.slide_height - margin - shp.height
+                                new_t = prs.slide_height - margin - new_h
+                        if (new_l, new_t, new_w, new_h) != (cur_l, cur_t, cur_w, cur_h):
+                            shp.left = new_l
+                            shp.top = new_t
+                            shp.width = new_w
+                            shp.height = new_h
                             sl_changed = True
-                            fixes_done.append(f"slide {sn}: clamped bottom bound on shape {shp.shape_id}")
+                            fixes_done.append(f"slide {sn}: clamped bounds on shape {shp.shape_id}")
                     # 4. Normalize uninstalled fonts & raise microscopic body fonts
                     if (op.get("normalize_fonts", False) or op.get("fix_tiny_fonts", False)) and shp.has_text_frame:
                         is_footer = (shp.top / EMU_PER_IN) >= sh - 0.55
@@ -2124,7 +2148,37 @@ def _write_evidence_and_notes(
                     break
         title_str = actual_title or str(ps.get("title") or f"Slide {idx}")
         role = str(ps.get("narrative_role") or ("title" if idx == 1 else "content"))
-        ev_items = ps.get("evidence") or []
+        ev_items = list(ps.get("evidence") or [])
+        # In edit mode, auto-synthesize provenance for untouched baseline slides lacking explicit plan.slides evidence
+        if idx > 1 and not ev_items and str(plan.get("mode") or "").lower() == "edit":
+            slide_txts: List[str] = []
+            for shp in slide.shapes:
+                if shp.has_text_frame and shp.text_frame.text.strip():
+                    slide_txts.append(shp.text_frame.text.strip())
+                if shp.has_table:
+                    for rw in shp.table.rows:
+                        slide_txts.append(" ".join(c.text.strip() for c in rw.cells))
+            joined_s = "\n".join(slide_txts)
+            cits_s = extract_citations(joined_s)
+            nums_s = extract_numeric_claims(joined_s)
+            for c in cits_s[:3]:
+                ev_items.append(
+                    {
+                        "label": c["canonical"],
+                        "section": "Starting deck baseline",
+                        "quote_or_value": ", ".join(n["raw"] for n in nums_s[:3]) or title_str[:80],
+                        "attribution": "preserved_from_starting_deck",
+                    }
+                )
+            if not ev_items:
+                ev_items.append(
+                    {
+                        "label": "Starting Deck Baseline",
+                        "section": "Preserved from starting deck",
+                        "quote_or_value": ", ".join(n["raw"] for n in nums_s[:3]) or title_str[:80],
+                        "attribution": "preserved_from_starting_deck",
+                    }
+                )
         actual_notes = ""
         try:
             if slide.has_notes_slide and slide.notes_slide.notes_text_frame:

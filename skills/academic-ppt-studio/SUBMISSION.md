@@ -36,13 +36,13 @@
   - **高规格学术视觉工艺**：自动检测高校/会议模板深色顶栏与边角 Logo 避让区（深色顶栏自动切白字居中，浅色顶栏自动渲染章节眉标 Eyebrow Tag + 双色细线分割）；支持 2–4 张顶部强调色边条 KPI 指标卡片（`kpis`）与底部 Takeaway 结论横幅；全量文本 run 写入显式 `<a:latin>` + `<a:ea>` 双槽位字体 XML，确保中英混排零乱码。
   - **`create` 模式**：严格继承模板尺寸、母版、主题色系与页脚/页码槽位，自动清除空占位符；支持 10 类原生可编辑学术版式（含绑定已核验 CSV 的原生可编辑 OOXML 图表 `chart_with_takeaways`、原生表格与流程图）；内置中英混排宽度估算、字号可读性下限保护与基于 `fc-list` 的度量兼容字体解析（仅扫描页面正文而非文件路径）。
   - **`edit` 模式**：支持 15 种原子级局部编辑操作，完全不修改未涉及页面及母版/主题 XML，并输出结构化 `change_records`、`intended_modified_slide_ids` 以及机读/Markdown 双格式**页级金标准（`page_gold_standard.json/.md`）**与页级证据映射（`evidence_map.json/.md`）。
-- **`scripts/version_diff.py`（多轮版本快照、逐页结构化 Diff 与安全回退）**：
-  - `snapshot` 保存不可变 `.pptx` 快照与 OOXML 部件 SHA-256 指纹，维护 `version_history.json` 并标记当前交付版 `delivery_version`。
+- **`scripts/version_diff.py`（多轮版本快照、规范化 XML 指纹与逐页 Diff/回退）**：
+  - `snapshot` 保存不可变 `.pptx` 快照，采用 **C14N 规范化 XML 哈希（`ET.canonicalize`）+ 语义母版/主题一致性校验**（`<a:clrScheme>`、`<a:fontScheme>`、母版数与版式名），避免 `python-pptx`/`lxml` 重序列化空白或命名空间导致的误报，维护 `version_history.json` 与 `delivery_version`。
   - `diff` 基于持久 `slide_id` 对齐前后版本，输出 `deck_diff.json/.md`，给出母版/主题/版式无损证明与零连带损伤检测（`collateral_damage == false`）。
   - `rollback` 字节级 SHA-256 校验恢复任意历史快照并保留完整审计轨迹。
 - **`scripts/render_and_audit.py`（隔离渲染、PDF 字体/图像一致性审计、硬阻断分级 12 项质检与零 `null` 契约装配）**：
-  - 使用独立临时 profile（`-env:UserInstallation=...`）调用无头 LibreOffice 导出 `.pdf` 并经 `pdftoppm`/PyMuPDF 渲染逐页 `.png` 预览，同时执行 **`render.pdf_audit`** 逐页校验导出 PDF 的嵌入字体清单与图像留存一致性（验证 PPTX 配图未在导出中丢失）；无渲染器时诚实标记 `renderer_unavailable` 与 `status: "partial"`。
-  - 严格区分**硬事实/结构阻断（`hard_blockers`）**与**模板/版式建议（`warnings`）**，并内置科学等价单位标准化（如 `ug/mL == μg/mL`、`degC == °C`、`percent == %`）与显式近似表述识别（如 `~95%`）：绝不因模板自带 8pt 页脚/页码或等价单位写法误将 `status` 降级为 `partial`；同时内置全量 `output_contract` 语义别名映射、`--extra-result-fields` 合并与 `[CONTRACT_GAP]` 缺口告警，确保所有契约必填键零 `null`。
+  - 使用独立临时 profile（`-env:UserInstallation=...`）调用无头 LibreOffice 导出 `.pdf` 并经 `pdftoppm`/PyMuPDF 渲染逐页 `.png` 预览，同时执行 **`render.pdf_audit`** 逐页校验导出 PDF 的嵌入字体清单与图像留存一致性；无渲染器时诚实标记 `renderer_unavailable` 与 `status: "partial"`。
+  - 严格区分**硬事实/结构阻断（`hard_blockers`）**与**温和建议（`warnings`）**：仅对真正矛盾的物理单位（`unit_mismatch`）、幻觉图表编号、词边界未填占位符（`TODO`/`TBD`/`Click to add text`，不误伤 `ectodomain` 等词）、母版损坏或连带误改执行硬阻断；编辑模式下自动保护未触及基准页不被连坐报错；内置全量 `output_contract` 语义别名映射、自动合并 `/app/work/extra_contract_fields.json` 与 `[CONTRACT_GAP]` 缺口告警，确保所有契约必填键零 `null`。
 - **`scripts/run_pipeline.py`（Path A 声明式 + Path B `--audit-existing` 定制 `python-pptx` 双路径编排）与 `scripts/self_check.py`**：既支持标准声明式一键编排，也提供 Path B 逃生通道（直接对定制 `python-pptx` 成品执行快照/Diff、自动提取页级金标准与证据映射、渲染审计与零 `null` 契约装配），配套可复用独立自检脚本与 `references/page_gold_standard_template.md`。
 
 ### 2. 输入、输出与适用边界
