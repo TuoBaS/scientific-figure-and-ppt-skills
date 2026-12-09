@@ -82,6 +82,28 @@ def _wrap_tick_label(txt: str, max_chars: int = 16) -> str:
     return "\n".join(textwrap.wrap(s, width=max_chars, break_long_words=False))
 
 
+def _apply_cat_xticks(ax: Any, positions: Any, raw_labels: List[str], explicit_rot: Optional[float] = None) -> None:
+    """Set categorical x-ticks with automatic 30-degree right-aligned rotation for long/many labels."""
+    clean_lbls = [str(x) for x in raw_labels]
+    max_line = max((max((len(ln) for ln in s.splitlines()), default=0) for s in clean_lbls), default=0)
+    if explicit_rot is not None:
+        rot = float(explicit_rot)
+    elif len(clean_lbls) >= 5 or max_line >= 12:
+        rot = 30.0
+    else:
+        rot = 0.0
+
+    disp = [
+        _wrap_tick_label(s, 22 if rot > 0 else 16)
+        for s in clean_lbls
+    ]
+    ax.set_xticks(positions)
+    if rot > 0:
+        ax.set_xticklabels(disp, rotation=rot, ha="right", rotation_mode="anchor")
+    else:
+        ax.set_xticklabels(disp, rotation=0)
+
+
 def _resolve_palette(presets_doc: Dict[str, Any], preset: Dict[str, Any], spec: Dict[str, Any]) -> List[str]:
     pal_name = spec.get("palette") or preset.get("palette") or "okabe_ito"
     if isinstance(pal_name, list) and pal_name:
@@ -176,40 +198,77 @@ def _write_reproduce_script(
     input_dir: Path,
     output_dir: Path,
     source_hashes: Dict[str, str],
+    export_meta: Optional[Dict[str, Any]] = None,
 ) -> None:
     hash_lines = "\n".join(f"#   {k}: sha256={v}" for k, v in sorted(source_hashes.items()))
+    exp_str = json.dumps(export_meta or {}, ensure_ascii=False)
+    hashes_json = json.dumps(source_hashes, ensure_ascii=False, indent=2)
     code = f'''#!/usr/bin/env python3
-"""Standalone reproducible figure generation script.
+"""Standalone portable reproducible figure generation script.
 
 Authoritative source file digests verified at generation time:
 {hash_lines or "#   (none)"}
+Export configuration: {exp_str}
 """
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SKILL_SCRIPTS = Path(r"{Path(__file__).resolve().parent}")
-if str(SKILL_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SKILL_SCRIPTS))
+EXPECTED_SOURCE_HASHES = {hashes_json}
 
-from common_io import normalize_figure_spec
-from chart_engine import render_chart_figure
+
+def _resolve_skill_scripts() -> Path:
+    candidates = [
+        Path(os.environ["WEEKLY_SKILL_SCRIPTS"]) if os.environ.get("WEEKLY_SKILL_SCRIPTS") else None,
+        Path("/skills/weekly-skill/scripts"),
+        Path(r"{Path(__file__).resolve().parent}"),
+        HERE / "scripts",
+        HERE,
+    ]
+    for cand in candidates:
+        if cand is not None and (cand / "chart_engine.py").exists():
+            return cand
+    raise FileNotFoundError("Could not locate chart_engine.py; set WEEKLY_SKILL_SCRIPTS.")
+
+
+def _verify_source_digests(input_dir: Path) -> None:
+    for fname, expected in EXPECTED_SOURCE_HASHES.items():
+        for cand in (input_dir / fname, input_dir / "materials" / fname, input_dir / "data" / fname):
+            if cand.exists():
+                actual = hashlib.sha256(cand.read_bytes()).hexdigest()
+                status = "OK" if actual == expected else f"CHANGED(actual={{actual[:12]}})"
+                print(f"[DIGEST] {{fname}}: {{status}}")
+                break
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Reproduce publication scientific figure deterministically.")
+    parser.add_argument("--input-dir", default=r"{str(input_dir.resolve())}", help="Directory containing source data files.")
+    parser.add_argument("--output-dir", default=str(HERE), help="Directory to write reproduced outputs.")
+    args = parser.parse_args()
+
+    skill_scripts = _resolve_skill_scripts()
+    if str(skill_scripts) not in sys.path:
+        sys.path.insert(0, str(skill_scripts))
+
+    from common_io import normalize_figure_spec
+    from chart_engine import render_chart_figure
+
+    in_dir = Path(args.input_dir)
+    out_dir = Path(args.output_dir)
+    _verify_source_digests(in_dir)
+
     spec_path = HERE / "{spec_filename}"
     raw_spec = json.loads(spec_path.read_text(encoding="utf-8"))
     spec = normalize_figure_spec(raw_spec)
-    res = render_chart_figure(
-        spec=spec,
-        input_dir=Path(r"{str(input_dir.resolve())}"),
-        output_dir=HERE,
-        work_dir=HERE,
-    )
+    res = render_chart_figure(spec=spec, input_dir=in_dir, output_dir=out_dir, work_dir=out_dir)
     print(json.dumps(res["exports"], ensure_ascii=False, indent=2))
     return 0
 
@@ -467,7 +526,10 @@ def render_chart_figure(
             })
         _render_chart_stdlib_svg(spec, panel_records, colors, font_info["font_stack"], svg_path)
         conv = convert_svg_to_pdf_and_png(svg_path, pdf_path=pdf_path, png_path=png_path, dpi=spec["export"]["dpi"])
-        _write_reproduce_script(repro_path, spec_copy_name, input_dir, output_dir, source_hashes)
+        _write_reproduce_script(
+            repro_path, spec_copy_name, input_dir, output_dir, source_hashes,
+            export_meta={"journal": journal_name, "dpi": int(spec["export"]["dpi"]), "formats": spec["export"]["formats"]},
+        )
         mapping_doc = {
             "mode": "chart",
             "backend": "stdlib_svg_fallback",
@@ -734,8 +796,7 @@ def render_chart_figure(
                             )
 
             if not is_x_num and x_cat_index:
-                ax.set_xticks(list(x_cat_index.values()))
-                ax.set_xticklabels([_wrap_tick_label(k) for k in x_cat_index.keys()], rotation=p.get("x_tick_rotation", 0))
+                _apply_cat_xticks(ax, list(x_cat_index.values()), list(x_cat_index.keys()), p.get("x_tick_rotation"))
 
             if p.get("direct_labels") and direct_label_ends:
                 xlo_d, xhi_d = ax.get_xlim()
@@ -806,11 +867,10 @@ def render_chart_figure(
                                      [c for c in [x_col, y_col, yerr_col] if c], ent["row_indices"], ent["raw_values"])
 
                 x_labels_disp = [
-                    f"{_wrap_tick_label(cat)}\n(n={ent_map[cat]['n']})" if (p.get("show_n") and cat in ent_map and ent_map[cat]["n"] > 1) else _wrap_tick_label(cat)
+                    f"{cat}\n(n={ent_map[cat]['n']})" if (p.get("show_n") and cat in ent_map and ent_map[cat]["n"] > 1) else str(cat)
                     for cat in cat_order
                 ]
-                ax.set_xticks(xs)
-                ax.set_xticklabels(x_labels_disp, rotation=p.get("x_tick_rotation", 0))
+                _apply_cat_xticks(ax, xs, x_labels_disp, p.get("x_tick_rotation"))
                 if not p.get("ylim"):
                     y_min_d = min([e["y"] for e in entries] + [0.0])
                     ax.set_ylim(0.0 if y_min_d >= 0 else y_min_d * 1.15, max(y_top * 1.18, 1e-6))
@@ -889,8 +949,7 @@ def render_chart_figure(
                                          [c for c in [x_col, sy_col, group_col, yerr_col] if c],
                                          ent["row_indices"], ent["raw_values"])
 
-                ax.set_xticks(xs)
-                ax.set_xticklabels([_wrap_tick_label(c) for c in cat_order], rotation=p.get("x_tick_rotation", 0))
+                _apply_cat_xticks(ax, xs, cat_order, p.get("x_tick_rotation"))
                 if not p.get("ylim"):
                     ax.set_ylim(0.0, max(y_top * 1.24, 1e-6))
                 draw_significance_brackets(cat_pos_map, y_top, item_tops=item_tops)
@@ -947,17 +1006,19 @@ def render_chart_figure(
                     if ctype == "parity" and not p.get("xlim") and not p.get("ylim"):
                         ax.set_xlim(lo - pad, hi + pad)
                         ax.set_ylim(lo - pad, hi + pad)
-                if p.get("show_regression") or ctype == "parity":
+                want_reg = bool(p.get("show_regression") or p.get("regression_line"))
+                if want_reg or ctype == "parity":
                     ols = compute_ols(all_x, all_y)
                     if ols:
                         x_line = np.linspace(min(all_x), max(all_x), 100)
                         y_line = ols["slope"] * x_line + ols["intercept"]
-                        if p.get("show_regression"):
-                            ax.plot(x_line, y_line, "-", color="#111827", linewidth=1.35, zorder=4)
+                        if want_reg:
+                            ax.plot(x_line, y_line, "--", color="#1E293B", linewidth=1.35, label="OLS fit", zorder=4)
+                            auxiliary_legend_labels.append("OLS fit")
                         if ctype == "parity":
                             stat_txt = f"$R^2$ = {ols['r2']:.3f}\nRMSE = {ols['parity_rmse']:.3g}\nMAE = {ols['parity_mae']:.3g}\nn = {ols['n']}"
                         else:
-                            stat_txt = f"y = {ols['slope']:.3g}x {ols['intercept']:+.3g}\n$R^2$ = {ols['r2']:.3f}\nRMSE = {ols['fit_rmse']:.3g}, n = {ols['n']}"
+                            stat_txt = f"y = {ols['slope']:.3g}x {ols['intercept']:+.3g}\nr = {ols['r']:.3f}, $R^2$ = {ols['r2']:.3f}\nn = {ols['n']}"
                         ax.text(
                             0.04, 0.96, stat_txt, transform=ax.transAxes, ha="left", va="top",
                             fontsize=preset["annotation_size"],
@@ -1023,9 +1084,8 @@ def render_chart_figure(
                         ax.scatter(jx, rv, s=16, facecolor="#FFFFFF", edgecolor="#111827", linewidth=0.75, alpha=0.85, zorder=5)
                 register_element(eid, p["panel_id"], y_col, 0, cat, st["median"], st["iqr"], "IQR", st["n"], tbl, [x_col, y_col], rids, vals)
 
-            ax.set_xticks(positions)
-            x_disp = [f"{_wrap_tick_label(c)}\n(n={len(grouped[c])})" if p.get("show_n", True) else _wrap_tick_label(c) for c in cat_order]
-            ax.set_xticklabels(x_disp, rotation=p.get("x_tick_rotation", 0))
+            x_disp = [f"{c}\n(n={len(grouped[c])})" if p.get("show_n", True) else str(c) for c in cat_order]
+            _apply_cat_xticks(ax, positions, x_disp, p.get("x_tick_rotation"))
             draw_significance_brackets(cat_pos_map, y_top)
 
         # ---- 5. HEATMAP ----
@@ -1511,8 +1571,7 @@ def render_chart_figure(
                     register_element(f"el_p{p_idx}_s{s_idx}_i{ei}", p["panel_id"], s_name, s_idx, ent["x"], ent["y"], None, "", ent["n"], tbl, [x_col, sy_col], ent["row_indices"], ent["raw_values"])
             if not is_x_num and series_a:
                 first_ents = _aggregate_series(series_a[0][1], x_col, series_a[0][2], None, agg, False)
-                ax.set_xticks(list(range(len(first_ents))))
-                ax.set_xticklabels([_wrap_tick_label(str(e["x"])) for e in first_ents], rotation=p.get("x_tick_rotation", 0))
+                _apply_cat_xticks(ax, list(range(len(first_ents))), [str(e["x"]) for e in first_ents], p.get("x_tick_rotation"))
 
         else:
             raise ValueError(f"Unsupported chart_type: '{ctype}'")
@@ -1671,7 +1730,10 @@ def render_chart_figure(
 
     plt.close(fig)
 
-    _write_reproduce_script(repro_path, spec_copy_name, input_dir, output_dir, source_hashes)
+    _write_reproduce_script(
+        repro_path, spec_copy_name, input_dir, output_dir, source_hashes,
+        export_meta={"journal": journal_name, "dpi": dpi, "formats": spec["export"]["formats"]},
+    )
     exports_out["reproduce_script"] = str(repro_path)
     exports_out["spec_json"] = str(output_dir / spec_copy_name)
 

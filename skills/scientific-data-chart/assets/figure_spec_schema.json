@@ -106,6 +106,7 @@
           "show_points": { "type": "boolean", "default": false },
           "show_values": { "type": "boolean", "default": false },
           "show_regression": { "type": "boolean", "default": false },
+          "regression_line": { "type": "boolean", "default": false },
           "show_parity": { "type": "boolean", "default": false },
           "show_n": { "type": "boolean", "default": false },
           "x_label": { "type": "string" },

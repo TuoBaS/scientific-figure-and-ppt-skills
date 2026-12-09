@@ -1089,7 +1089,7 @@ def normalize_figure_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
                     "chart_type", "plot_type", "type", "data_file", "csv", "data", "sheet", "filters",
                     "x_col", "x", "category", "y_col", "y", "y_cols", "y2_col", "yerr_col", "err_col", "yerr",
                     "group_col", "hue", "hue_col", "series_col", "label_col", "aggregate", "error_type",
-                    "error_style", "show_points", "show_values", "show_regression", "show_parity", "show_n",
+                    "error_style", "show_points", "show_values", "show_regression", "regression_line", "show_parity", "show_n",
                     "x_label", "xlabel", "y_label", "ylabel", "y2_label", "colorbar_label", "x_unit", "y_unit",
                     "x_scale", "y_scale", "xlim", "ylim", "baseline_override_justification", "colormap", "cmap",
                     "legend_loc", "x_tick_rotation", "significance", "annotations", "reference_lines", "title",

@@ -235,40 +235,77 @@ def _write_diagram_reproduce_script(
     spec_filename: str,
     input_dir: Path,
     source_hashes: Dict[str, str],
+    export_meta: Optional[Dict[str, Any]] = None,
 ) -> None:
     hash_lines = "\n".join(f"#   {k}: sha256={v}" for k, v in sorted(source_hashes.items()))
+    exp_str = json.dumps(export_meta or {}, ensure_ascii=False)
+    hashes_json = json.dumps(source_hashes, ensure_ascii=False, indent=2)
     code = f'''#!/usr/bin/env python3
-"""Standalone reproducible scientific mechanism / schematic diagram script.
+"""Standalone portable reproducible scientific mechanism / schematic diagram script.
 
 Primary source file digests verified at generation time:
 {hash_lines or "#   (none)"}
+Export configuration: {exp_str}
 """
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SKILL_SCRIPTS = Path(r"{Path(__file__).resolve().parent}")
-if str(SKILL_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SKILL_SCRIPTS))
+EXPECTED_SOURCE_HASHES = {hashes_json}
 
-from common_io import normalize_figure_spec
-from diagram_engine import render_diagram_figure
+
+def _resolve_skill_scripts() -> Path:
+    candidates = [
+        Path(os.environ["WEEKLY_SKILL_SCRIPTS"]) if os.environ.get("WEEKLY_SKILL_SCRIPTS") else None,
+        Path("/skills/weekly-skill/scripts"),
+        Path(r"{Path(__file__).resolve().parent}"),
+        HERE / "scripts",
+        HERE,
+    ]
+    for cand in candidates:
+        if cand is not None and (cand / "diagram_engine.py").exists():
+            return cand
+    raise FileNotFoundError("Could not locate diagram_engine.py; set WEEKLY_SKILL_SCRIPTS.")
+
+
+def _verify_source_digests(input_dir: Path) -> None:
+    for fname, expected in EXPECTED_SOURCE_HASHES.items():
+        for cand in (input_dir / fname, input_dir / "materials" / fname, input_dir / "data" / fname):
+            if cand.exists():
+                actual = hashlib.sha256(cand.read_bytes()).hexdigest()
+                status = "OK" if actual == expected else f"CHANGED(actual={{actual[:12]}})"
+                print(f"[DIGEST] {{fname}}: {{status}}")
+                break
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Reproduce scientific mechanism/schematic diagram deterministically.")
+    parser.add_argument("--input-dir", default=r"{str(input_dir.resolve())}", help="Directory containing primary source files.")
+    parser.add_argument("--output-dir", default=str(HERE), help="Directory to write reproduced outputs.")
+    args = parser.parse_args()
+
+    skill_scripts = _resolve_skill_scripts()
+    if str(skill_scripts) not in sys.path:
+        sys.path.insert(0, str(skill_scripts))
+
+    from common_io import normalize_figure_spec
+    from diagram_engine import render_diagram_figure
+
+    in_dir = Path(args.input_dir)
+    out_dir = Path(args.output_dir)
+    _verify_source_digests(in_dir)
+
     spec_path = HERE / "{spec_filename}"
     raw_spec = json.loads(spec_path.read_text(encoding="utf-8"))
     spec = normalize_figure_spec(raw_spec)
-    res = render_diagram_figure(
-        spec=spec,
-        input_dir=Path(r"{str(input_dir.resolve())}"),
-        output_dir=HERE,
-        work_dir=HERE,
-    )
+    res = render_diagram_figure(spec=spec, input_dir=in_dir, output_dir=out_dir, work_dir=out_dir)
     print(json.dumps(res["exports"], ensure_ascii=False, indent=2))
     return 0
 
@@ -481,7 +518,10 @@ def render_diagram_figure(
     if not mpl_available:
         _render_diagram_stdlib_svg(spec, comps, nodes, raw_edges, node_styles, font_info["font_stack"], svg_path)
         conv = convert_svg_to_pdf_and_png(svg_path, pdf_path=pdf_path, png_path=png_path, dpi=spec["export"]["dpi"])
-        _write_diagram_reproduce_script(repro_path, spec_copy_name, input_dir, source_hashes)
+        _write_diagram_reproduce_script(
+        repro_path, spec_copy_name, input_dir, source_hashes,
+        export_meta={"journal": journal_name, "dpi": int(spec["export"]["dpi"]), "formats": spec["export"]["formats"]},
+    )
         mapping_doc = {
             "mode": "diagram",
             "backend": "stdlib_svg_fallback",
@@ -553,6 +593,20 @@ def render_diagram_figure(
                 facecolor="none", edgecolor=ec, linestyle="-", linewidth=0.85, alpha=0.7, zorder=1.1,
             )
             ax.add_patch(inner)
+            # Subtle phospholipid bilayer motif along top plasma-membrane boundary
+            y_top_m = by + bh + 0.22
+            y_bot_m = by + bh - 0.88
+            step_lip = 1.65
+            x_cur = bx + 2.4
+            xs_lip: List[float] = []
+            while x_cur <= bx + bw - 2.4:
+                xs_lip.append(x_cur)
+                x_cur += step_lip
+            if xs_lip:
+                for lx in xs_lip:
+                    ax.plot([lx, lx], [y_bot_m + 0.22, y_top_m - 0.22], color="#CBD5E1", linewidth=0.55, zorder=1.15)
+                ax.scatter(xs_lip, [y_top_m] * len(xs_lip), s=11, facecolor="#E2E8F0", edgecolor=ec, linewidth=0.55, zorder=1.2)
+                ax.scatter(xs_lip, [y_bot_m] * len(xs_lip), s=11, facecolor="#E2E8F0", edgecolor=ec, linewidth=0.55, zorder=1.2)
         # Header badge pill inside top-left (auto-flip to top-right if any vertical edge crosses top-left)
         hdr_x = bx + 1.6
         hdr_ha = "left"
@@ -573,8 +627,9 @@ def render_diagram_figure(
                     if bx <= x_cross <= left_span_x:
                         hdr_x, hdr_ha = bx + bw - 1.6, "right"
                         break
+        hdr_y = (by + bh - 2.2) if bstyle == "membrane" else (by + bh - 1.5)
         hdr = ax.text(
-            hdr_x, by + bh - 1.5, str(c["label"]), ha=hdr_ha, va="top",
+            hdr_x, hdr_y, str(c["label"]), ha=hdr_ha, va="top",
             fontsize=max(preset["axis_label_size"] - 0.5, 7.5), fontweight="bold", color="#1E293B",
             bbox=dict(boxstyle="round,pad=0.22", facecolor="#FFFFFF", edgecolor=ec, linewidth=0.8, alpha=0.94),
             zorder=4.0,
@@ -640,15 +695,28 @@ def render_diagram_figure(
             )
             b_el.set_gid(f"{e['id']}_badge")
         if e.get("label"):
+            lbl_str = str(e["label"])
             is_horiz = abs(y2 - y1) < 3.5
             gap_x = abs(x2 - x1)
-            ly_off = 2.8 if badge else (2.4 if (is_horiz and gap_x < 12.0) else 0.0)
-            lx_off = 3.2 if (not is_horiz and abs(x2 - x1) < 3.5 and not badge) else 0.0
+            est_lbl_w = _visual_text_len(lbl_str) * 0.78 + 2.4
+            if is_horiz and not badge and gap_x < est_lbl_w + 2.5:
+                # Short intra-layer horizontal edge: lift label cleanly above both node boxes with subtle leader
+                box_top = max(src["pos"][1] + src["_h"] / 2.0, tgt["pos"][1] + tgt["_h"] / 2.0)
+                lbl_x = mx
+                lbl_y = box_top + 2.1
+                lbl_ha = "center"
+                ax.plot([mx, mx], [my + 0.6, lbl_y - 1.0], color="#94A3B8", linestyle=":", linewidth=0.75, zorder=3.8)
+            else:
+                ly_off = 2.8 if badge else (2.4 if (is_horiz and gap_x < 14.0) else 0.0)
+                lx_off = 3.2 if (not is_horiz and abs(x2 - x1) < 3.5 and not badge) else 0.0
+                lbl_x = mx + lx_off
+                lbl_y = my + ly_off
+                lbl_ha = "left" if lx_off > 0 else "center"
             elbl = ax.text(
-                mx + lx_off, my + ly_off, str(e["label"]),
-                ha="left" if lx_off > 0 else "center", va="center",
+                lbl_x, lbl_y, lbl_str,
+                ha=lbl_ha, va="center",
                 fontsize=max(preset["annotation_size"] - 0.3, 6.8), color="#1E293B",
-                bbox=dict(boxstyle="round,pad=0.16", facecolor="#FFFFFF", edgecolor="none", alpha=0.90),
+                bbox=dict(boxstyle="round,pad=0.16", facecolor="#FFFFFF", edgecolor="none", alpha=0.92),
                 zorder=4.2,
             )
             elbl.set_gid(f"{e['id']}_label")
@@ -765,7 +833,10 @@ def render_diagram_figure(
                 "message": f"Optional PPTX export skipped ({msg_pptx}).",
             })
 
-    _write_diagram_reproduce_script(repro_path, spec_copy_name, input_dir, source_hashes)
+    _write_diagram_reproduce_script(
+        repro_path, spec_copy_name, input_dir, source_hashes,
+        export_meta={"journal": journal_name, "dpi": int(spec["export"]["dpi"]), "formats": spec["export"]["formats"]},
+    )
     mapping_doc = {
         "mode": "diagram",
         "backend": "matplotlib",

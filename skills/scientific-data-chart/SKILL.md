@@ -1,40 +1,104 @@
 ---
 name: scientific-figure-studio
-description: "Source-bound scientific data chart generation, primary-source biological mechanism/schematic diagramming, and source-preserving SVG/script figure editing with editable vector export (SVG/PDF/300-DPI PNG), CJK+Latin font resolution, bidirectional primitive-to-source provenance, Path A declarative engine, Path B custom Matplotlib QA/packager, and 6-checkpoint automated QA."
+description: "Source-bound scientific data chart generation (19 publication types), primary-source biological mechanism diagramming, and source-preserving SVG/script figure editing with editable SVG/PDF/300-DPI PNG export, CJK+Latin fonts, bidirectional provenance, and 6-checkpoint QA."
 ---
 
 # Scientific Figure Studio (科研数据图表生成与编辑 Skill)
 
-## Scope & Hard Boundaries
+## Single Golden Path & Hard Rules
 
-- **In scope**:
-  1. **Source-bound data charts (`mode: "chart"`)**: Single or multi-panel `(a), (b), (c)` publication charts (`line`, `bar`, `grouped_bar`, `stacked_bar`, `scatter`, `parity`, `box`, `violin`, `heatmap`, `pie`, `donut`, `dual_axis`, `dot_error`, `volcano`, `roc`, `forest`, `slope`, `step`, `area`) bound strictly to real input tables (`.csv`, `.tsv`, `.xlsx`, `.json`, `.md`).
-  2. **Biological mechanism / schematic / flowchart diagrams (`mode: "diagram"`)**: Layered editable pathway, mechanism, or workflow figures grounded in primary biological sources (PDF/text/JSON) with compartments, typed nodes, activation/inhibition (`⊣`)/phosphorylation `(P)`/translocation edges, and per-element `source_anchor` citations.
-  3. **Source-preserving surgical edits (`mode: "edit"`)**: Direct `.svg` XML DOM editing, auditable `.py` plot-script patching, or spec-diff re-styling keeping untouched geometry, data bindings, and editable `<text>` intact.
-  4. **Custom bespoke figures (Path B `--audit-existing`)**: Full 6-checkpoint QA, gold-standard report, and zero-`null` Harbor packaging for specialized Matplotlib figures styled via `scripts/sci_style.py`.
-- **Out of scope**: Do NOT alter statistical hypothesis choices, do NOT design experiments, and **NEVER fabricate, interpolate, or guess numbers, units, p-values, or biological entities** absent from `/input/` files.
+Always run **Step 1 (`inspect_inputs.py`) -> Step 2 (`/app/work/figure_spec.json`) -> Step 3 (`run_pipeline.py --spec ...`)**. Do **not** bypass our publication engines with raw Matplotlib scripts.
 
-## Harbor Runtime Contract & Budget Discipline
+- **`chart` (19 types)**: `line`, `bar`, `grouped_bar`, `stacked_bar`, `scatter`, `parity`, `box`, `violin`, `heatmap`, `pie`, `donut`, `dual_axis`, `dot_error`, `volcano`, `roc`, `forest`, `slope`, `step`, `area` — multi-panel `(a),(b),(c)`, `mean_sd`/`mean_sem`/`mean_ci95`/`median_iqr`, `show_points`, `significance`, `regression_line`, `reference_lines`, `direct_labels`, auto-30° long ticks.
+- **`diagram`**: Layered biological mechanism/pathway/workflow (`compartments` incl. `membrane` bilayer & `dashed` nucleus, typed italic/upright `nodes`, `edges` w/ `activates`/`inhibits`/`phosphorylates`/`translocates`, per-element `source_anchor`).
+- **`edit`**: Source-preserving `.svg` DOM edit (`target_type: "svg"`), `.py` script patch (`target_type: "script"`), or `base_spec` diff (`target_type: "spec"`).
+- **Zero fabrication & budget**: Never invent numbers, units, p-values, or entities absent from `/input/`. Paths: `/skills/weekly-skill`, `/input/`, `/app/work`, `/app/output/result.json`. Budget: 64 reqs / 900 s (save checkpoint by turn 8–12). Always run `python -B`.
 
-- **Paths**: Skill root `/skills/weekly-skill`, inputs `/input/case.json` + `/input/task.md` + source materials, scratch `/app/work`, final deliverables `/app/output/` (including `/app/output/result.json`).
-- **Budget**: 64 requests / 900 s / 16,384 tokens per turn. **Run Step 1 immediately, save a valid checkpoint in `/app/output/` by turn 8–12, then inspect and refine.** Always invoke Python with `python -B`.
-
-## Step 1: Forensic Input Inspection & Draft Skeleton (Always First)
-
-Read `/input/task.md` and `/input/case.json`, then run the inspector to discover real filenames, SHA-256 digests, exact column names, units, missing values, PDF pages, existing SVG/script defects, CJK/Latin fonts, and `output_contract` keys:
+## Step 1: Forensic Inspection & Draft Skeleton
 
 ```bash
 python -B /skills/weekly-skill/scripts/inspect_inputs.py \
   --input-dir /input --work-dir /app/work --emit-skeleton
 ```
 
-Inspect `/app/work/inspection_report.json` and `/app/work/draft_figure_spec.json`. For PDF primary sources, read full page-indexed text at `/app/work/<stem>_indexed_text.txt` (`pdf_sources[*].indexed_text_path`). `required_entities` starts as `[]` (suggestions in `_candidate_entities_hint`) — add ONLY verified domain entities.
+Check `/app/work/inspection_report.json` & `/app/work/draft_figure_spec.json`. For PDF primary sources, read full page-indexed text at `/app/work/<stem>_indexed_text.txt` (`pdf_sources[*].indexed_text_path`). `required_entities` starts as `[]` (`_candidate_entities_hint` lists suggestions) — add ONLY verified domain entities.
 
-## Step 2: Choose Path A (Fast Declarative) or Path B (Custom Bespoke)
+## Step 2: Author `/app/work/figure_spec.json` (Turn-1 Inline Recipes)
 
-### Path A — Declarative Spec (`chart` / `diagram` / `edit`, Recommended Default)
+### Recipe A — Multi-Panel Chart (`mode: "chart"`)
 
-Edit `/app/work/draft_figure_spec.json` -> `/app/work/figure_spec.json` (schema: `/skills/weekly-skill/assets/figure_spec_schema.json`, presets: `/skills/weekly-skill/assets/journal_presets.json`, examples: `/skills/weekly-skill/references/examples_cookbook.md`), then run:
+```json
+{
+  "mode": "chart", "case_id": "<id>", "journal": "nature", "palette": "okabe_ito",
+  "title": "Title", "layout": [1, 2], "figsize": [8.6, 4.1],
+  "caption": "a: Mean+/-95% CI (n=4, k.csv). b: Mean+/-SD (e.csv); *** p<0.001.",
+  "source_files": ["k.csv", "e.csv"], "required_entities": ["Vehicle", "DrugA"],
+  "panels": [
+    {"panel_id": "a", "title": "Kinetics", "chart_type": "line", "data_file": "k.csv",
+     "x_col": "Time (h)", "y_col": "Viability (%)", "group_col": "Condition",
+     "aggregate": "mean_ci95", "error_type": "95% CI", "error_style": "band",
+     "reference_lines": [{"axis": "y", "value": 50, "label": "IC50"}]},
+    {"panel_id": "b", "title": "Endpoint", "chart_type": "grouped_bar", "data_file": "e.csv",
+     "x_col": "Line", "y_col": "Activity (U/mg)", "group_col": "Condition",
+     "aggregate": "mean_sd", "error_type": "SD", "show_points": true,
+     "significance": [{"group1": "HeLa:Vehicle", "group2": "HeLa:DrugA", "label": "***"}]}
+  ],
+  "export": {"basename": "figure_main", "formats": ["svg", "pdf", "png"], "dpi": 300}
+}
+```
+Panel options: `scatter`/`parity` (`"regression_line": true`, `"show_parity": true`), `volcano` (`"y_is_pvalue": true`, `"label_col": "Gene"`, `"fc_threshold": 1.0`, `"p_threshold": 0.05`, `"top_n_labels": 8`), `roc` (`"x_col": "FPR"`, `"y_col": "TPR"`, `"group_col": "Model"`), `forest` (`"ci_low_col"`, `"ci_high_col"`, `"null_value": 1.0`), `heatmap` (`"y_cols"`, `"colormap": "RdBu_r"`/`"viridis"`, `"show_values": true`). Presets: `nature`, `science`, `cell`, `ieee`, `lancet`, `chinese_journal`, `presentation`.
+
+### Recipe B — Biological Mechanism (`mode: "diagram"`)
+
+```json
+{
+  "mode": "diagram", "case_id": "<id>", "journal": "cell", "figsize": [8.8, 6.0],
+  "title": "Pathway", "caption": "From source.pdf (pp. 2-4).",
+  "source_files": ["source.pdf"], "required_entities": ["EGFR", "CDKN1A"],
+  "diagram": {
+    "orientation": "TB", "show_legend": true,
+    "compartments": [
+      {"id": "cyto", "label": "Cytoplasm", "border_style": "membrane"},
+      {"id": "nuc", "label": "Nucleus", "border_style": "dashed"}
+    ],
+    "nodes": [
+      {"id": "egfr", "label": "EGFR", "type": "receptor", "compartment": "cyto", "layer": 0,
+       "source_anchor": {"source_file": "source.pdf", "page": 2, "quote": "quote"}},
+      {"id": "cdkn1a", "label": "CDKN1A", "type": "gene", "compartment": "nuc", "layer": 1,
+       "source_anchor": {"source_file": "source.pdf", "page": 3, "quote": "quote"}}
+    ],
+    "edges": [
+      {"id": "e1", "source": "egfr", "target": "cdkn1a", "relation": "activates", "label": "Signaling",
+       "source_anchor": {"source_file": "source.pdf", "page": 3, "quote": "quote"}}
+    ]
+  },
+  "export": {"basename": "figure_main", "formats": ["svg", "pdf", "png"], "dpi": 300}
+}
+```
+Relations: `activates`, `inhibits` (`⊣`), `phosphorylates` (`P`), `modifies`, `binds`, `translocates`, `indirect`, `flow`, `feedback`. Types: `protein`, `kinase`, `gene` (italic), `receptor`, `complex`, `compound`, `species` (italic), `process`, `stage`, `decision`.
+
+### Recipe C — Source-Preserving Surgical Edit (`mode: "edit"`)
+
+```json
+{
+  "mode": "edit", "case_id": "<id>", "journal": "nature", "source_files": ["draft.svg"],
+  "edit": {
+    "target_type": "svg", "source_svg": "draft.svg",
+    "operations": [
+      {"op": "replace_text", "old": "TP52", "new": "TP53", "reason": "Fix typo"},
+      {"op": "replace_text", "old": "Dose", "new": "Dose (μM)", "reason": "Restore unit"},
+      {"op": "recolor_palette", "palette": "okabe_ito", "reason": "Colorblind-safe"},
+      {"op": "fix_fonts", "reason": "CJK/Latin stack"},
+      {"op": "shift_element", "element_id": "legend_box", "dx": -120, "dy": -10, "reason": "Clear overlap"},
+      {"op": "add_annotation", "x": 80, "y": 365, "text": "n = 3", "reason": "Add n"}
+    ]
+  },
+  "export": {"basename": "figure_edited", "formats": ["svg", "pdf", "png"], "dpi": 300}
+}
+```
+For `.py` scripts: `"target_type": "script"`, `"source_script": "plot.py"`, ops `"replace_colormap"` / `"replace_code"`.
+
+## Step 3: Render, 6-Checkpoint QA & Zero-Null Packaging
 
 ```bash
 python -B /skills/weekly-skill/scripts/run_pipeline.py \
@@ -42,39 +106,11 @@ python -B /skills/weekly-skill/scripts/run_pipeline.py \
   --input-dir /input --work-dir /app/work --output-dir /app/output
 ```
 
-Key Path A rules:
-- **Chart mode**: Bind exact `data_file` + columns; preserve units; set `aggregate` (`none`, `mean_sd`, `mean_sem`, `mean_ci95`, `median_iqr`) and state `error_type` + `n` in `caption`; keep bar baselines at `0` unless `baseline_override_justification` is disclosed; use colorblind-safe palettes (`okabe_ito`, `nature_npg`, `science_aaas`, `tol_bright`, `cell_bio`) and perceptually uniform colormaps (`viridis`, `cividis`, `RdBu_r`, `coolwarm`).
-- **Diagram mode**: Specify `diagram.compartments`, `diagram.nodes` (exact casing, `italic` for genes/species), `diagram.edges` (`activates`, `inhibits`, `phosphorylates`, `modifies`, `binds`, `translocates`, `indirect`, `flow`, `feedback`), and per-element `source_anchor`.
-- **Edit mode**: Set `edit.target_type` (`svg`, `script`, or `spec`) and explicit `operations` (`replace_text`, `recolor_palette`, `fix_fonts`, `set_element_attr`, `shift_element`, `add_annotation`, `replace_colormap`, `replace_code`, `set_field`).
+- Exits `0` (`status="completed"`) whenever `hard_blocker_count == 0`; fix any `[HARD_BLOCKER:...]` and re-run.
+- **Zero-`null` `output_contract`**: If stdout prints `[CONTRACT_GAP]`, write `/app/work/extra_contract_fields.json` (auto-loaded) or pass `--extra-result-fields '{...}'`. Add `--export-pptx` if `.pptx` is needed.
+- Visually inspect `/app/output/<basename>.png` & `qa_report.json`; keep `status="partial"` with honest `uncertainty` if inputs are genuinely missing/corrupt.
 
-### Path B — Custom Bespoke Matplotlib + Standalone QA & Packager
-
-Use Path B when a case requires a highly specialized layout (e.g., contour/2D field, radar, inset zoom, hybrid data+schematic composite) that goes beyond Path A's 19 declarative chart/diagram types — **never fight a rigid schema**:
-
-1. Write `/app/output/plot_reproduce.py` importing `sci_style` from `/skills/weekly-skill/scripts`:
-   - Call `ctx = sci_style.apply_journal_style(journal="nature", palette="okabe_ito", need_cjk=...)` (auto-configures `Agg`, `svg.fonttype='none'`, `pdf.fonttype=42`, CJK+Latin fonts, Okabe-Ito cycle).
-   - Export via `sci_style.save_publication_figure(fig, "/app/output", "figure_main", dpi=300)` and record bindings via `sci_style.write_source_mapping("/app/output", [...], elements)`.
-2. Run your script (`python -B /app/output/plot_reproduce.py`), then audit and package with `--audit-existing`:
-
-```bash
-python -B /skills/weekly-skill/scripts/run_pipeline.py --audit-existing \
-  --svg /app/output/figure_main.svg --pdf /app/output/figure_main.pdf \
-  --png /app/output/figure_main.png --script /app/output/plot_reproduce.py \
-  --mapping /app/output/source_data_mapping.json \
-  --title "Exact Title" --caption "Mean +/- SD (n=...)" \
-  --required-entities "EntityA,EntityB" \
-  --input-dir /input --work-dir /app/work --output-dir /app/output
-```
-
-## Step 3: Post-Run QA, Zero-Null Contract & Visual Verification
-
-1. **Exit code & blockers**: `run_pipeline.py` exits `0` (`status="completed"`) whenever `hard_blocker_count == 0`; non-blocking advisories never downgrade `status`. Fix any `[HARD_BLOCKER:...]` and re-run.
-2. **Zero-`null` `output_contract`**: If stdout shows `[CONTRACT_GAP]`, write `/app/work/extra_contract_fields.json` (auto-loaded) or pass `--extra-result-fields '{"field": value}'` so `/app/output/result.json` has zero `null` values and every contract key populated. Pass `--export-pptx` if a `.pptx` slide deliverable is also requested.
-3. **Visual check**: Inspect `/app/output/<basename>.png` and `qa_report.json` (`png_visual`, `svg_forensics`) for clipping, overlap, CJK glyph clarity, and multi-panel alignment.
-4. **Honesty**: If source materials are genuinely missing/corrupt, keep `status="partial"` and document exact limits in `uncertainty`.
-
-## Resources & Public Repository
+## Resources
 
 - Public repository: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/scientific-data-chart
-- Assets: `assets/journal_presets.json`, `assets/figure_spec_schema.json`, `assets/qa_checklist.json`
-- Guides: `references/method_and_qa_guide.md`, `references/examples_cookbook.md`
+- Assets & Guides: `assets/{figure_spec_schema,journal_presets,qa_checklist}.json`, `references/{method_and_qa_guide,examples_cookbook,benchmark_and_eval_guide}.md`
