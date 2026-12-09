@@ -11,7 +11,7 @@ A self-contained, zero-NumPy Agent Skill for creating and surgically editing **p
 
 ```text
 .
-├── SKILL.md                                  # Harbor Agent execution protocol (<= 8.5 KB, Path A + Path B)
+├── SKILL.md                                  # Single Golden Path Harbor protocol (<= 7.6 KB)
 ├── SUBMISSION.md                             # Challenge submission writeup (好任务 / 好作品 / 好效果)
 ├── README.md                                 # Usage, architecture, dependencies & limits
 ├── GITHUB_URL.txt                            # Verified public GitHub link (+5 bonus)
@@ -21,6 +21,7 @@ A self-contained, zero-NumPy Agent Skill for creating and surgically editing **p
 │   ├── sbgn_and_nomenclature_guide.md        # Gene/protein naming, SBGN endpoints, PTM & uncertainty rules
 │   ├── compartment_and_layout_guide.md       # Subcellular compartments, membranes, organelles & colormaps
 │   ├── pathway_gold_standard_template.md     # Reusable 6-pillar verification checklist
+│   ├── benchmark_and_eval_guide.md           # Reusable 5-scenario benchmark suite & capability boundaries
 │   └── exception_playbook.md                 # Handling missing direction, conflicts, corrupt PDFs & render fallback
 ├── examples/
 │   ├── illustrative_walkthrough.md           # Minimal end-to-end invocation guide (illustrative only)
@@ -48,22 +49,14 @@ python -B scripts/inspect_materials.py \
 
 # 2. Refine /app/work/draft_pathway_spec.json -> /app/work/pathway_spec.json
 
-# 3A. Path A (Declarative): Validate, build/edit SVG, export PDF/PNG, run DOM+visual QA & self-check
+# 3. Validate, build/edit SVG, export PDF/PNG, run DOM+visual QA & self-check
 python -B scripts/run_pipeline.py \
   --spec /app/work/pathway_spec.json \
   --work-dir /app/work \
   --out-dir /app/output \
   --case-json /input/case.json
-
-# 3B. Path B (Escape Hatch for bespoke/directly edited SVG): Audit, export PDF/PNG, provenance & QA
-python -B scripts/run_pipeline.py \
-  --audit-existing \
-  --svg /app/output/pathway_diagram.svg \
-  --work-dir /app/work \
-  --out-dir /app/output \
-  --case-json /input/case.json \
-  --provenance-json /app/work/provenance.json
 ```
+*(Automatically loads `/app/work/extra_contract_fields.json` if present to satisfy bespoke `output_contract` keys with zero `null` gaps.)*
 
 ## Runtime Dependencies & Graceful Fallbacks
 

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-SKILL_VERSION = "3.0.0"
+SKILL_VERSION = "4.0.0"
 
 # ---------------------------------------------------------------------------
 # Subcellular Compartments & Ordering (Top-to-Bottom Biological Hierarchy)

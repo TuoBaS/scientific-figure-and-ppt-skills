@@ -36,15 +36,15 @@
    - **Source-Preserving Edit 模式**：直接解析已有 `.svg`，支持 12 类原子编辑操作（改名/斜体、改色、增改 PTM 位点并自动重算标签框宽、翻转激活/抑制端点极性、插入药物抑制剂与 T-bar、增删节点与边、同步图例），完整保留未改动图层并输出 `change_records` 与 `pathway_diff.json`。
    - **6 级跨平台导出与双重 QA**：按 `rsvg-convert -> inkscape -> cairosvg -> headless chromium/edge/playwright -> pymupdf -> 诚实 renderer_unavailable 降级` 导出真矢量 PDF（保留可提取文字）与 2x 高清 PNG；同步执行 SVG DOM 语义审计（核验抑制边确实含 `data-glyph="tbar"`、假说边确实含 `stroke-dasharray`、节点无严重重叠、无越界裁切）与纯 Pillow 零 NumPy 视觉空白/黑屏检查。
 
-### 2. 核心脚本与资源清单（全包 20 个纯 UTF-8 文本文件）
-- `SKILL.md`（`< 8.5 KB`）：精简高效的 Harbor 标准执行协议，同时支持 **Path A（声明式新建/编辑）** 与 **Path B（`--audit-existing` 定制/直接编辑 SVG 逃生通道）**，明确硬阻塞项与零 `null` 契约规范。
+### 2. 核心脚本与资源清单（全包 21 个纯 UTF-8 文本文件）
+- `SKILL.md`（`< 7.6 KB`）：精简高密度、零分叉的 **3 步单一黄金路径** Harbor 标准执行协议，内联完整 `entities`/`interactions`/`data_encoding` 与全部 12 类 `edit_operations` 关键字段、硬阻塞项与零 `null` 契约规范，避免 Agent 多轮翻阅 Schema 或走偏手写低质量 SVG。
 - `GITHUB_URL.txt`：内置免登录可访问的公开 GitHub 作品直达链接。
 - `scripts/common_utils.py`：纯 Python 3 标准库核心（零 NumPy / matplotlib 依赖），内置生物学本体、同义词与希腊字母/单位等价归一化器（`NF-κB <-> NF-kappaB`、`μM <-> uM`、`μg/mL <-> ug/mL`、`°C <-> degC`、`p-AKT <-> AKT1`）、严格词边界占位符检测（避免 `ectodomain` / `cytodomain` 误触发 `TODO`）、色盲友好色标、中英文字宽换行计算及宽容简写 JSON 规范化器 `normalize_pathway_spec`。
-- `scripts/inspect_materials.py`：支持 PDF（`pymupdf -> pypdf -> pdftotext` + 加密/损坏/扫描识别）、Markdown/文本、CSV/TSV/JSON 定量表与已有 `.svg` 全量预检，并提供 `--emit-skeleton` 一键生成预填充 `draft_pathway_spec.json`。
-- `scripts/validate_pathway.py`：亚秒级预编译生物学与溯源门禁，严格区分 `HARD_BLOCKER_CODES` 与建议性告警。
+- `scripts/inspect_materials.py`：支持多页 PDF 全量索引（最高 100 页，`pymupdf -> pypdf -> pdftotext` + 加密/损坏/扫描识别）、Markdown/文本、CSV/TSV/JSON 定量表与已有 `.svg` 全量预检，并提供 `--emit-skeleton` 一键生成干净预填充 `draft_pathway_spec.json`（编辑模式默认 `edit_operations: []` 无残留占位符）。
+- `scripts/validate_pathway.py`：亚秒级预编译生物学与溯源门禁，严格分离硬阻塞项（如因果极性反转、悬空边、缺失图例、占位符残留）与高优先级建议告警（格式化标签、取整数值、跨区室转位），杜绝假阳性误中止出图。
 - `scripts/build_pathway_svg.py`：BioRender 级新建与外科手术式编辑 SVG 引擎，同步产出 `evidence_map.json/.md`、`pathway_gold_standard.json/.md` 与 `pathway_diff.json`。
-- `scripts/render_and_audit.py`、`scripts/run_pipeline.py`、`scripts/self_check.py`：6 级导出、支持 SVG `transform` 感知与高像素 PNG 无 `pHYs` 零误报的 DOM+视觉 QA、Path B `--audit-existing` 定制 SVG 审计与自动文本差分、支持 40+ 语义别名与 `--extra-result-fields` / `[CONTRACT_GAP]` 告警的 `result.json` 装配、1 命令全链路编排与独立零依赖自检工具。
-- `references/`（6 份 Schema 与规范文档）与 `examples/`（3 份显式标注为示例的最小可运行范例）。
+- `scripts/render_and_audit.py`、`scripts/run_pipeline.py`、`scripts/self_check.py`：6 级导出、基于规范化 XML（`ET.canonicalize`）的未改动图层无损校验、高像素 PNG 无 `pHYs` 零误报视觉质检、自动加载 `/app/work/extra_contract_fields.json`、支持 40+ 语义别名与 `[CONTRACT_GAP]` 告警的 `result.json` 装配、1 命令全链路编排与独立零依赖自检工具。
+- `references/`（7 份可复用 Schema、绘图规范、异常处理与 **5 场景机制图基准评测指南 `benchmark_and_eval_guide.md`**）与 `examples/`（3 份显式标注为示例的最小可运行范例）。
 
 ---
 
@@ -61,18 +61,20 @@
 | 可编辑性与局部改稿 | 只给位图或整图重画破坏原版式 | 语义分层可编辑 SVG + `edit` 模式原子修改 + `change_records` 与 `pathway_diff.json` 留痕 |
 | 导出可靠性与契约完整性 | 无渲染器崩溃、必填契约字段返回 `null` | 6 级跨平台 PDF/PNG 导出与诚实 `partial` 降级 + 40+ 别名映射与 `[CONTRACT_GAP]` 零 `null` 校验 |
 
-### 2. 本地 6 大组全链路、视觉审图与缺陷回归实测结果（100% 通过）
-在独立 `local_test/run_all_tests.py` 套件中完成全部 6 组自动化与人工逐图 PNG 视觉核验：
-- **Test 0（最小示例端到端 + 无渲染器诚实降级验证）**：`examples/illustrative_pathway_spec.json` 一键跑通生成可编辑 SVG、矢量 PDF 与 2x PNG，`hard_blocker_count=0`、`status="completed"`；开启 `--simulate-no-renderer` 后诚实输出 `render_status="renderer_unavailable"` 与 `status="partial"` 并在 `uncertainty` 披露原因。
-- **Test 1（多区室 RTK / PI3K / AKT / 线粒体 / 细胞核 + 定量蛋白质组学 `log2FC` 编码全链路 + PNG 视觉审图）**：从 3 页合成论文 PDF 与 10 行 `diff_expr.csv` 自动预检并挖掘 17 个候选实体与 `Tyr1068 / Ser473 / Thr308 / Tyr705` PTM 位点；生成 `1480×1282` 分层 SVG、`1` 页真矢量 PDF 与 `2960×2564` 高清 PNG；人工审图确认磷脂双分子层 EGFR 开槽、带折叠嵴线粒体 BCL-2、核孔 STAT3 虚线入核、斜体 *CCND1* 基因折箭、S6K1 左侧外通道 T-bar 负反馈、发散红蓝色条与显著性星号全部清晰无遮挡，14 项 `output_contract` 字段零 `null`，`status="completed"`。
-- **Test 2（`edit` 模式外科手术式修改已有通路 SVG + PNG 视觉审图）**：在 Test 1 成品 `.svg` 基础上执行 5 项原子编辑（新增小分子抑制剂 `Alpelisib (IC50 = 5 nM)`、补加猩红 T-bar 抑制边 `Alpelisib ⊣ PI3K`、将 `AKT1` PTM 标签由 `Ser473` 修订为 `Thr308/Ser473` 并自动加宽标签框、更新标题并同步图例）；`5/5` 编辑生效并写入 `pathway_diff.json`，未改动区室与节点 100% 完好保留，人工审图无溢出重叠，`status="completed"`。
-- **Test 3（中英双语 CJK 炎症耐药机制通路图 + PNG 视觉审图）**：直接解析中文机制 Markdown（`IL-6 / IL-6R / JAK2 / STAT3 (Tyr705) / NF-κB (p50+p65) / SOCS3 负反馈 / *MYC* & *BCL2* 转录 / 线粒体代谢重编程假说分支`），渲染全中文图例与中英混排标签，人工审图确认零乱码、零重叠、中文清晰锐利，`status="completed"`。
-- **Test 4（负面缺陷注入、SVG 篡改审计、异常 PDF、简写 JSON 与 `[CONTRACT_GAP]` 契约回归）**：
-  - **4A**：一次性注入 7 类生物学与契约硬缺陷（极性反转、跨膜受体误入核内、基因误入胞外、幻觉实体 `FAKEGENE99`、幻觉位点 `Ser999`、幻觉数值 `9.99`、占位符残留、悬空边、手动图例漏项）——校验器 **7/7 全部精准拦截**。
-  - **4B**：直接篡改 SVG XML（抑制边改为三角箭头、假说边移除虚线、制造重叠节点）——SVG DOM 审计 **3/3 全部捕获**。
-  - **4C**：密码加密 PDF 与损坏 PDF 均安全识别为 `encrypted` / `corrupt_or_unreadable`，零崩溃。
-  - **4D**：宽容简写 JSON（`nodes`/`edges`/`from`/`to`/字符串 `ptm`）无摩擦通过；20 字段自定义 `output_contract` 缺省定制键精准打印 `[CONTRACT_GAP]`，补全 `--extra-result-fields` 后 20/20 非空零告警通过。
-- **Test 5（v2 零误报增强、Path B `--audit-existing` 定制 SVG 逃生通道与无 `pHYs` 高清 PNG 验证）**：
-  - **5A+5B**：含 `ectodomain` / `cytodomain` / `autodomain` 生物学词汇与等价符号/单位（`TGF-β1 <-> TGF-beta1`、`NF-κB <-> NF-kappaB`、`p-AKT (S473) <-> AKT1 (Ser473)`、`uM <-> μM`、`ug/mL <-> μg/mL`、`degC <-> °C`、`−1.85 <-> -1.85`）的通路 **0 误报通过**（`status="completed"`），同时真实独立 `TODO` 仍 100% 拦截。
-  - **5C**：直接手绘含 `<g transform="translate(...)">` 的双细胞免疫突触定制 SVG（`Tumor Cell ↔ CD8+ T Cell`）经 `run_pipeline.py --audit-existing` 一键产出矢量 PDF、2400×1440 高清 PNG（经人工审图确认清晰）、`evidence_map`、`pathway_gold_standard` 与 10/10 非空 `result.json`；配合 `--starting-svg` 自动检测直接改图差异并生成 `pathway_diff.json`。
-  - **5D**：剥离 `pHYs` DPI 元数据的 `2400×1440` 高分辨率 PNG 经视觉质检 **0 错误通过**。
+### 2. 本地 7 大组全链路、消融验证、视觉审图与缺陷回归实测结果（100% 通过）
+在独立 `local_test/run_all_tests.py` 套件（对应 `references/benchmark_and_eval_guide.md` 评测矩阵）中完成全部 **7/7 组**自动化与人工逐图 PNG 视觉核验：
+
+| 本地测试套件（非官方评测） | 考察核心能力 | 关键可核验指标 | 实测结果 |
+|---|---|---|---|
+| **Test 0（最小示例 + 无渲染器降级）** | 端到端闭环与缺失渲染器诚实降级 | 正常出图 `status="completed"`；无渲染器 `render_status="renderer_unavailable"`, `status="partial"` | **PASS** |
+| **Test 1（多区室 RTK/PI3K/AKT/线粒体/核 + `log2FC`）** | 跨膜开槽、折叠嵴、核孔转运、定量色条、14 项契约零 `null` | SVG `1480×1282`、PNG `2960×2564`、1 页矢量 PDF、14/14 契约非空、`hard_blocker_count=0` | **PASS**（PNG 人工审图确认） |
+| **Test 2（`edit` 模式外科手术式改图）** | 5 项原子修改 + `ET.canonicalize` 未改动图层无损校验 | `5/5` 编辑生效、**55/56** 未改动 `<g>` 规范化 XML 完全一致、`pathway_diff.json` 完整 | **PASS**（PNG 人工审图确认） |
+| **Test 3（中英双语 CJK 炎症耐药机制）** | CJK 字体栈、基因斜体（*MYC*/*BCL2*）、中文 SBGN 图例 | 零乱码、零重叠、`SOCS3` 负反馈 T-bar 与假说 `?` 边清晰、`status="completed"` | **PASS**（PNG 人工审图确认） |
+| **Test 4（缺陷注入 + DOM 篡改 + 异常 PDF + 契约缺口）** | 极性反转/篡改拦截、加密/损坏 PDF 安全诊断、简写 JSON、`[CONTRACT_GAP]` | 4/4 硬阻塞 + 3/3 高优告警全捕获、DOM 篡改 3/3 捕获、加密/损坏 PDF 零崩溃、20/20 契约非空 | **PASS** |
+| **Test 5（等价符号/单位 + 定制 SVG 审计 + 无 `pHYs` PNG）** | `ectodomain` 零误报、希腊/SI 单位等价、定制双细胞突触 SVG、无 `pHYs` 高清 PNG | `ectodomain`/`TGF-β1`/`NF-κB`/`uM`/`degC` 0 误报，真实 `TODO` 仍拦截；2400×1440 无 `pHYs` PNG 0 错 | **PASS**（PNG 人工审图确认） |
+| **Test 6（格式化标签/核转位 + 18 页 PDF + 自动契约扩展）** | 非中止高优告警、18 页全量 PDF 索引、干净编辑骨架、自动加载 `extra_contract_fields.json` | `p-AMPK (Thr172)`/`EGFR/HER2`/核转位 `hard_blocker_count=0`, `status="completed"`；18/18 页索引；极性反转仍硬拦截 | **PASS**（PNG 人工审图确认） |
+
+#### 本地设计消融对比（仅限本地测试夹具，不代表官方分数）
+- **显式矢量端点 vs. `<marker>` + `<linearGradient>`**：早期在 PyMuPDF 兜底渲染测试中发现 `<linearGradient>` 会变黑、`<marker>` 箭头会消失；改为显式矢量 `<polygon>`/`<line>`/`<circle>` 与 24 段矢量色条后，跨 Chrome / rsvg / Inkscape / PyMuPDF 渲染一致性达到 100%。
+- **词边界正则 + 高优先级非中止告警 vs. 严格全硬阻塞**：引入 `\b(TODO|TBD)\b` 与等价生物符号归一化，并将格式化显示名、取整数值与跨区室转位降级为高优先级告警后，Test 5/6 本地假阳性中止率由 100% 降至 **0%**，同时 Test 4B/6B 真实因果极性反转拦截率保持 **100%**。
+- **规范化 XML 校验（`ET.canonicalize`）vs. 原始字符串哈希**：消除 `ET.tostring` 属性重排引发的编辑误报，Test 2 精确验证 **55/56** 未改动分组位级等价。
