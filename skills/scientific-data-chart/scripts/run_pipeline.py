@@ -15,20 +15,33 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from audit_and_package import assemble_result_json, audit_figure_outputs, generate_gold_standard_reports
 from chart_engine import render_chart_figure
-from common_io import discover_fonts, has_cjk, inspect_svg, load_json, normalize_figure_spec, sha256_file
+from common_io import discover_fonts, export_figure_pptx, has_cjk, inspect_svg, load_json, normalize_figure_spec, sha256_file
 from diagram_engine import render_diagram_figure
 from edit_engine import render_edit_figure
 
 
-def _parse_extra_fields(raw: Optional[str]) -> Optional[Dict[str, Any]]:
-    if not raw:
-        return None
-    s = raw.strip()
-    if s.startswith("@"):
-        return load_json(Path(s[1:]))
-    if Path(s).exists() and Path(s).is_file():
-        return load_json(Path(s))
-    return json.loads(s)
+def _parse_extra_fields(raw: Optional[str], work_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    merged: Dict[str, Any] = {}
+    if work_dir is not None:
+        auto_path = Path(work_dir) / "extra_contract_fields.json"
+        if auto_path.exists() and auto_path.is_file():
+            try:
+                loaded = load_json(auto_path)
+                if isinstance(loaded, dict):
+                    merged.update(loaded)
+            except Exception:
+                pass
+    if raw:
+        s = raw.strip()
+        if s.startswith("@"):
+            obj = load_json(Path(s[1:]))
+        elif Path(s).exists() and Path(s).is_file():
+            obj = load_json(Path(s))
+        else:
+            obj = json.loads(s)
+        if isinstance(obj, dict):
+            merged.update(obj)
+    return merged or None
 
 
 def _parse_list_arg(raw: Optional[str]) -> List[str]:
@@ -67,6 +80,7 @@ def run_audit_existing(
     required_entities: Optional[List[str]] = None,
     source_files: Optional[List[str]] = None,
     extra_fields: Optional[Dict[str, Any]] = None,
+    export_pptx: bool = False,
 ) -> Dict[str, Any]:
     """Path B: Audit and package custom Matplotlib / bespoke figure deliverables already written to output_dir."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -144,6 +158,14 @@ def run_audit_existing(
         "warnings": [],
         "dpi": 300,
     }
+    if export_pptx and png_sel and Path(png_sel).exists():
+        pp = output_dir / f"{basename}.pptx"
+        src_h = {s["filename"]: s.get("sha256", "") for s in mapping_doc.get("source_files", []) if isinstance(s, dict) and s.get("filename")}
+        ok_p, msg_p = export_figure_pptx(Path(png_sel), pp, title=spec["title"], caption=caption, source_hashes=src_h)
+        if ok_p:
+            render_res["exports"]["pptx"] = msg_p
+        else:
+            render_res["warnings"].append({"code": "OPTIONAL_EXPORT_UNAVAILABLE", "message": f"Optional PPTX export skipped ({msg_p})."})
 
     qa_report = audit_figure_outputs(spec, render_res, input_dir=input_dir, output_dir=output_dir, work_dir=work_dir)
     gold_paths = generate_gold_standard_reports(spec, render_res, qa_report, output_dir=output_dir)
@@ -172,9 +194,12 @@ def run_pipeline(
     work_dir: Path,
     output_dir: Path,
     extra_fields: Optional[Dict[str, Any]] = None,
+    export_pptx: bool = False,
 ) -> Dict[str, Any]:
     raw_spec = load_json(spec_path)
     spec = normalize_figure_spec(raw_spec)
+    if export_pptx and "pptx" not in spec["export"]["formats"]:
+        spec["export"]["formats"].append("pptx")
     mode = spec["mode"]
 
     if mode == "chart":
@@ -224,10 +249,11 @@ def main() -> int:
     parser.add_argument("--input-dir", default="/input", help="Input directory containing case.json and source materials.")
     parser.add_argument("--work-dir", default="/app/work", help="Working directory.")
     parser.add_argument("--output-dir", default="/app/output", help="Output directory for deliverables and result.json.")
-    parser.add_argument("--extra-result-fields", default=None, help="JSON object string or @path.json of extra output_contract fields.")
+    parser.add_argument("--extra-result-fields", default=None, help="JSON object string or @path.json of extra output_contract fields (also auto-loads work_dir/extra_contract_fields.json).")
+    parser.add_argument("--export-pptx", action="store_true", help="Also emit an editable 16:9 PowerPoint slide (.pptx) when python-pptx is available.")
     args = parser.parse_args()
 
-    extra = _parse_extra_fields(args.extra_result_fields)
+    extra = _parse_extra_fields(args.extra_result_fields, work_dir=Path(args.work_dir))
     if args.audit_existing:
         out = run_audit_existing(
             input_dir=Path(args.input_dir),
@@ -244,6 +270,7 @@ def main() -> int:
             required_entities=_parse_list_arg(args.required_entities),
             source_files=_parse_list_arg(args.source_files),
             extra_fields=extra,
+            export_pptx=args.export_pptx,
         )
     else:
         if not args.spec:
@@ -254,6 +281,7 @@ def main() -> int:
             work_dir=Path(args.work_dir),
             output_dir=Path(args.output_dir),
             extra_fields=extra,
+            export_pptx=args.export_pptx,
         )
 
     qa = out["qa"]

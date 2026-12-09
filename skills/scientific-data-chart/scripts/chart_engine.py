@@ -17,6 +17,7 @@ from common_io import (
     compute_stats,
     convert_svg_to_pdf_and_png,
     discover_fonts,
+    export_figure_pptx,
     has_cjk,
     load_presets,
     load_table,
@@ -669,6 +670,7 @@ def render_chart_figure(
                 series_groups.append((y_col, rows, y_col))
 
             x_cat_index: Dict[str, int] = {}
+            direct_label_ends: List[Tuple[float, float, str, str]] = []
             for s_idx, (s_name, s_rows, sy_col) in enumerate(series_groups):
                 entries = _aggregate_series(s_rows, x_col, sy_col, yerr_col, agg, is_x_num)
                 if not entries:
@@ -687,6 +689,8 @@ def render_chart_figure(
                             x_cat_index[ent["x"]] = len(x_cat_index)
                         xs_plot.append(float(x_cat_index[ent["x"]]))
                 ys_plot = [float(ent["y"]) for ent in entries]
+                if xs_plot and ys_plot:
+                    direct_label_ends.append((xs_plot[-1], ys_plot[-1], s_name, col))
                 errs_plot = [ent["err"] for ent in entries]
                 has_err = any(e is not None and e > 0 for e in errs_plot)
                 if has_err:
@@ -732,6 +736,28 @@ def render_chart_figure(
             if not is_x_num and x_cat_index:
                 ax.set_xticks(list(x_cat_index.values()))
                 ax.set_xticklabels([_wrap_tick_label(k) for k in x_cat_index.keys()], rotation=p.get("x_tick_rotation", 0))
+
+            if p.get("direct_labels") and direct_label_ends:
+                xlo_d, xhi_d = ax.get_xlim()
+                ylo_d, yhi_d = ax.get_ylim()
+                xspan_d = max(xhi_d - xlo_d, 1e-6)
+                yspan_d = max(yhi_d - ylo_d, 1e-6)
+                if not p.get("xlim"):
+                    ax.set_xlim(xlo_d, xhi_d + xspan_d * 0.24)
+                # Sort by end y and nudge vertically to avoid label collision
+                direct_label_ends.sort(key=lambda t: t[1])
+                placed_y: List[float] = []
+                min_gap_y = yspan_d * 0.075
+                for xe, ye, sn, col_d in direct_label_ends:
+                    yl = ye
+                    for py in placed_y:
+                        if abs(yl - py) < min_gap_y:
+                            yl = py + min_gap_y
+                    placed_y.append(yl)
+                    ax.text(
+                        xe + xspan_d * 0.025, yl, sn, ha="left", va="center",
+                        fontsize=preset["legend_size"], fontweight="bold", color=col_d, zorder=6,
+                    )
 
         # ---- 2. BAR / GROUPED_BAR / STACKED_BAR ----
         elif ctype in {"bar", "grouped_bar", "stacked_bar"}:
@@ -1218,30 +1244,42 @@ def render_chart_figure(
             ax.axvline(-fc_thr, color="#475569", linestyle="--", linewidth=0.9, zorder=1.5)
             ax.axhline(neg_log_p_thr, color="#475569", linestyle="--", linewidth=0.9, zorder=1.5)
 
-            ax.margins(x=0.15, y=0.10)
+            ax.margins(x=0.16, y=0.14)
             x_all_v = [pt[0] for pt in up_pts + down_pts + ns_pts]
+            y_all_v = [pt[1] for pt in up_pts + down_pts + ns_pts]
             x_min_v, x_max_v = (min(x_all_v), max(x_all_v)) if x_all_v else (-2.0, 2.0)
+            y_min_v, y_max_v = (min(y_all_v), max(y_all_v)) if y_all_v else (0.0, 4.0)
             x_span_v = max(x_max_v - x_min_v, 1.0)
-            # Label top significant hits (inward-facing near edges so labels never collide with y-axis)
+            y_span_v = max(y_max_v - y_min_v, 1.0)
+            if not p.get("ylim"):
+                ax.set_ylim(min(0.0, y_min_v - 0.04 * y_span_v), y_max_v + 0.18 * y_span_v)
+
+            # Label top significant hits with inward edge orientation + lightweight 2D label repulsion
             sig_ranked = sorted(up_pts + down_pts, key=lambda pt: (pt[1] * abs(pt[0])), reverse=True)
+            placed_lbls: List[Tuple[float, float]] = []
             labeled_cnt = 0
             for idx_l, (xv, yv, _, _, glbl, _) in enumerate(sig_ranked):
                 if not glbl or labeled_cnt >= top_n:
                     continue
-                near_left = (xv - x_min_v) < 0.16 * x_span_v
-                near_right = (x_max_v - xv) < 0.16 * x_span_v
+                near_left = (xv - x_min_v) < 0.18 * x_span_v
+                near_right = (x_max_v - xv) < 0.18 * x_span_v
                 if near_left:
-                    dx_off, ha_lbl = 6, "left"
+                    dx_data, ha_lbl = 0.045 * x_span_v, "left"
                 elif near_right:
-                    dx_off, ha_lbl = -6, "right"
+                    dx_data, ha_lbl = -0.045 * x_span_v, "right"
                 else:
-                    dx_off, ha_lbl = (5, "left") if xv >= 0 else (-5, "right")
-                dy_off = 4 if (labeled_cnt % 2 == 0) else -8
+                    dx_data, ha_lbl = (0.035 * x_span_v, "left") if xv >= 0 else (-0.035 * x_span_v, "right")
+                tx = xv + dx_data
+                ty = yv + (0.03 * y_span_v if (labeled_cnt % 2 == 0) else -0.045 * y_span_v)
+                for px, py in placed_lbls:
+                    if abs(tx - px) < 0.16 * x_span_v and abs(ty - py) < 0.095 * y_span_v:
+                        ty = py - 0.105 * y_span_v if ty <= py else py + 0.105 * y_span_v
+                placed_lbls.append((tx, ty))
                 ax.annotate(
-                    glbl, (xv, yv), xytext=(dx_off, dy_off), textcoords="offset points",
+                    glbl, (xv, yv), xytext=(tx, ty), textcoords="data",
                     ha=ha_lbl, va="center",
                     fontsize=max(preset["annotation_size"] - 0.6, 6.4), fontweight="bold", color="#111827",
-                    arrowprops=dict(arrowstyle="-", color="#64748B", lw=0.6, alpha=0.7), zorder=6,
+                    arrowprops=dict(arrowstyle="-", color="#64748B", lw=0.6, alpha=0.72), zorder=6,
                 )
                 labeled_cnt += 1
             if y_is_pval and not p.get("y_label"):
@@ -1537,13 +1575,26 @@ def render_chart_figure(
                 tr = ax.transData if coords == "data" else ax.transAxes
                 ax.text(ann["xy"][0], ann["xy"][1], txt, transform=tr, fontsize=preset["annotation_size"], color="#111827")
 
-        if p.get("title"):
-            ax.set_title(str(p["title"]), pad=7)
+        show_leg_flag = p.get("show_legend", not bool(p.get("direct_labels")))
+        volcano_top_legend = (
+            ctype == "volcano"
+            and show_leg_flag
+            and str(p.get("legend_loc", "best")).lower() in {"best", "upper left", "upper right", "upper center", "top"}
+        )
 
-        if len(series_plotted) > 1 and ctype not in {"dual_axis", "pie", "donut", "heatmap"}:
+        if p.get("title"):
+            ax.set_title(str(p["title"]), pad=20 if volcano_top_legend else 7)
+
+        if show_leg_flag and len(series_plotted) > 1 and ctype not in {"dual_axis", "pie", "donut", "heatmap"}:
             handles, lbls_leg = ax.get_legend_handles_labels()
             if handles:
-                leg = ax.legend(handles, lbls_leg, loc=p.get("legend_loc", "best"), frameon=True, framealpha=0.88, edgecolor="#E2E8F0")
+                if volcano_top_legend:
+                    leg = ax.legend(
+                        handles, lbls_leg, loc="lower center", bbox_to_anchor=(0.5, 1.01),
+                        ncol=min(len(lbls_leg), 3), frameon=False, handletextpad=0.35, columnspacing=1.0,
+                    )
+                else:
+                    leg = ax.legend(handles, lbls_leg, loc=p.get("legend_loc", "best"), frameon=True, framealpha=0.88, edgecolor="#E2E8F0")
                 leg.set_gid(f"legend_p{p_idx}")
                 legend_labels = list(lbls_leg)
 
@@ -1601,20 +1652,21 @@ def render_chart_figure(
             fig.savefig(ep, format=extra_fmt, dpi=dpi, **save_kw)
             exports_out[extra_fmt] = str(ep)
         elif extra_fmt == "pptx":
-            try:
-                from pptx import Presentation  # type: ignore
-                from pptx.util import Inches  # type: ignore
-
-                prs = Presentation()
-                slide = prs.slides.add_slide(prs.slide_layouts[6])
-                slide.shapes.add_picture(str(png_path), Inches(0.5), Inches(0.5), width=Inches(min(fig_w, 9.0)))
-                pp = output_dir / f"{basename}.pptx"
-                prs.save(str(pp))
-                exports_out["pptx"] = str(pp)
-            except Exception as exc:
+            pp = output_dir / f"{basename}.pptx"
+            ok_pptx, msg_pptx = export_figure_pptx(
+                png_path=png_path,
+                pptx_path=pp,
+                title=str(spec.get("title") or ""),
+                caption=str(spec.get("caption") or ""),
+                source_hashes=source_hashes,
+                reproduce_cmd=f"python -B {repro_path.name}",
+            )
+            if ok_pptx:
+                exports_out["pptx"] = msg_pptx
+            else:
                 warnings_out.append({
                     "code": "OPTIONAL_EXPORT_UNAVAILABLE",
-                    "message": f"Optional PPTX export skipped (python-pptx unavailable: {exc}).",
+                    "message": f"Optional PPTX export skipped ({msg_pptx}).",
                 })
 
     plt.close(fig)

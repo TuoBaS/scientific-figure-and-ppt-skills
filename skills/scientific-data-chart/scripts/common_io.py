@@ -923,6 +923,83 @@ def convert_svg_to_pdf_and_png(
     return result
 
 
+def export_figure_pptx(
+    png_path: Path,
+    pptx_path: Path,
+    title: str = "",
+    caption: str = "",
+    source_hashes: Optional[Dict[str, str]] = None,
+    reproduce_cmd: str = "",
+) -> Tuple[bool, str]:
+    """Export a clean 16:9 editable PowerPoint slide with native title, aspect-preserved figure, caption, and provenance notes."""
+    try:
+        from pptx import Presentation  # type: ignore
+        from pptx.util import Inches, Pt  # type: ignore
+        from pptx.dml.color import RGBColor  # type: ignore
+
+        prs = Presentation()
+        prs.slide_width = Inches(13.333)
+        prs.slide_height = Inches(7.5)
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+
+        top_y = 0.35
+        if title:
+            tb = slide.shapes.add_textbox(Inches(0.5), Inches(0.22), Inches(12.333), Inches(0.65))
+            tf = tb.text_frame
+            tf.word_wrap = True
+            p0 = tf.paragraphs[0]
+            p0.text = str(title)
+            p0.font.size = Pt(20)
+            p0.font.bold = True
+            p0.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
+            top_y = 0.95
+
+        max_w = 12.1
+        max_h = 5.45 if caption else 6.15
+        img_w_in, img_h_in = max_w, max_h
+        try:
+            from PIL import Image  # type: ignore
+
+            with Image.open(png_path) as im:
+                pw, ph = im.size
+                if pw > 0 and ph > 0:
+                    ar = pw / ph
+                    if max_w / max_h > ar:
+                        img_h_in = max_h
+                        img_w_in = max_h * ar
+                    else:
+                        img_w_in = max_w
+                        img_h_in = max_w / ar
+        except Exception:
+            pass
+
+        left_x = (13.333 - img_w_in) / 2.0
+        slide.shapes.add_picture(str(png_path), Inches(left_x), Inches(top_y), width=Inches(img_w_in), height=Inches(img_h_in))
+
+        if caption:
+            cb = slide.shapes.add_textbox(Inches(0.55), Inches(6.55), Inches(12.23), Inches(0.75))
+            ctf = cb.text_frame
+            ctf.word_wrap = True
+            cp = ctf.paragraphs[0]
+            cp.text = str(caption)
+            cp.font.size = Pt(10.5)
+            cp.font.color.rgb = RGBColor(0x33, 0x41, 0x55)
+
+        notes_lines = ["Scientific Figure Provenance Notes"]
+        if source_hashes:
+            for k, v in sorted(source_hashes.items()):
+                notes_lines.append(f"- Source: {k} (sha256={v})")
+        if reproduce_cmd:
+            notes_lines.append(f"- Reproduce: {reproduce_cmd}")
+        slide.notes_slide.notes_text_frame.text = "\n".join(notes_lines)
+
+        pptx_path.parent.mkdir(parents=True, exist_ok=True)
+        prs.save(str(pptx_path))
+        return True, str(pptx_path)
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
 def resolve_input_path(file_ref: str, input_dir: Optional[Path] = None, work_dir: Optional[Path] = None) -> Path:
     """Resolve a file reference against absolute path, input_dir, work_dir, or CWD."""
     p = Path(file_ref)

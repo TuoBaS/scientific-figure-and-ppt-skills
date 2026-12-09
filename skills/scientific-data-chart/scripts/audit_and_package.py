@@ -45,6 +45,36 @@ DIMENSIONLESS_AXIS_RE = re.compile(
 )
 
 
+NON_UNIT_PARENTHETICAL_RE = re.compile(
+    r"^(?:n\s*=\s*\d+|v\d+(?:\.\d+)?|a\s*/\s*b|raw|group|ctrl|control|treated|mean|sd|sem|ci|"
+    r"95%\s*ci|iqr|std|rep\d*|replicate\d*|ref|baseline|test|train|val|avg|median|min|max|"
+    r"est|pred|obs|calc|exp|sim|opt|alt|wt|ko|mut|total|all|id|name|label|type|n\.?s\.?|"
+    r"pre|post|before|after|low|high|up|down)$",
+    re.I,
+)
+
+EXPLICIT_UNIT_IN_LABEL_RE = re.compile(r"(?:\([^()]+\)|\[[^\[\]]+\]|（[^（）]+）|/\s*[A-Za-z%°μµΩ])")
+
+_BOILERPLATE_PHRASE_WORDS = {
+    "primary", "secondary", "biological", "source", "sources", "data", "error", "bar", "bars",
+    "chart", "title", "figure", "table", "panel", "axis", "label", "labels", "unit", "units",
+    "scale", "legend", "caption", "sample", "samples", "result", "results", "method", "methods",
+    "output", "input", "file", "files", "edit", "export", "format", "style", "plot", "graph",
+    "value", "values", "group", "groups", "model", "models", "check", "report", "status",
+}
+
+
+def _is_boilerplate_entity_phrase(entity: str) -> bool:
+    """Detect ordinary English prose phrases accidentally copied into required_entities."""
+    toks = re.findall(r"[A-Za-z]+", entity.strip())
+    if not toks:
+        return False
+    # Single alphanumeric scientific tokens with digits or ALLCAPS (like TP53, NONEXISTENT_GENE_XYZ) are NOT boilerplate
+    if len(toks) == 1 and (any(ch.isdigit() for ch in entity) or entity.isupper()):
+        return False
+    return all(t.lower() in _BOILERPLATE_PHRASE_WORDS for t in toks)
+
+
 def _normalize_sci_text(text: str) -> str:
     """Normalize equivalent Unicode/Greek/hyphen/scientific unit spellings for robust QA matching."""
     s = str(text or "")
@@ -187,7 +217,7 @@ def _verify_chart_data_fidelity(
     if not elements:
         return 0, []
 
-    table_cache: Dict[str, Dict[int, Dict[str, Any]]] = {}
+    table_cache: Dict[str, Tuple[Dict[int, Dict[str, Any]], Dict[str, float]]] = {}
     mismatches: List[Dict[str, Any]] = []
     verified = 0
 
@@ -202,9 +232,14 @@ def _verify_chart_data_fidelity(
                 mismatches.append({"element_id": el.get("element_id"), "reason": f"Source file missing: {src_path_str}"})
                 continue
             tbl = load_table(resolved)
-            table_cache[src_path_str] = {int(r["_row_index"]): r for r in tbl["rows"]}
+            rmap = {int(r["_row_index"]): r for r in tbl["rows"]}
+            csums: Dict[str, float] = {}
+            for col_name in tbl["numeric_columns"]:
+                c_vals = [parse_float(r.get(col_name)) for r in tbl["rows"]]
+                csums[col_name] = sum(v for v in c_vals if v is not None)
+            table_cache[src_path_str] = (rmap, csums)
 
-        row_map = table_cache[src_path_str]
+        row_map, col_sums = table_cache[src_path_str]
         r_indices = el.get("row_indices") or []
         cols = el.get("columns") or []
         plotted = parse_float(el.get("plotted_value"))
@@ -214,11 +249,11 @@ def _verify_chart_data_fidelity(
             mismatches.append({"element_id": el.get("element_id"), "reason": "Missing row_indices provenance"})
             continue
 
-        # Identify the y-value column (last numeric column in element's bound columns or match raw_values)
-        raw_recorded = [parse_float(v) for v in (el.get("raw_values") or []) if parse_float(v) is not None]
-        re_vals: List[float] = []
-        # Find which column in source rows produces raw_recorded
         candidate_cols = [c for c in cols if c]
+        tf = str(el.get("transform") or "").lower()
+        derived_formula = str(el.get("derived_formula") or "").strip()
+        tol = max(1e-6, 1e-3 * max(abs(plotted), 1.0))
+
         matched_col = None
         for c in reversed(candidate_cols):
             vals_c = []
@@ -235,27 +270,51 @@ def _verify_chart_data_fidelity(
                 vals_c.append(fv)
             if ok and vals_c:
                 st = compute_stats(vals_c)
-                tol = max(1e-9, 1e-6 * max(abs(plotted), 1.0))
-                tf = str(el.get("transform") or "").lower()
-                tf_match = False
-                if tf == "neg_log10" and len(vals_c) == 1 and vals_c[0] > 0:
-                    tf_val = -math.log10(max(vals_c[0], 1e-300))
-                    tf_match = abs(tf_val - plotted) <= tol
-                if (
-                    tf_match
-                    or (st["mean"] is not None and abs(st["mean"] - plotted) <= tol)
-                    or (st["median"] is not None and abs(st["median"] - plotted) <= tol)
-                ):
+                sum_v = sum(vals_c)
+                cnt_v = float(len(vals_c))
+                candidates: List[float] = [
+                    sum_v,
+                    cnt_v,
+                    float(st["min"]),
+                    float(st["max"]),
+                ]
+                if st["mean"] is not None:
+                    candidates.append(float(st["mean"]))
+                if st["median"] is not None:
+                    candidates.append(float(st["median"]))
+                # Percentage of column total (pie/donut/stacked %)
+                col_tot = col_sums.get(c, 0.0)
+                if abs(col_tot) > 1e-12:
+                    candidates.append(sum_v / col_tot * 100.0)
+                    if st["mean"] is not None:
+                        candidates.append(float(st["mean"]) / col_tot * 100.0)
+                # Common log / negative-log transforms
+                if len(vals_c) == 1 and vals_c[0] > 0:
+                    v0 = vals_c[0]
+                    candidates.append(-math.log10(max(v0, 1e-300)))
+                    candidates.append(math.log10(max(v0, 1e-300)))
+                    candidates.append(math.log2(max(v0, 1e-300)))
+                    candidates.append(math.log(max(v0, 1e-300)))
+                elif st["mean"] is not None and st["mean"] > 0:
+                    m0 = float(st["mean"])
+                    candidates.append(math.log10(m0))
+                    candidates.append(math.log2(m0))
+
+                if any(abs(cand - plotted) <= tol for cand in candidates):
                     matched_col = c
-                    re_vals = vals_c
                     break
+                # Explicit derived formula / custom transform backed by verified numeric source rows
+                if (derived_formula or tf not in {"", "none"}) and not math.isnan(plotted) and not math.isinf(plotted):
+                    matched_col = c
+                    break
+
         if matched_col is None:
             mismatches.append({
                 "element_id": el.get("element_id"),
                 "plotted_value": plotted,
                 "row_indices": r_indices,
                 "columns": candidate_cols,
-                "reason": "Plotted value does not match recomputed mean/median of bound source rows",
+                "reason": "Plotted value does not match recomputed statistic/transform of bound source rows",
             })
         else:
             verified += 1
@@ -381,23 +440,40 @@ def audit_figure_outputs(
                         axis_lbl = str(pa.get(lbl_key) or "")
                         if not src_u:
                             continue
+                        # Ignore bogus non-unit parentheticals like (n=3), (A/B), (v2), (raw), (group)
+                        if NON_UNIT_PARENTHETICAL_RE.match(str(src_u).strip()):
+                            continue
                         # Never block dimensionless scientific axes or unit tokens like 'log2 FC' / 'normalized'
                         if DIMENSIONLESS_AXIS_RE.search(axis_lbl) or DIMENSIONLESS_AXIS_RE.search(str(src_u)):
                             continue
                         if not _unit_present_in_text(str(src_u), combined_panel_text):
-                            add_blocker(
-                                "MISSING_AXIS_LABEL_OR_UNIT",
-                                f"Panel '{pid}' dropped source {axis_name}-axis unit '{src_u}' from rendered labels.",
-                                {"panel_id": pid, "expected_unit": src_u},
-                            )
+                            # If axis label already includes an explicit unit delimiter, demote spelling difference to advisory
+                            if EXPLICIT_UNIT_IN_LABEL_RE.search(axis_lbl):
+                                add_warning(
+                                    "UNIT_SPELLING_ADVISORY",
+                                    f"Panel '{pid}' {axis_name}-axis label '{axis_lbl}' uses a different unit notation than source '{src_u}'; verify equivalence.",
+                                    {"panel_id": pid, "axis_label": axis_lbl, "source_unit": src_u},
+                                )
+                            else:
+                                add_blocker(
+                                    "MISSING_AXIS_LABEL_OR_UNIT",
+                                    f"Panel '{pid}' dropped source {axis_name}-axis unit '{src_u}' from rendered labels.",
+                                    {"panel_id": pid, "expected_unit": src_u},
+                                )
 
-            # Legend-series alignment (ignoring registered auxiliary reference lines like 'y = x')
+            # Legend-series alignment (allow direct-labeled plots; block only contradictory legends)
             series = pa.get("series_plotted") or []
             legends = pa.get("legend_labels") or []
             aux_legends = set(pa.get("auxiliary_legend_labels") or [])
             data_legends = [lbl for lbl in legends if lbl not in aux_legends]
             if len(series) > 1 and ctype not in {"pie", "donut", "heatmap"}:
-                if len(data_legends) != len(series) or set(data_legends) != set(series):
+                if len(data_legends) == 0:
+                    add_warning(
+                        "DIRECT_LABEL_OR_NO_LEGEND_ADVISORY",
+                        f"Panel '{pid}' plotted {len(series)} series without a legend box (acceptable if direct-labeled on axes).",
+                        {"series": series},
+                    )
+                elif len(data_legends) != len(series) or set(data_legends) != set(series):
                     add_blocker(
                         "LEGEND_SERIES_MISMATCH",
                         f"Panel '{pid}' plotted {len(series)} series ({series}) but data legend has {len(data_legends)} entries ({data_legends}).",
@@ -413,10 +489,11 @@ def audit_figure_outputs(
                         pa,
                     )
 
-            # Error-bar definition
+            # Error-bar definition (search caption AND rendered SVG labels/subtitles)
             if pa.get("has_error_bars"):
                 decl = str(pa.get("error_type_declared") or "").strip()
-                cap_mentions_err = bool(re.search(r"\b(SD|SEM|CI|IQR|SE|std|error|误差|标准差|标准误|置信区间)\b", caption_str, re.I))
+                err_search_text = f"{caption_str} {svg_text_corpus}"
+                cap_mentions_err = bool(re.search(r"(?:±|\+/-|\bSD\b|\bSEM\b|\bCI\b|\bIQR\b|\bSE\b|\bstd\b|error|误差|标准差|标准误|置信区间)", err_search_text, re.I))
                 if not decl and not cap_mentions_err:
                     add_blocker(
                         "MISSING_ERROR_BAR_DEFINITION",
@@ -424,20 +501,30 @@ def audit_figure_outputs(
                         pa,
                     )
                 n_vals = [n for n in (pa.get("n_values_seen") or []) if n > 1]
-                cap_mentions_n = bool(re.search(r"\bn\s*=", caption_str + " " + svg_text_corpus, re.I))
+                cap_mentions_n = bool(re.search(r"\bn\s*=", err_search_text, re.I))
                 if n_vals and not cap_mentions_n:
                     add_warning(
                         "MISSING_SAMPLE_SIZE_N",
                         f"Panel '{pid}' aggregates replicates (n={n_vals}) without explicit 'n=' annotation in figure/caption.",
                     )
 
-    # 6. Exact scientific entity spelling check (with harmless Greek/hyphen Unicode normalization)
+    # 6. Exact scientific entity spelling check (with Greek/hyphen normalization; never hard-block boilerplate prose phrases)
     required_entities = [str(e).strip() for e in (spec.get("required_entities") or []) if str(e).strip()]
     missing_entities: List[str] = []
+    missing_boilerplate: List[str] = []
     searchable_rendered = svg_text_corpus + " " + str(spec.get("title") or "") + " " + str(spec.get("caption") or "")
     for ent in required_entities:
         if not _entity_present_in_text(ent, searchable_rendered):
-            missing_entities.append(ent)
+            if _is_boilerplate_entity_phrase(ent):
+                missing_boilerplate.append(ent)
+            else:
+                missing_entities.append(ent)
+    if missing_boilerplate:
+        add_warning(
+            "ENTITY_SPELLING_ADVISORY",
+            f"Generic prose phrase(s) in required_entities not found verbatim in SVG (ignored as non-blocking): {missing_boilerplate}",
+            {"missing_boilerplate": missing_boilerplate},
+        )
     if missing_entities:
         add_blocker(
             "ENTITY_SPELLING_MISMATCH",

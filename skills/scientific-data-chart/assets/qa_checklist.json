@@ -102,6 +102,21 @@
       "severity": "warning",
       "description": "Wide PNG (>=1000 px) omits >=250 DPI pHYs header (typical of rsvg-convert/PyMuPDF); pixel density is sufficient."
     },
+    "UNIT_SPELLING_ADVISORY": {
+      "checkpoint": "legend_annotations",
+      "severity": "warning",
+      "description": "Axis label includes an explicit unit whose notation differs slightly from the source header; verify unit equivalence."
+    },
+    "DIRECT_LABEL_OR_NO_LEGEND_ADVISORY": {
+      "checkpoint": "legend_annotations",
+      "severity": "warning",
+      "description": "Multi-series panel omits a legend box (acceptable for direct-labeled curves/bars)."
+    },
+    "ENTITY_SPELLING_ADVISORY": {
+      "checkpoint": "scientific_entities",
+      "severity": "warning",
+      "description": "Generic prose phrase in required_entities was not found verbatim in SVG text."
+    },
     "OPTIONAL_EXPORT_UNAVAILABLE": {
       "checkpoint": "export_format",
       "severity": "warning",

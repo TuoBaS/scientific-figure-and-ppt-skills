@@ -28,7 +28,7 @@ python -B /skills/weekly-skill/scripts/inspect_inputs.py \
   --input-dir /input --work-dir /app/work --emit-skeleton
 ```
 
-Inspect `/app/work/inspection_report.json` and `/app/work/draft_figure_spec.json`. For PDF primary sources, read actual extracted text/pages instead of assuming content from filenames or labels.
+Inspect `/app/work/inspection_report.json` and `/app/work/draft_figure_spec.json`. For PDF primary sources, read full page-indexed text at `/app/work/<stem>_indexed_text.txt` (`pdf_sources[*].indexed_text_path`). `required_entities` starts as `[]` (suggestions in `_candidate_entities_hint`) — add ONLY verified domain entities.
 
 ## Step 2: Choose Path A (Fast Declarative) or Path B (Custom Bespoke)
 
@@ -69,7 +69,7 @@ python -B /skills/weekly-skill/scripts/run_pipeline.py --audit-existing \
 ## Step 3: Post-Run QA, Zero-Null Contract & Visual Verification
 
 1. **Exit code & blockers**: `run_pipeline.py` exits `0` (`status="completed"`) whenever `hard_blocker_count == 0`; non-blocking advisories never downgrade `status`. Fix any `[HARD_BLOCKER:...]` and re-run.
-2. **Zero-`null` `output_contract`**: If stdout shows `[CONTRACT_GAP]`, re-run with `--extra-result-fields '{"field": value}'` (or `@/app/work/extra.json`) so `/app/output/result.json` has zero `null` values and every contract key populated.
+2. **Zero-`null` `output_contract`**: If stdout shows `[CONTRACT_GAP]`, write `/app/work/extra_contract_fields.json` (auto-loaded) or pass `--extra-result-fields '{"field": value}'` so `/app/output/result.json` has zero `null` values and every contract key populated. Pass `--export-pptx` if a `.pptx` slide deliverable is also requested.
 3. **Visual check**: Inspect `/app/output/<basename>.png` and `qa_report.json` (`png_visual`, `svg_forensics`) for clipping, overlap, CJK glyph clarity, and multi-panel alignment.
 4. **Honesty**: If source materials are genuinely missing/corrupt, keep `status="partial"` and document exact limits in `uncertainty`.
 

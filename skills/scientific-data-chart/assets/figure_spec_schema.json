@@ -121,6 +121,8 @@
           "baseline_override_justification": { "type": "string" },
           "colormap": { "type": "string", "default": "viridis" },
           "legend_loc": { "type": "string", "default": "best" },
+          "show_legend": { "type": "boolean" },
+          "direct_labels": { "type": "boolean", "default": false },
           "x_tick_rotation": { "type": "number", "default": 0 },
           "significance": {
             "type": "array",

@@ -14,6 +14,7 @@ from common_io import (
     CJK_RE,
     convert_svg_to_pdf_and_png,
     discover_fonts,
+    export_figure_pptx,
     has_cjk,
     load_presets,
     resolve_input_path,
@@ -745,6 +746,25 @@ def render_diagram_figure(
     fig.savefig(png_path, format="png", dpi=dpi, **save_kw)
     plt.close(fig)
 
+    extra_exports: Dict[str, str] = {}
+    if "pptx" in spec.get("export", {}).get("formats", []):
+        pp = output_dir / f"{basename}.pptx"
+        ok_pptx, msg_pptx = export_figure_pptx(
+            png_path=png_path,
+            pptx_path=pp,
+            title=str(spec.get("title") or ""),
+            caption=str(spec.get("caption") or ""),
+            source_hashes=source_hashes,
+            reproduce_cmd=f"python -B {repro_path.name}",
+        )
+        if ok_pptx:
+            extra_exports["pptx"] = msg_pptx
+        else:
+            warnings_out.append({
+                "code": "OPTIONAL_EXPORT_UNAVAILABLE",
+                "message": f"Optional PPTX export skipped ({msg_pptx}).",
+            })
+
     _write_diagram_reproduce_script(repro_path, spec_copy_name, input_dir, source_hashes)
     mapping_doc = {
         "mode": "diagram",
@@ -756,16 +776,19 @@ def render_diagram_figure(
     }
     write_json(output_dir / "source_data_mapping.json", mapping_doc)
 
+    exports_dict = {
+        "svg": str(svg_path),
+        "pdf": str(pdf_path),
+        "png": str(png_path),
+        "reproduce_script": str(repro_path),
+        "spec_json": str(output_dir / spec_copy_name),
+        "source_data_mapping": str(output_dir / "source_data_mapping.json"),
+    }
+    exports_dict.update(extra_exports)
+
     return {
         "backend": "matplotlib",
-        "exports": {
-            "svg": str(svg_path),
-            "pdf": str(pdf_path),
-            "png": str(png_path),
-            "reproduce_script": str(repro_path),
-            "spec_json": str(output_dir / spec_copy_name),
-            "source_data_mapping": str(output_dir / "source_data_mapping.json"),
-        },
+        "exports": exports_dict,
         "font_info": font_info,
         "panel_audits": [],
         "diagram_audit": {

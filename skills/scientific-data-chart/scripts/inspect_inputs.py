@@ -25,6 +25,7 @@ from common_io import (
     probe_libraries,
     sha256_file,
     write_json,
+    write_text,
 )
 
 TABULAR_EXTS = {".csv", ".tsv", ".xlsx", ".json"}
@@ -34,10 +35,27 @@ SCRIPT_EXTS = {".py"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 BIO_ENTITY_RE = re.compile(
-    r"\b(?:[A-Z][A-Z0-9]{1,7}(?:-[A-Z0-9]{1,4})?|[A-Z][a-z]+\s+[a-z]{3,16}|"
-    r"IL-\d+[a-z]?|TNF-[αa]|IFN-[γg]|TGF-[βb]\d?|NF-[κk]B|p53|TP53|BRCA\d|"
-    r"PI3K|AKT\d?|mTORC?\d?|MAPK\d?|ERK\d?/?\d?|STAT\d[a-z]?|JAK\d?|AMPK|ROS|ATP|NADPH?)\b"
+    r"\b(?:IL-\d+[a-z]?|TNF-[αa]|IFN-[γg]|TGF-[βb]\d?|NF-[κk]B|p53|TP53|BRCA\d|"
+    r"PI3K|AKT\d?|mTORC?\d?|MAPK\d?|ERK\d?/?\d?|STAT\d[a-z]?|JAK\d?|AMPK|ROS|ATP|NADPH?|"
+    r"[A-Z][A-Z0-9]{2,7}(?:-[A-Z0-9]{1,4})?|"
+    r"[A-Z][a-z]{2,14}\s+[a-z]{4,16})\b"
 )
+
+_TITLECASE_STOP_FIRST = {
+    "the", "this", "that", "these", "those", "primary", "secondary", "source", "actual",
+    "concrete", "real", "original", "final", "initial", "error", "chart", "figure", "table",
+    "panel", "axis", "unit", "units", "scale", "model", "models", "method", "methods",
+    "result", "results", "sample", "samples", "control", "group", "groups", "value", "values",
+    "time", "plot", "plots", "edit", "edits", "export", "exports", "file", "files", "case",
+    "task", "note", "notes", "legend", "label", "labels", "title", "caption", "review",
+    "output", "input", "format", "formats", "style", "color", "font", "size", "width",
+    "height", "report", "check", "status", "change", "record", "records", "version",
+    "target", "draft", "data", "scientific", "biological", "experimental", "statistical",
+    "please", "ensure", "include", "return", "create", "generate", "provide", "provided",
+    "using", "based", "where", "when", "with", "from", "into", "each", "both", "only",
+    "must", "should", "does", "never", "always", "all", "any", "for", "and", "but", "not",
+    "section", "page", "part", "step", "mode", "path", "type", "name", "list", "summary",
+}
 
 
 def extract_candidate_entities(text: str, limit: int = 30) -> List[str]:
@@ -46,12 +64,20 @@ def extract_candidate_entities(text: str, limit: int = 30) -> List[str]:
         "PDF", "PNG", "DPI", "JSON", "RGB", "CMYK", "FIG", "FIGURE", "TABLE",
         "HTTP", "HTTPS", "URL", "UTF", "API", "LLM", "SKILL", "CASE", "TASK",
         "MEAN", "SEM", "STD", "IQR", "ANOVA", "RMSE", "MAE", "NOTE", "DATA",
+        "PPTX", "XLSX", "HTML", "YAML", "TODO", "PASS", "FAIL", "WARN", "TRUE",
+        "FALSE", "NONE", "NULL", "AUTO", "EDIT", "MODE", "PATH", "SPEC", "FONT",
+        "TEXT", "LINE", "PLOT", "BARS", "AXIS", "UNIT", "STEP", "CODE", "PAGE",
+        "SHA", "MD5", "XML", "DOM", "CLI", "OCR", "CJK", "AUC", "ROC", "FPR", "TPR",
     }
     counts: Dict[str, int] = {}
     for m in BIO_ENTITY_RE.finditer(text or ""):
         tok = m.group(0).strip()
         if tok.upper() in stop or len(tok) < 2:
             continue
+        if " " in tok:
+            first_w, second_w = tok.split(" ", 1)
+            if first_w.lower() in _TITLECASE_STOP_FIRST or second_w.lower() in _TITLECASE_STOP_FIRST:
+                continue
         counts[tok] = counts.get(tok, 0) + 1
     ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
     return [k for k, _ in ranked[:limit]]
@@ -129,7 +155,8 @@ def build_skeleton(
         "palette": "okabe_ito",
         "column_layout": "double",
         "source_files": source_files,
-        "required_entities": entities[:12],
+        "required_entities": [],
+        "_candidate_entities_hint": entities[:12],
         "export": {
             "basename": "figure_main",
             "formats": ["svg", "pdf", "png"],
@@ -297,6 +324,7 @@ def main() -> int:
     errors: List[Dict[str, str]] = []
 
     corpus_texts: List[str] = [task_text, json.dumps(case_obj, ensure_ascii=False)]
+    source_corpus_texts: List[str] = []
 
     for p in all_files:
         if p.name in {"case.json", "task.md"}:
@@ -309,14 +337,22 @@ def main() -> int:
                     summary_tbl = {k: v for k, v in tbl.items() if k != "rows"}
                     summary_tbl["sample_rows"] = tbl["rows"][:5]
                     tabular_info.append(summary_tbl)
-                    corpus_texts.append(" ".join(tbl["columns"]))
+                    col_line = " ".join(tbl["columns"])
+                    corpus_texts.append(col_line)
+                    source_corpus_texts.append(col_line)
                     for r in tbl["rows"][:30]:
-                        corpus_texts.append(" ".join(str(v) for k, v in r.items() if k != "_row_index"))
+                        row_line = " ".join(str(v) for k, v in r.items() if k != "_row_index")
+                        corpus_texts.append(row_line)
+                        source_corpus_texts.append(row_line)
                 else:
                     doc_snippets.append({"source_path": str(p), "filename": p.name, "sha256": sha256_file(p), "note": "JSON non-tabular object"})
             elif ext == ".pdf":
-                pdf = extract_pdf_content(p)
+                pdf = extract_pdf_content(p, max_pages=100)
+                idx_txt_path = work_dir / f"{p.stem}_indexed_text.txt"
+                page_chunks = [f"--- PAGE {pg['page']} ---\n{pg['text'].strip()}" for pg in pdf.get("pages", [])]
+                write_text(idx_txt_path, "\n\n".join(page_chunks) + ("\n" if page_chunks else ""))
                 pdf_summary = {k: v for k, v in pdf.items() if k != "pages"}
+                pdf_summary["indexed_text_path"] = str(idx_txt_path)
                 pdf_summary["page_previews"] = [
                     {"page": pg["page"], "snippet": pg["text"][:600]}
                     for pg in pdf.get("pages", [])[:6]
@@ -324,10 +360,13 @@ def main() -> int:
                 pdf_info.append(pdf_summary)
                 for pg in pdf.get("pages", []):
                     corpus_texts.append(pg["text"])
+                    source_corpus_texts.append(pg["text"])
             elif ext in SVG_EXTS:
                 svg = inspect_svg(p)
                 svg_info.append(svg)
-                corpus_texts.extend(t["text"] for t in svg.get("texts", []))
+                svg_txts = [t["text"] for t in svg.get("texts", [])]
+                corpus_texts.extend(svg_txts)
+                source_corpus_texts.extend(svg_txts)
             elif ext in SCRIPT_EXTS:
                 sc = inspect_plot_script(p)
                 script_info.append(sc)
@@ -346,14 +385,16 @@ def main() -> int:
                     "preview": txt[:800],
                 })
                 corpus_texts.append(txt)
+                source_corpus_texts.append(txt)
             elif ext in IMAGE_EXTS:
                 image_files.append({"source_path": str(p), "filename": p.name, "sha256": sha256_file(p)})
         except Exception as exc:
             errors.append({"file": str(p), "error": f"{type(exc).__name__}: {exc}"})
 
     full_corpus = "\n".join(corpus_texts)
+    entity_corpus = "\n".join(source_corpus_texts) if source_corpus_texts else full_corpus
     need_cjk = has_cjk(full_corpus)
-    entities = extract_candidate_entities(full_corpus)
+    entities = extract_candidate_entities(entity_corpus)
     mode = infer_mode(task_text, case_obj, tabular_info, svg_info, script_info, pdf_info)
     fonts = discover_fonts(preset_name="chinese_journal" if need_cjk else "nature", need_cjk=need_cjk)
     libs = probe_libraries()
@@ -402,7 +443,7 @@ def main() -> int:
     for tbl in tabular_info:
         print(f"  [TABLE] {tbl['filename']} rows={tbl['row_count']} cols={tbl['columns']} num={tbl['numeric_columns']} missing={ {k:v for k,v in tbl['missing_counts'].items() if v} }")
     for pdf in pdf_info:
-        print(f"  [PDF] {pdf['filename']} pages={pdf['page_count']} chars={pdf['char_count']} method={pdf['method']}")
+        print(f"  [PDF] {pdf['filename']} pages={pdf['page_count']} chars={pdf['char_count']} method={pdf['method']} indexed_text={pdf.get('indexed_text_path')}")
     for svg in svg_info:
         print(f"  [SVG] {svg['filename']} texts={svg['text_count']} paths={svg['path_count']} rainbow={svg['rainbow_suspect']} overlaps={len(svg['overlap_suspects'])}")
     for sc in script_info:
