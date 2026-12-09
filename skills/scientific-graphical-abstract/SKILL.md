@@ -1,6 +1,6 @@
 ---
 name: scientific-graphical-abstract
-description: Create or surgically edit source-bound, layered editable scientific Graphical Abstracts (SVG + vector PDF + high-DPI PNG + TOC thumbnail and grayscale print previews) with journal dimension presets, provenance mapping, and programmatic visual QA.
+description: Create, surgically edit, or audit-and-export bespoke source-bound scientific Graphical Abstracts (layered editable SVG + vector PDF + high-DPI PNG + TOC thumbnail and grayscale print previews) with journal presets, provenance mapping, and visual QA.
 ---
 
 # Scientific Graphical Abstract Skill
@@ -9,18 +9,18 @@ Produce publication-grade, single-page scientific **Graphical Abstracts** (`Prob
 
 ## Scope & Hard Rules
 
-- **In scope**: Visual narrative extraction, domain scientific motifs, strictly source-bound vector mini-charts & KPI callouts, journal aspect-ratio formatting, colorblind/grayscale accessibility, source-preserving surgical SVG editing, and export QA.
-- **Out of scope**: Full manuscript prose writing, new statistical modeling, or experimental protocol design.
-- **Non-negotiable integrity rules**:
-  1. **Read actual input files first** (`/input/case.json`, `/input/task.md`, PDFs, CSV/TSV/JSON tables, existing `.svg`). Never infer or fabricate data from topic labels.
-  2. **Never invent metrics, curves, units, or error bars.** Every plotted number and KPI must trace to inspected sources or be explicitly omitted with an uncertainty note.
-  3. **No mini-poster cramming.** Condense prose into clean visual grammar, short phrases, and clear spatial/causal arrows (`activate ->`, `inhibit -|`, `convert`, `indirect -->`) while preserving key validity conditions (e.g., pH, temperature, `n`, species, dataset).
-  4. **Zero `null` `output_contract` fields.** Resolve every required contract field reported by `[CONTRACT_GAP]` via `--extra-result-fields`.
-  5. **Honest `status` discipline**: Exit `0` (`status="completed"`) when `hard_blocker_count == 0`. Downgrade to `status="partial"` ONLY for genuine unresolvable blockers (e.g., encrypted/unreadable PDF, missing source data, unavailable renderer) and clearly document limitations.
+- **In scope**: Visual narrative extraction, domain motifs, source-bound mini-charts & KPIs, journal aspect-ratio presets, colorblind/grayscale safety, source-preserving surgical SVG editing, bespoke SVG audit-and-export, and QA.
+- **Out of scope**: Full manuscript prose writing, new statistical modeling, or experimental design.
+- **Non-negotiable rules**:
+  1. **Read actual input files first** (`/input/case.json`, `/input/task.md`, PDFs, CSV/TSV/JSON tables, existing `.svg`). Never invent data from labels.
+  2. **Never fabricate metrics, curves, units, or error bars.** Equivalent units (`ug/mL`=`μg/mL`, `degC`=`°C`, `fold`=`x`) and exact derived ratios/deltas are verified against sources; omit missing data with an uncertainty note.
+  3. **No mini-poster walls.** Use crisp visual grammar and causal arrows (`activate ->`, `inhibit -|`, `convert`, `indirect -->`) while preserving validity conditions (`pH`, temp, `n`, species, dataset).
+  4. **Zero `null` `output_contract` fields.** Close every `[CONTRACT_GAP]` via `--extra-result-fields`.
+  5. **Honest `status`**: Exit `0` (`status="completed"`) when `hard_blocker_count == 0`. Set `status="partial"` ONLY for genuine unresolvable blockers (encrypted/corrupt PDF, missing source data, unavailable renderer).
 
 ## 3-Step Harbor Execution Loop
 
-Runtime paths: Skill at `/skills/weekly-skill`, inputs at `/input`, scratch at `/app/work`, final deliverables at `/app/output`. Budget: **64 requests / 900 s** — save a working verified deliverable early, then refine if needed.
+Paths: Skill `/skills/weekly-skill`, inputs `/input`, work `/app/work`, deliverables `/app/output`. Budget: **64 requests / 900 s** — deliver a verified build early, then refine.
 
 ### Step 1: Inspect Materials & Emit Draft Skeleton
 
@@ -31,27 +31,23 @@ python3 -B /skills/weekly-skill/scripts/inspect_case.py \
   --emit-skeleton /app/work/draft_ga_spec.json
 ```
 
-Read `/app/work/inspection_summary.json` (and `/input/task.md`, plus full PDF/CSV extracts if needed) to verify:
-- Mode: **`create`** (from papers/tables/descriptions) vs **`edit`** (existing `.svg` requires source-preserving revision).
-- Target journal preset or custom `width x height` & DPI.
-- Exact scientific entities, causal/spatial relationships, real numeric values/units, and validity conditions.
-- Required `output_contract` fields in `/input/case.json`.
+Read `/app/work/inspection_summary.json` and `/input/task.md` to confirm:
+- **Path A (Structured Create / Surgical Edit)** vs **Path B (Bespoke Custom SVG + `--mode audit-existing`)**.
+- Target journal preset (or custom `width x height` & DPI), exact entities/relations/numbers, and `output_contract` fields.
 
-### Step 2: Author Verified `/app/work/ga_spec.json`
+### Step 2: Author `/app/work/ga_spec.json` (Path A) OR Craft/Edit Bespoke SVG (Path B)
 
-Refine `/app/work/draft_ga_spec.json` into `/app/work/ga_spec.json` (replace ALL `[PLACEHOLDER]` markers; consult `references/visual_grammar.md`, `references/journal_specs.json`, `references/palettes.json`, and `templates/ga_spec_schema.json`).
-
-- **Create Mode (`"mode": "create"`)**:
-  - Pick matching `journal_preset` (or `"custom"` with exact `canvas.width_px`/`height_px`/`unit`/`target_dpi`), `palette` (`nature_biomed`, `cell_molecular`, `acs_materials`, `okabe_ito_clean`, `viridis_data`), and `language` (`en`, `zh`, `bilingual`).
-  - Define 2-4 crisp panels (`problem`, `mechanism`/`method`, `result`, optional `conclusion`), assigning strongest width weight to the core mechanism (`~0.41` in 3-panel wide layouts).
-  - Choose domain motifs (`cell_membrane`, `cell_organelle`, `protein_complex`, `dna_rna_helix`, `antibody_y`, `vesicle_liposome`, `pathway_chain`, `catalyst_surface`, `nanoparticle_core_shell`, `crystal_lattice`, `benzene_molecule`, `electrode_cell`, `microfluidic_chip`, `sensor_probe`, `spectrometer_beam`, `neural_layers`, `encoder_decoder`, `database_cohort`, `comparison_split`) and strictly source-bound `mini_chart` (`bar`, `grouped_bar`, `line_series`, `scatter`, `heatmap_grid`) + headline `kpis`.
-  - Include `legend`, `conditions` (experimental scope), optional `scale_bar`, `sources`, and honest `uncertainty`.
-- **Surgical Edit Mode (`"mode": "edit"`)**:
-  - Set `"edit_plan": {"source_svg": "/input/...", "target_preset": "...", "operations": [...]}` to edit existing `.svg` **without flattening or destroying untouched layers**.
-  - Supported surgical ops: `replace_text`, `trim_text`, `remove_elements`, `recolor_palette`, `resize_canvas` / `adapt_journal`, `translate_layer`, `set_attribute`, `inject_badge`, `inject_scale_bar`, `inject_legend`.
+- **Path A1 — Structured Create (`"mode": "create"`)**:
+  - Refine `/app/work/draft_ga_spec.json` into `/app/work/ga_spec.json` (replace ALL `[PLACEHOLDER]` markers; see `references/visual_grammar.md`, `references/journal_specs.json`, `references/palettes.json`, `templates/ga_spec_schema.json`).
+  - Define 2–4 panels (`problem`, `mechanism`/`method`, `result`, optional `conclusion`), domain motifs (`cell_membrane`, `cell_organelle`, `protein_complex`, `dna_rna_helix`, `antibody_y`, `vesicle_liposome`, `pathway_chain`, `catalyst_surface`, `nanoparticle_core_shell`, `crystal_lattice`, `benzene_molecule`, `electrode_cell`, `microfluidic_chip`, `sensor_probe`, `spectrometer_beam`, `neural_layers`, `encoder_decoder`, `database_cohort`, `comparison_split`), source-bound `mini_chart` (`bar`, `grouped_bar`, `line_series`, `scatter`, `heatmap_grid`), `kpis`, `legend`, `conditions`, optional `scale_bar`, `sources`, and `uncertainty`.
+- **Path A2 — Surgical Edit (`"mode": "edit"`)**:
+  - Set `"edit_plan": {"source_svg": "/input/...", "target_preset": "...", "operations": [...]}` to revise existing `.svg` **without destroying untouched layers** (`replace_text`, `trim_text`, `remove_elements`, `recolor_palette`, `resize_canvas`/`adapt_journal`, `translate_layer`, `set_attribute`, `inject_badge`, `inject_scale_bar`, `inject_legend`).
+- **Path B — Bespoke Custom SVG Escape Hatch (`--mode audit-existing`)**:
+  - When a case requires specialized custom biological/structural artwork or bespoke SVG surgery beyond template motifs, write/edit a clean layered SVG (semantic `<g id>`, live `<text>`, `data-provenance` tags, colorblind-safe palette) to `/app/work/custom.svg`, then pass it directly to Step 3 with `--mode audit-existing --svg /app/work/custom.svg` (plus `--starting-svg /input/orig.svg` if editing an existing file!).
 
 ### Step 3: Run 1-Command Pipeline, Inspect Previews & Close Gaps
 
+**Path A (Create / Surgical Edit)**:
 ```bash
 python3 -B /skills/weekly-skill/scripts/run_pipeline.py \
   --spec /app/work/ga_spec.json \
@@ -61,17 +57,25 @@ python3 -B /skills/weekly-skill/scripts/run_pipeline.py \
   --work-dir /app/work
 ```
 
-Outputs written to `/app/output/`:
-- `graphical_abstract.svg` (layered editable source, live `<text>`, semantic `<g id="layer-...">`)
-- `graphical_abstract.pdf` (vector PDF) & `graphical_abstract.png` (high-DPI `>= 300 DPI`)
-- `graphical_abstract_toc_thumb.png` (journal TOC legibility simulation) & `graphical_abstract_grayscale.png` (grayscale print check)
-- `provenance_map.json`, `audit_report.json`, `figure_gold_standard.json`, `figure_gold_standard.md`, `result.json` (plus `change_records.json` & `svg_diff.json` in edit mode)
+**Path B (Bespoke / Custom-Edited SVG Audit & Export)**:
+```bash
+python3 -B /skills/weekly-skill/scripts/run_pipeline.py \
+  --mode audit-existing \
+  --svg /app/work/custom.svg \
+  [--starting-svg /input/original.svg] \
+  [--preset nature_banner] \
+  --case-json /input/case.json \
+  --source-dir /input \
+  --out-dir /app/output \
+  --work-dir /app/work
+```
 
-**Verification & Fast Fix Loop**:
-1. Check stdout for `[BLOCKER]` or `[CONTRACT_GAP]`.
-2. Visually inspect `graphical_abstract.png` and `graphical_abstract_toc_thumb.png` (if image viewing is available) or verify `figure_gold_standard.md` for overlap, truncation, entity accuracy, and TOC readability.
-3. If any `[CONTRACT_GAP]` appears for a custom field in `/input/case.json`, re-run `run_pipeline.py` with `--extra-result-fields '{"custom_field": "..."}'` (or JSON file path) until zero gaps remain.
-4. Only fix genuine hard blockers (`SVG_MISSING_OR_CORRUPT`, `NON_EDITABLE_TEXT`, `ASPECT_RATIO_MISMATCH`, `MINI_POSTER_TEXT_OVERLOAD`, `TOC_MICRO_FONT_UNREADABLE`, `SEVERE_OVERLAP_OR_CLIPPING`, `UNVERIFIED_OR_FABRICATED_METRIC`, `LOW_CONTRAST_UNREADABLE`, `SOURCE_EDIT_DESTRUCTIVE`, `RENDERER_UNAVAILABLE`). Advisory `[WARN]` items do not require downgrading `status`.
+Outputs in `/app/output/`: `graphical_abstract.svg`, `graphical_abstract.pdf`, `graphical_abstract.png` (`>= 300 DPI`), `graphical_abstract_toc_thumb.png`, `graphical_abstract_grayscale.png`, `provenance_map.json`, `audit_report.json`, `figure_gold_standard.json/.md`, `result.json` (+ `change_records.json` & `svg_diff.json` when editing).
+
+**Fast Fix Loop**:
+1. Inspect PNG + `*_toc_thumb.png` + `figure_gold_standard.md` and check stdout for `[BLOCKER]` or `[CONTRACT_GAP]`.
+2. Fill any `[CONTRACT_GAP]` custom key via `--extra-result-fields '{"key": "..."}'` until zero gaps remain.
+3. Resolve genuine hard blockers only (`SVG_MISSING_OR_CORRUPT`, `NON_EDITABLE_TEXT`, `ASPECT_RATIO_MISMATCH` >±12%, `MINI_POSTER_TEXT_OVERLOAD`, `TOC_MICRO_FONT_UNREADABLE`, `SEVERE_OVERLAP_OR_CLIPPING`, `UNVERIFIED_OR_FABRICATED_METRIC`, `LOW_CONTRAST_UNREADABLE`, `SOURCE_EDIT_DESTRUCTIVE`, `RENDERER_UNAVAILABLE`). Advisory `[WARN]` notes do not downgrade `status`.
 
 ## Journal Preset Reference
 
@@ -87,12 +91,8 @@ Outputs written to `/app/output/`:
 | `wiley_toc` | `1299 x 709` | `110.0 x 60.0 mm` | `1.83:1` | `<= 95` | `three_panel_horizontal` |
 | `grant_overview` | `1600 x 900` | `210.0 x 118.1 mm` | `1.78:1` | `<= 115` | `three_panel_horizontal` |
 
-## Package Resources
+## Package Resources & Public Repository
 
-- `scripts/inspect_case.py` — Input PDF/CSV/SVG/contract inspector & draft skeleton emitter.
-- `scripts/build_ga_svg.py` + `scripts/motif_library.py` — Pure-Python layered editable SVG & verified mini-chart builder.
-- `scripts/edit_ga_svg.py` — Source-preserving surgical SVG editor + `change_records.json` / `svg_diff.json`.
-- `scripts/render_and_audit.py` — Multi-backend PDF/PNG renderer, TOC thumbnail & grayscale simulator, and QA auditor.
-- `scripts/run_pipeline.py` — End-to-end orchestrator & zero-`null` `result.json` assembler.
-- `scripts/self_check.py` — Package hygiene and syntax validator.
-- `references/` & `templates/` — `journal_specs.json`, `palettes.json`, `visual_grammar.md`, `ga_spec_schema.json`, `minimal_example_spec.json`.
+- `scripts/`: `inspect_case.py`, `build_ga_svg.py`, `motif_library.py`, `edit_ga_svg.py`, `render_and_audit.py`, `run_pipeline.py`, `ga_common.py`, `self_check.py`.
+- `references/` & `templates/`: `journal_specs.json`, `palettes.json`, `visual_grammar.md`, `ga_spec_schema.json`, `minimal_example_spec.json`.
+- **Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/scientific-graphical-abstract

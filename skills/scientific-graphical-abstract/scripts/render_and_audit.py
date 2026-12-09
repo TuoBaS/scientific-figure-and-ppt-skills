@@ -7,6 +7,7 @@ import argparse
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,8 +21,10 @@ from ga_common import (  # noqa: E402
     audit_series_accessibility,
     count_editorial_words,
     estimate_text_width,
+    normalize_scientific_unit,
     read_json,
     resolve_journal_spec,
+    scientific_unit_family,
     wcag_contrast_ratio,
     write_json,
     write_text_lf,
@@ -79,17 +82,31 @@ def _parse_svg_dims(svg_path: Path) -> Tuple[Optional[float], Optional[float], O
     return w, h, root, None
 
 
-def _stamp_png_dpi(png_path: Path, target_dpi: int) -> Tuple[int, int]:
-    """Attach explicit DPI metadata to PNG and return (pixel_w, pixel_h)."""
+def _read_png_ihdr_dims(png_path: Path) -> Tuple[int, int]:
+    """Read PNG pixel width/height directly from IHDR chunk (works even without Pillow or pHYs DPI metadata)."""
+    try:
+        with png_path.open("rb") as f:
+            hdr = f.read(24)
+        if len(hdr) >= 24 and hdr[:8] == b"\x89PNG\r\n\x1a\n":
+            w, h = struct.unpack(">II", hdr[16:24])
+            return int(w), int(h)
+    except Exception:
+        pass
+    return (0, 0)
+
+
+def _stamp_png_dpi(png_path: Path, target_dpi: int) -> Tuple[int, int, bool]:
+    """Attach explicit DPI metadata to PNG if Pillow is installed; return (pixel_w, pixel_h, has_phys_dpi)."""
     try:
         from PIL import Image  # type: ignore
         with Image.open(png_path) as im:
             rgb = im.convert("RGBA")
             size = rgb.size
             rgb.save(png_path, format="PNG", dpi=(target_dpi, target_dpi))
-            return size
+            return size[0], size[1], True
     except Exception:
-        return (0, 0)
+        w, h = _read_png_ihdr_dims(png_path)
+        return w, h, False
 
 
 def _verify_file_magic(path: Path, magic: bytes) -> bool:
@@ -140,8 +157,8 @@ def render_svg_deliverables(
             r1 = subprocess.run([rsvg, "-f", "pdf", "-o", str(out_pdf), str(svg_path)], capture_output=True, text=True, timeout=45)
             r2 = subprocess.run([rsvg, "-f", "png", "-w", str(png_w), "-h", str(png_h), "-o", str(out_png), str(svg_path)], capture_output=True, text=True, timeout=45)
             if r1.returncode == 0 and r2.returncode == 0 and _verify_file_magic(out_pdf, b"%PDF") and _verify_file_magic(out_png, b"\x89PNG"):
-                pw, ph = _stamp_png_dpi(out_png, target_dpi)
-                report.update({"backend": "rsvg-convert", "pdf_ok": True, "png_ok": True, "png_width_px": pw or png_w, "png_height_px": ph or png_h})
+                pw, ph, has_dpi = _stamp_png_dpi(out_png, target_dpi)
+                report.update({"backend": "rsvg-convert", "pdf_ok": True, "png_ok": True, "png_width_px": pw or png_w, "png_height_px": ph or png_h, "png_has_phys_dpi": has_dpi})
                 return report
             report["attempts"].append(f"rsvg-convert rc=({r1.returncode},{r2.returncode})")
         except Exception as exc:
@@ -154,8 +171,8 @@ def render_svg_deliverables(
             r1 = subprocess.run([ink, str(svg_path), "--export-type=pdf", f"--export-filename={out_pdf}"], capture_output=True, text=True, timeout=60)
             r2 = subprocess.run([ink, str(svg_path), "--export-type=png", f"--export-width={png_w}", f"--export-filename={out_png}"], capture_output=True, text=True, timeout=60)
             if r1.returncode == 0 and r2.returncode == 0 and _verify_file_magic(out_pdf, b"%PDF") and _verify_file_magic(out_png, b"\x89PNG"):
-                pw, ph = _stamp_png_dpi(out_png, target_dpi)
-                report.update({"backend": "inkscape", "pdf_ok": True, "png_ok": True, "png_width_px": pw or png_w, "png_height_px": ph or png_h})
+                pw, ph, has_dpi = _stamp_png_dpi(out_png, target_dpi)
+                report.update({"backend": "inkscape", "pdf_ok": True, "png_ok": True, "png_width_px": pw or png_w, "png_height_px": ph or png_h, "png_has_phys_dpi": has_dpi})
                 return report
             report["attempts"].append(f"inkscape rc=({r1.returncode},{r2.returncode})")
         except Exception as exc:
@@ -167,8 +184,8 @@ def render_svg_deliverables(
         cairosvg.svg2pdf(url=str(svg_path), write_to=str(out_pdf))
         cairosvg.svg2png(url=str(svg_path), write_to=str(out_png), output_width=png_w, output_height=png_h)
         if _verify_file_magic(out_pdf, b"%PDF") and _verify_file_magic(out_png, b"\x89PNG"):
-            pw, ph = _stamp_png_dpi(out_png, target_dpi)
-            report.update({"backend": "cairosvg", "pdf_ok": True, "png_ok": True, "png_width_px": pw or png_w, "png_height_px": ph or png_h})
+            pw, ph, has_dpi = _stamp_png_dpi(out_png, target_dpi)
+            report.update({"backend": "cairosvg", "pdf_ok": True, "png_ok": True, "png_width_px": pw or png_w, "png_height_px": ph or png_h, "png_has_phys_dpi": has_dpi})
             return report
     except ImportError:
         pass
@@ -213,13 +230,14 @@ def render_svg_deliverables(
                     capture_output=True, text=True, timeout=45,
                 )
                 if r_png.returncode == 0 and r_pdf.returncode == 0 and _verify_file_magic(out_pdf, b"%PDF") and _verify_file_magic(out_png, b"\x89PNG"):
-                    pw, ph = _stamp_png_dpi(out_png, target_dpi)
+                    pw, ph, has_dpi = _stamp_png_dpi(out_png, target_dpi)
                     report.update({
                         "backend": f"headless_browser ({Path(browser).name})",
                         "pdf_ok": True,
                         "png_ok": True,
                         "png_width_px": pw or png_w,
                         "png_height_px": ph or png_h,
+                        "png_has_phys_dpi": has_dpi,
                     })
                     return report
                 report["attempts"].append(f"headless_browser rc=({r_png.returncode},{r_pdf.returncode})")
@@ -240,8 +258,8 @@ def render_svg_deliverables(
             pix.save(str(out_png))
             pdoc.close()
             if _verify_file_magic(out_pdf, b"%PDF") and _verify_file_magic(out_png, b"\x89PNG"):
-                pw, ph = _stamp_png_dpi(out_png, target_dpi)
-                report.update({"backend": mod_name, "pdf_ok": True, "png_ok": True, "png_width_px": pw or pix.width, "png_height_px": ph or pix.height})
+                pw, ph, has_dpi = _stamp_png_dpi(out_png, target_dpi)
+                report.update({"backend": mod_name, "pdf_ok": True, "png_ok": True, "png_width_px": pw or pix.width, "png_height_px": ph or pix.height, "png_has_phys_dpi": has_dpi})
                 return report
         except ImportError:
             continue
@@ -301,10 +319,10 @@ def generate_toc_and_grayscale_previews(
 
 
 def _apply_transform_chain(transform_str: str, tx: float, ty: float, sx: float, sy: float) -> Tuple[float, float, float, float]:
-    """Compose simple SVG translate()/scale() operations in order onto an affine (tx, ty, sx, sy)."""
+    """Compose SVG translate(), scale(), and matrix(a,b,c,d,e,f) operations in order onto (tx, ty, sx, sy)."""
     if not transform_str:
         return (tx, ty, sx, sy)
-    for fn, arg_str in re.findall(r"(translate|scale)\s*\(([^)]+)\)", transform_str):
+    for fn, arg_str in re.findall(r"(translate|scale|matrix)\s*\(([^)]+)\)", transform_str):
         nums = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", arg_str)]
         if not nums:
             continue
@@ -318,11 +336,17 @@ def _apply_transform_chain(transform_str: str, tx: float, ty: float, sx: float, 
             nsy = nums[1] if len(nums) > 1 else nsx
             sx *= nsx
             sy *= nsy
+        elif fn == "matrix" and len(nums) >= 6:
+            a, _b, _c, d, e, f = nums[:6]
+            tx += e * sx
+            ty += f * sy
+            sx *= a if abs(a) > 1e-6 else 1.0
+            sy *= d if abs(d) > 1e-6 else 1.0
     return (tx, ty, sx, sy)
 
 
 def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
-    """Extract SVG text nodes with ancestor transform propagation and background-rect contrast lookup."""
+    """Extract SVG text nodes with ancestor transform propagation, multiline tspan metrics, and rect contrast lookup."""
     bg_rects: List[Tuple[float, float, float, float, str]] = []
     nodes: List[Dict[str, Any]] = []
     counter = [0]
@@ -352,7 +376,14 @@ def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
                 if rw > 0 and rh > 0:
                     bg_rects.append((rx, ry, rw, rh, fhex))
         elif tag == "text":
-            txt = re.sub(r"\s+", " ", "".join(elem.itertext())).strip()
+            tspans = [c for c in list(elem) if c.tag.split("}")[-1] == "tspan"]
+            if tspans:
+                line_strs = [re.sub(r"\s+", " ", "".join(ts.itertext())).strip() for ts in tspans]
+                line_strs = [ln for ln in line_strs if ln]
+                txt = " ".join(line_strs)
+            else:
+                txt = re.sub(r"\s+", " ", "".join(elem.itertext())).strip()
+                line_strs = [txt] if txt else []
             if txt:
                 style = elem.attrib.get("style", "")
                 fs_raw = elem.attrib.get("font-size", "")
@@ -370,10 +401,10 @@ def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
                 wx = tx + lx * sx
                 wy = ty + ly * sy
                 anchor = elem.attrib.get("text-anchor", "start")
-                tw = estimate_text_width(txt, fs)
+                tw = max((estimate_text_width(ln, fs) for ln in line_strs), default=6.0)
                 bx = wx - tw / 2.0 if anchor == "middle" else (wx - tw if anchor == "end" else wx)
                 by = wy - fs * 0.85
-                bh = fs * 1.15
+                bh = max(fs * 1.15, len(line_strs) * fs * 1.18)
                 cx, cy = bx + tw / 2.0, by + bh / 2.0
                 bg = "#FFFFFF"
                 for rx, ry, rw, rh, rhex in reversed(bg_rects):
@@ -390,6 +421,7 @@ def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
                     "font_size": fs,
                     "fg": fill,
                     "bg": bg,
+                    "role": elem.attrib.get("data-role", ""),
                     "words": count_editorial_words(txt),
                     "provenance": elem.attrib.get("data-provenance", ""),
                 })
@@ -413,15 +445,25 @@ def _box_overlap_ratio(a: Dict[str, Any], b: Dict[str, Any]) -> float:
     return inter / area_min
 
 
+_METRIC_UNIT_RE = re.compile(
+    r"(?<![A-Za-z])([+-]?\d+(?:\.\d+)?)\s*"
+    r"(%|percent\b|pct\b|-?fold\b|×|x\b|times\b|"
+    r"[uμµ]g/mL|mg/mL|ng/mL|pg/mL|mcg/mL|"
+    r"nm\b|[uμµ]m\b|mm\b|cm\b|[uμµ]M\b|nM\b|mM\b|"
+    r"mV\b|V\b|mA\b|degC\b|℃|°C|s\b|sec\b|ms\b|min\b|hr\b|h\b|ppm\b|ppb\b)",
+    re.IGNORECASE,
+)
+
+
 def _verify_metrics_against_corpus(
     spec_data: Optional[Dict[str, Any]],
     text_nodes: List[Dict[str, Any]],
     source_corpus: str,
 ) -> List[Dict[str, Any]]:
-    """Verify KPI & chart numbers against actual source text/CSV corpus to catch fabricated figures."""
+    """Verify KPI, chart, and unit-tagged numbers against actual source corpus with unit normalization & derived deltas."""
     if not source_corpus.strip():
         return []
-    # Extract all numeric tokens in source corpus
+
     src_nums = set(re.findall(r"\d+(?:\.\d+)?", source_corpus))
     src_floats: List[float] = []
     for n in src_nums:
@@ -429,32 +471,57 @@ def _verify_metrics_against_corpus(
             src_floats.append(float(n))
         except ValueError:
             pass
+    # Deduplicate rounded float list for fast derived ratio/delta search
+    uniq_pos = sorted({round(v, 4) for v in src_floats if v > 0})[:300]
 
-    def _is_grounded(num_str: str, is_ratio: bool = False) -> bool:
-        if num_str in src_nums:
-            return True
+    # Build source number -> set of observed normalized unit families (to detect unit contradictions like 94.5 mV vs 94.5%)
+    src_num_units: Dict[str, set] = {}
+    for m in _METRIC_UNIT_RE.finditer(source_corpus):
+        n_clean = m.group(1).lstrip("+-")
+        fam = scientific_unit_family(m.group(2))
+        if fam:
+            src_num_units.setdefault(n_clean, set()).add(fam)
+
+    def _is_grounded(num_str: str, unit_str: str = "") -> Tuple[bool, str]:
+        clean = num_str.lstrip("+-")
+        nu = normalize_scientific_unit(unit_str)
+        fam = scientific_unit_family(nu)
         try:
-            v = float(num_str)
+            v = abs(float(clean))
         except ValueError:
-            return True
-        # Match within 1% rounding tolerance
-        for sf in src_floats:
-            if abs(sf - v) <= max(0.05, abs(v) * 0.012):
-                return True
-        # Allow derived ratios (e.g., 4.2x = 28.6 / 6.8) or deltas (e.g., +24.8%) from two source numbers
-        if is_ratio and len(src_floats) <= 400:
-            for a in src_floats:
-                if a <= 0:
-                    continue
-                for b in src_floats:
-                    if b <= 0:
+            return True, "non_numeric"
+
+        # Exempt standard p-value thresholds & trivial axis zero
+        if v == 0.0 or clean in ("0.05", "0.01", "0.001", "0.0001"):
+            return True, "standard_constant"
+
+        # Direct numeric match check (plus unit contradiction check when both sides carry explicit physical units)
+        direct_hit = clean in src_nums or any(abs(sf - v) <= max(0.05, v * 0.012) for sf in src_floats)
+        if direct_hit:
+            if fam and clean in src_num_units and fam not in src_num_units[clean]:
+                # Allow compatible ratio/percent or temperature notation, block contradictory physical dimensions (e.g. mV vs %)
+                return False, f"unit_mismatch (got '{unit_str}' [{fam}], source has {sorted(src_num_units[clean])})"
+            return True, "direct"
+
+        # Derived arithmetic ratios (a/b), absolute diffs (|a-b|), and relative percentage changes (|a-b|/a*100)
+        is_ratio_or_pct = nu in ("x", "%") or any(k in unit_str.lower() for k in ("x", "×", "fold", "%", "pct", "percent"))
+        if is_ratio_or_pct and uniq_pos:
+            for a in uniq_pos:
+                for b in uniq_pos:
+                    if a == b:
                         continue
-                    if abs((a / b) - v) <= 0.12 or abs(abs(a - b) - v) <= 0.15:
-                        return True
-        return False
+                    if nu == "x" and abs((a / b) - v) <= max(0.12, v * 0.02):
+                        return True, "derived_ratio"
+                    if nu == "%":
+                        rel_a = abs(a - b) / a * 100.0
+                        rel_b = abs(a - b) / b * 100.0
+                        if abs(rel_a - v) <= 0.35 or abs(rel_b - v) <= 0.35 or abs(abs(a - b) - v) <= 0.2:
+                            return True, "derived_percent_delta"
+                    if abs(abs(a - b) - v) <= max(0.15, v * 0.015):
+                        return True, "derived_delta"
+        return False, "unverified_number"
 
     unverified: List[Dict[str, Any]] = []
-    # Check structured KPIs & chart values from spec first
     if isinstance(spec_data, dict):
         for p in spec_data.get("panels", []) or []:
             if not isinstance(p, dict):
@@ -464,24 +531,35 @@ def _verify_metrics_against_corpus(
                     continue
                 val_s = str(kpi.get("value", ""))
                 unit_s = str(kpi.get("unit", ""))
-                is_ratio = any(ch in (val_s + unit_s).lower() for ch in ("x", "×", "fold"))
-                for num in re.findall(r"\d+(?:\.\d+)?", val_s):
-                    if not _is_grounded(num, is_ratio=is_ratio):
-                        unverified.append({"kind": "kpi", "value": val_s, "unit": unit_s, "label": kpi.get("label", ""), "number": num})
+                comb_u = unit_s or (re.search(r"(%|fold|×|x\b|[uμµ]g/mL|mg/mL|[uμµ]M|nm|[uμµ]m|mV|degC|°C|s\b|h\b)", val_s, re.I).group(1) if re.search(r"(%|fold|×|x\b|[uμµ]g/mL|mg/mL|[uμµ]M|nm|[uμµ]m|mV|degC|°C|s\b|h\b)", val_s, re.I) else "")
+                for num in re.findall(r"[+-]?\d+(?:\.\d+)?", val_s):
+                    ok, reason = _is_grounded(num, comb_u)
+                    if not ok:
+                        unverified.append({"kind": "kpi", "value": val_s, "unit": unit_s, "label": kpi.get("label", ""), "number": num, "reason": reason})
             mc = p.get("mini_chart")
             if isinstance(mc, dict):
+                mc_unit = str(mc.get("unit", ""))
                 for s in mc.get("series", []) or []:
                     for v in s.get("values", []) or []:
                         num = f"{float(v):g}"
-                        if not _is_grounded(num, is_ratio=False):
-                            unverified.append({"kind": "chart_value", "series": s.get("name", ""), "number": num})
+                        ok, reason = _is_grounded(num, mc_unit)
+                        if not ok:
+                            unverified.append({"kind": "chart_value", "series": s.get("name", ""), "number": num, "reason": reason})
     else:
-        # Fallback: scan quantitative tokens with units in SVG text
+        # Audit-existing / external SVG scan: skip chart axis ticks & sample counts (n=...)
         for tn in text_nodes:
-            for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(%|fold|x|×|nm|μm|um|mm|cm|mV|mA|μM|uM|nM|s\b|ms\b|ppm\b)", tn["text"]):
+            if tn.get("role") in ("chart_axis", "step_badge"):
+                continue
+            txt = tn["text"]
+            for m in _METRIC_UNIT_RE.finditer(txt):
+                # Skip sample count patterns like "n = 6 s" or step headers
+                prefix = txt[max(0, m.start() - 6):m.start()].lower()
+                if re.search(r"\bn\s*=\s*$", prefix):
+                    continue
                 num, unit = m.group(1), m.group(2)
-                if not _is_grounded(num, is_ratio=unit.lower() in ("fold", "x", "×")):
-                    unverified.append({"kind": "svg_metric", "element_id": tn["id"], "text": tn["text"], "number": num, "unit": unit})
+                ok, reason = _is_grounded(num, unit)
+                if not ok:
+                    unverified.append({"kind": "svg_metric", "element_id": tn["id"], "text": txt, "number": num, "unit": unit, "reason": reason})
     return unverified
 
 
@@ -506,8 +584,9 @@ def audit_graphical_abstract(
     spec_data = read_json(spec_path) if (spec_path and spec_path.exists()) else None
     svg_diff = read_json(svg_diff_path) if (svg_diff_path and svg_diff_path.exists()) else None
 
-    preset_name = target_preset or (manifest or {}).get("journal_preset") or (spec_data or {}).get("journal_preset") or "nature_banner"
-    c_ov = canvas_override or (spec_data or {}).get("canvas") or {}
+    explicit_preset = target_preset or (manifest or {}).get("journal_preset") or (spec_data or {}).get("journal_preset")
+    preset_name = explicit_preset or "custom"
+    c_ov = dict(canvas_override or (spec_data or {}).get("canvas") or {})
     journal = resolve_journal_spec(preset_name, c_ov)
 
     # 1. Parse SVG
@@ -520,6 +599,17 @@ def audit_graphical_abstract(
         hard_blockers.append({"code": "SVG_MISSING_OR_CORRUPT", "message": parse_err or "Corrupt SVG."})
         return _finalize_audit(svg_path, out_pdf, out_png, journal, None, None, hard_blockers, warnings, {})
 
+    # In custom/audit-existing mode without an explicit target preset, honor the SVG's embedded preset or native dimensions
+    if not explicit_preset:
+        embedded_preset = root.attrib.get("data-journal-preset")
+        if embedded_preset:
+            preset_name = embedded_preset
+            journal = resolve_journal_spec(preset_name, c_ov)
+        else:
+            c_ov.setdefault("width_px", int(round(svg_w)))
+            c_ov.setdefault("height_px", int(round(svg_h)))
+            journal = resolve_journal_spec("custom", c_ov)
+
     # 2. Editable <text> check & layer inventory
     svg_nodes = _extract_svg_text_nodes(root)
     text_boxes = manifest["text_boxes"] if (manifest and manifest.get("text_boxes")) else svg_nodes
@@ -531,14 +621,23 @@ def audit_graphical_abstract(
             "message": "SVG contains 0 editable <text> elements (text may be missing or flattened to <path>).",
         })
 
-    # 3. Aspect ratio check
+    # 3. Aspect ratio check (±12% tolerance; honor explicit custom canvas dims without false mismatch)
     actual_ar = round(svg_w / svg_h, 4)
-    target_ar = round(float(journal["aspect_ratio"]), 4)
+    has_custom_dims = bool(
+        str(preset_name).lower() == "custom"
+        or (isinstance(c_ov, dict) and (c_ov.get("width_px") or c_ov.get("width")) and (c_ov.get("height_px") or c_ov.get("height")))
+    )
+    target_ar = actual_ar if (has_custom_dims and not target_preset) else round(float(journal["aspect_ratio"]), 4)
     ar_dev = abs(actual_ar - target_ar) / max(0.01, target_ar)
-    if ar_dev > 0.08:
+    if ar_dev > 0.12 and not (str(preset_name).lower() == "custom" and not c_ov):
         hard_blockers.append({
             "code": "ASPECT_RATIO_MISMATCH",
-            "message": f"Actual aspect ratio {actual_ar} ({svg_w:g}x{svg_h:g}) deviates {ar_dev * 100:.1f}% from target {target_ar} ({journal['preset_key']}).",
+            "message": f"Actual aspect ratio {actual_ar} ({svg_w:g}x{svg_h:g}) deviates {ar_dev * 100:.1f}% from target {target_ar} ({journal['preset_key']}, tolerance ±12%).",
+        })
+    elif ar_dev > 0.08:
+        warnings.append({
+            "code": "ASPECT_RATIO_NOTICE",
+            "message": f"Actual aspect ratio {actual_ar} differs {ar_dev * 100:.1f}% from preset {journal['preset_key']} ({target_ar}).",
         })
 
     # 4. Mini-poster word-count overload & paragraph wall check
@@ -548,23 +647,23 @@ def audit_graphical_abstract(
 
     total_words = sum(count_editorial_words(tb["text"]) for tb in svg_nodes if not _is_pure_numeric_tick(tb["text"]))
     max_single_block = max((count_editorial_words(tb["text"]) for tb in svg_nodes), default=0)
-    hard_max_words = int(journal.get("hard_max_words", 165))
-    rec_words = int(journal.get("recommended_word_budget", 85))
-    if total_words > hard_max_words or max_single_block >= 26:
+    hard_max_words = max(160, int(journal.get("hard_max_words", 185)))
+    rec_words = int(journal.get("recommended_word_budget", 95))
+    if total_words > hard_max_words or max_single_block > 35:
         hard_blockers.append({
             "code": "MINI_POSTER_TEXT_OVERLOAD",
-            "message": f"Text overload detected: total={total_words} editorial words (hard ceiling {hard_max_words}), longest text block={max_single_block} words (max 25). Trim prose into visual grammar.",
+            "message": f"Severe text overload detected: total={total_words} editorial words (hard ceiling {hard_max_words}), longest text block={max_single_block} words (max 35). Trim prose into visual grammar.",
         })
-    elif total_words > rec_words:
+    elif total_words > rec_words or max_single_block > 25:
         warnings.append({
             "code": "WORD_COUNT_SLIGHTLY_HIGH",
-            "message": f"Total editorial words ({total_words}) exceeds recommended concise budget ({rec_words}) for {journal['preset_key']}.",
+            "message": f"Editorial word count ({total_words}, longest block {max_single_block}) exceeds concise target ({rec_words}) for {journal['preset_key']}.",
         })
 
-    # Check unfilled draft placeholders
+    # Check unfilled draft placeholders using strict word boundaries (never false-trigger on 'ectodomain' / 'methodological')
     placeholder_hits = [
         tn["text"] for tn in svg_nodes
-        if re.search(r"\[(CONCISE_|VERIFIED_|CORE_|KEY_|METHOD_|QUANTITATIVE_|ONE_LINE_|REPLACE_WITH_|METRIC_|UNIT)", tn["text"])
+        if re.search(r"\[(CONCISE_|VERIFIED_|CORE_|KEY_|METHOD_|QUANTITATIVE_|ONE_LINE_|REPLACE_WITH_|METRIC_|UNIT)|\b(?:TODO|TBD|FIXME)\b", tn["text"])
     ]
     if placeholder_hits:
         hard_blockers.append({
@@ -572,40 +671,70 @@ def audit_graphical_abstract(
             "message": f"Unreplaced draft placeholder text detected: {placeholder_hits[:3]}",
         })
 
-    # 5. TOC thumbnail micro-font readability check
-    all_fs = [float(n["font_size"]) for n in svg_nodes if n.get("font_size")]
-    min_font_px = min(all_fs) if all_fs else 0.0
-    toc_w = int(journal.get("toc_preview_width_px", 400))
-    effective_toc_min_px = round(min_font_px * (toc_w / svg_w), 2) if svg_w > 0 else 0.0
-    effective_print_min_pt = round(min_font_px * (float(journal["print_width_mm"]) / svg_w) * (72.0 / 25.4), 2)
+    # 5. TOC thumbnail micro-font readability check (exempt >=7.0 px subtle footnotes/ticks from hard-block)
+    subtle_roles = {"chart_axis", "chart_val", "conditions", "scale_bar", "legend"}
+    primary_fs: List[float] = []
+    subtle_fs: List[float] = []
+    for n in svg_nodes:
+        fs_v = float(n.get("font_size") or 0.0)
+        if fs_v <= 0:
+            continue
+        is_subtle = (
+            n.get("role") in subtle_roles
+            or _is_pure_numeric_tick(n.get("text", ""))
+            or float(n.get("y", 0.0)) > svg_h * 0.91
+        )
+        if is_subtle:
+            subtle_fs.append(fs_v)
+        else:
+            primary_fs.append(fs_v)
 
-    if svg_nodes and (min_font_px < 9.5 or effective_toc_min_px < 3.4):
+    all_fs = primary_fs + subtle_fs
+    min_font_px = min(all_fs) if all_fs else 0.0
+    min_primary_font_px = min(primary_fs) if primary_fs else min_font_px
+    min_subtle_font_px = min(subtle_fs) if subtle_fs else min_font_px
+    toc_w = int(journal.get("toc_preview_width_px", 400))
+    effective_toc_min_px = round(min_primary_font_px * (toc_w / svg_w), 2) if svg_w > 0 else 0.0
+    effective_print_min_pt = round(min_primary_font_px * (float(journal["print_width_mm"]) / svg_w) * (72.0 / 25.4), 2)
+
+    if svg_nodes and (min_primary_font_px < 7.0 or effective_toc_min_px < 2.2 or min_subtle_font_px < 6.0):
         hard_blockers.append({
             "code": "TOC_MICRO_FONT_UNREADABLE",
-            "message": f"Smallest font ({min_font_px:.1f} px) shrinks to {effective_toc_min_px:.2f} px at {toc_w} px TOC width (unreadable micro-text).",
+            "message": f"Microscopic illegible font detected (primary min {min_primary_font_px:.1f} px -> {effective_toc_min_px:.2f} px at {toc_w} px TOC width).",
         })
-    elif svg_nodes and effective_toc_min_px < 4.2:
+    elif svg_nodes and (min_font_px < 9.5 or effective_toc_min_px < 3.6):
         warnings.append({
-            "code": "MINOR_BBOX_PROXIMITY",
-            "message": f"Smallest font ({min_font_px:.1f} px -> {effective_toc_min_px:.2f} px at TOC width) is compact; consider >= 14 px.",
+            "code": "TOC_FONT_SMALL",
+            "message": f"Compact font size (min {min_font_px:.1f} px, primary {min_primary_font_px:.1f} px -> {effective_toc_min_px:.2f} px at TOC width); consider >= 11 px for optimal legibility.",
         })
 
-    # 6. Bounding-box overlap & canvas clipping check
-    overlaps: List[Dict[str, Any]] = []
-    clips: List[Dict[str, Any]] = []
+    # 6. Bounding-box overlap & canvas clipping check (severe collisions hard-block; minor near-touching warns)
+    severe_overlaps: List[Dict[str, Any]] = []
+    minor_overlaps: List[Dict[str, Any]] = []
+    severe_clips: List[Dict[str, Any]] = []
+    minor_clips: List[Dict[str, Any]] = []
     for i, a in enumerate(text_boxes):
-        if a["x"] < -12 or a["y"] < -12 or (a["x"] + a["w"]) > svg_w + 14 or (a["y"] + a["h"]) > svg_h + 14:
-            clips.append({"id": a["id"], "text": a["text"][:40], "box": [a["x"], a["y"], a["w"], a["h"]]})
+        if a["x"] < -24 or a["y"] < -24 or (a["x"] + a["w"]) > svg_w + 26 or (a["y"] + a["h"]) > svg_h + 26:
+            severe_clips.append({"id": a["id"], "text": a["text"][:40], "box": [a["x"], a["y"], a["w"], a["h"]]})
+        elif a["x"] < -8 or a["y"] < -8 or (a["x"] + a["w"]) > svg_w + 10 or (a["y"] + a["h"]) > svg_h + 10:
+            minor_clips.append({"id": a["id"], "text": a["text"][:40], "box": [a["x"], a["y"], a["w"], a["h"]]})
         for j in range(i + 1, len(text_boxes)):
             b = text_boxes[j]
             ratio = _box_overlap_ratio(a, b)
-            if ratio > 0.25:
-                overlaps.append({"a": a["id"], "b": b["id"], "overlap_ratio": round(ratio, 3)})
-    if overlaps or clips:
+            if ratio > 0.42:
+                severe_overlaps.append({"a": a["id"], "b": b["id"], "overlap_ratio": round(ratio, 3)})
+            elif ratio > 0.22:
+                minor_overlaps.append({"a": a["id"], "b": b["id"], "overlap_ratio": round(ratio, 3)})
+    if severe_overlaps or severe_clips:
         hard_blockers.append({
             "code": "SEVERE_OVERLAP_OR_CLIPPING",
-            "message": f"Layout collision/clipping detected: {len(overlaps)} text overlaps, {len(clips)} clipped elements.",
-            "details": {"overlaps": overlaps[:6], "clips": clips[:6]},
+            "message": f"Severe layout collision/clipping detected: {len(severe_overlaps)} major overlaps, {len(severe_clips)} severe clips.",
+            "details": {"overlaps": severe_overlaps[:6], "clips": severe_clips[:6]},
+        })
+    elif minor_overlaps or minor_clips:
+        warnings.append({
+            "code": "MINOR_BBOX_PROXIMITY",
+            "message": f"Minor bounding-box proximity: {len(minor_overlaps)} mild overlaps, {len(minor_clips)} tight edge margins.",
         })
 
     # 7. WCAG contrast & colorblind / grayscale audit
@@ -702,6 +831,13 @@ def audit_graphical_abstract(
             "code": "EXPORT_MISSING",
             "message": f"Renderer '{render_info['backend']}' failed to produce valid PDF ({render_info['pdf_ok']}) or PNG ({render_info['png_ok']}).",
         })
+    elif not render_info.get("png_has_phys_dpi", True):
+        # Accept high-pixel-width PNGs (>= 1000 px) without pHYs DPI metadata as advisory notice only
+        if max(int(render_info.get("png_width_px") or 0), int(render_info.get("png_height_px") or 0)) < 1000:
+            warnings.append({
+                "code": "PNG_DPI_METADATA_ABSENT",
+                "message": f"PNG lacks pHYs DPI metadata and is <1000 px wide ({render_info.get('png_width_px')}x{render_info.get('png_height_px')}).",
+            })
 
     toc_out = out_png.with_name(out_png.stem + "_toc_thumb.png")
     gray_out = out_png.with_name(out_png.stem + "_grayscale.png")

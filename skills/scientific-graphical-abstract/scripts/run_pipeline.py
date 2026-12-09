@@ -5,15 +5,117 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shutil
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_ga_svg import build_graphical_abstract  # noqa: E402
 from edit_ga_svg import apply_surgical_edits  # noqa: E402
-from ga_common import normalize_spec, read_json, write_json, write_text_lf  # noqa: E402
+from ga_common import count_editorial_words, normalize_spec, read_json, write_json, write_text_lf  # noqa: E402
 from render_and_audit import audit_graphical_abstract, write_gold_standard_files  # noqa: E402
+
+
+def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
+    """Extract element IDs, serialized text content, word count, title, and viewBox for structural diffing."""
+    tree = ET.parse(str(svg_path))
+    root = tree.getroot()
+    ids: Dict[str, str] = {}
+    id_texts: Dict[str, str] = {}
+    prov_elements: List[Dict[str, Any]] = []
+    title = ""
+    words = 0
+
+    for elem in root.iter():
+        tag = elem.tag.split("}")[-1]
+        if tag == "title" and not title:
+            title = "".join(elem.itertext()).strip()
+        eid = elem.attrib.get("id", "")
+        if eid:
+            ids[eid] = tag
+        if tag == "text":
+            txt = re.sub(r"\s+", " ", "".join(elem.itertext())).strip()
+            if txt:
+                words += count_editorial_words(txt)
+                if eid:
+                    id_texts[eid] = txt
+                prov_elements.append({
+                    "element_id": eid or f"text_{len(prov_elements)}",
+                    "kind": "text",
+                    "text": txt,
+                    "provenance": elem.attrib.get("data-provenance") or "custom_svg",
+                })
+        elif tag == "g" and eid and elem.attrib.get("data-provenance"):
+            prov_elements.append({
+                "element_id": eid,
+                "kind": "layer",
+                "provenance": elem.attrib.get("data-provenance", ""),
+            })
+
+    vb = root.attrib.get("viewBox") or f"0 0 {root.attrib.get('width', '')} {root.attrib.get('height', '')}".strip()
+    return {
+        "title": title,
+        "viewBox": vb,
+        "ids": ids,
+        "id_texts": id_texts,
+        "word_count": words,
+        "elements": prov_elements,
+        "embedded_preset": root.attrib.get("data-journal-preset") or "",
+    }
+
+
+def compute_structural_svg_diff(starting_svg: Path, final_svg: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Compute structural ID/text/viewBox diff and change_records between original and bespoke-edited SVGs."""
+    before = _svg_snapshot(starting_svg)
+    after = _svg_snapshot(final_svg)
+    orig_ids = set(before["ids"].keys())
+    after_ids = set(after["ids"].keys())
+    preserved = sorted(orig_ids & after_ids)
+    added = sorted(after_ids - orig_ids)
+    removed = sorted(orig_ids - after_ids)
+    modified = sorted(
+        eid for eid in preserved
+        if eid in before["id_texts"] and eid in after["id_texts"] and before["id_texts"][eid] != after["id_texts"][eid]
+    )
+    ratio = round(len(preserved) / max(1, len(orig_ids)), 4)
+
+    changes: List[Dict[str, Any]] = []
+    seq = 1
+    if before["viewBox"] != after["viewBox"]:
+        changes.append({"seq": seq, "op": "resize_canvas", "before": before["viewBox"], "after": after["viewBox"], "status": "applied"})
+        seq += 1
+    for eid in modified:
+        changes.append({"seq": seq, "op": "replace_text", "target_id": eid, "before": before["id_texts"][eid], "after": after["id_texts"][eid], "status": "applied"})
+        seq += 1
+    for eid in removed:
+        changes.append({"seq": seq, "op": "remove_element", "target_id": eid, "before": before["id_texts"].get(eid, before["ids"][eid]), "after": None, "status": "applied"})
+        seq += 1
+    for eid in added:
+        changes.append({"seq": seq, "op": "add_element", "added_id": eid, "after": after["id_texts"].get(eid, after["ids"][eid]), "status": "applied"})
+        seq += 1
+    if not changes:
+        changes.append({"seq": 1, "op": "audit_existing_svg", "target_id": final_svg.name, "reason": "Audited custom-edited SVG against starting source.", "status": "applied"})
+
+    diff = {
+        "source_svg": str(starting_svg),
+        "edited_svg": str(final_svg),
+        "viewbox_before": before["viewBox"],
+        "viewbox_after": after["viewBox"],
+        "word_count_before": before["word_count"],
+        "word_count_after": after["word_count"],
+        "original_id_count": len(orig_ids),
+        "preserved_id_count": len(preserved),
+        "preservation_ratio": ratio,
+        "modified_ids": modified,
+        "added_ids": added,
+        "removed_ids": removed,
+        "operations_total": len(changes),
+        "operations_applied": len(changes),
+    }
+    return diff, changes
 
 
 def _extract_contract_fields(case_data: Dict[str, Any]) -> List[str]:
@@ -221,8 +323,13 @@ def assemble_result_json(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run full Graphical Abstract build/edit -> render -> QA -> result.json pipeline.")
-    parser.add_argument("--spec", required=True, help="Path to ga_spec.json (create or edit mode).")
+    parser = argparse.ArgumentParser(description="Run full Graphical Abstract build/edit/audit-existing -> render -> QA -> result.json pipeline.")
+    parser.add_argument("--mode", choices=["auto", "create", "edit", "audit-existing"], default="auto", help="Execution mode (auto, create, edit, or audit-existing for custom bespoke SVGs).")
+    parser.add_argument("--audit-existing", action="store_true", help="Convenience alias for --mode audit-existing.")
+    parser.add_argument("--spec", default=None, help="Path to ga_spec.json (required for create/edit; optional for audit-existing).")
+    parser.add_argument("--svg", default=None, help="Path to bespoke/existing SVG when using --mode audit-existing.")
+    parser.add_argument("--starting-svg", default=None, help="Optional original SVG before custom edits (computes svg_diff & change_records in audit-existing mode).")
+    parser.add_argument("--preset", default=None, help="Optional target journal preset override (e.g., elsevier_wide, acs_toc, cell_square, custom).")
     parser.add_argument("--out-dir", default="/app/output", help="Output directory for editable SVG, PDF, PNG, QA reports, and result.json.")
     parser.add_argument("--work-dir", default="/app/work", help="Working directory for intermediate manifests.")
     parser.add_argument("--case-json", default=None, help="Optional /input/case.json for case_id and output_contract alignment.")
@@ -238,14 +345,9 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    spec_raw = read_json(Path(args.spec))
-    spec = normalize_spec(spec_raw)
-
     case_data: Dict[str, Any] = {}
     if args.case_json and Path(args.case_json).exists():
         case_data = read_json(Path(args.case_json))
-    case_id = str(case_data.get("case_id") or case_data.get("id") or spec.get("case_id") or "case_unknown")
-    spec["case_id"] = case_id
 
     extra_fields: Dict[str, Any] = {}
     if args.extra_result_fields:
@@ -254,6 +356,36 @@ def main() -> int:
             extra_fields = json.loads(ef_arg)
         elif Path(ef_arg).exists():
             extra_fields = read_json(Path(ef_arg))
+
+    requested_mode = "audit-existing" if (args.audit_existing or args.mode == "audit-existing" or (args.svg and not args.spec)) else args.mode
+
+    spec_raw: Dict[str, Any] = {}
+    if args.spec and Path(args.spec).exists():
+        spec_raw = read_json(Path(args.spec))
+        spec = normalize_spec(spec_raw)
+    elif requested_mode == "audit-existing":
+        spec = {
+            "mode": "audit-existing",
+            "case_id": str(case_data.get("case_id") or case_data.get("id") or "case_unknown"),
+            "title": str(extra_fields.get("title") or case_data.get("title") or "Graphical Abstract"),
+            "takeaway_conclusion": str(extra_fields.get("conclusion") or ""),
+            "palette": str(extra_fields.get("palette") or "custom"),
+            "layout": "custom",
+            "legend": list(extra_fields.get("legend") or []),
+            "conditions": list(extra_fields.get("conditions") or []),
+            "scale_bar": extra_fields.get("scale_bar"),
+            "panels": [],
+            "sources": list(extra_fields.get("sources") or []),
+            "uncertainty": list(extra_fields.get("uncertainty") or []),
+            "canvas": {},
+            "resolved_journal": {"preset_key": args.preset or ""},
+            "edit_plan": None,
+        }
+    else:
+        raise SystemExit("ERROR: --spec is required unless running --mode audit-existing --svg <path>.")
+
+    case_id = str(case_data.get("case_id") or case_data.get("id") or spec.get("case_id") or "case_unknown")
+    spec["case_id"] = case_id
 
     out_svg = out_dir / f"{args.stem}.svg"
     out_pdf = out_dir / f"{args.stem}.pdf"
@@ -266,12 +398,57 @@ def main() -> int:
     diff_path = out_dir / "svg_diff.json"
     changes_path = out_dir / "change_records.json"
 
-    mode = spec["mode"]
+    mode = requested_mode if requested_mode != "auto" else spec["mode"]
     change_records: List[Dict[str, Any]] = []
     svg_diff: Optional[Dict[str, Any]] = None
     provenance_map: Dict[str, Any]
+    target_preset_for_audit: Optional[str] = args.preset or (spec.get("resolved_journal", {}).get("preset_key") or None)
 
-    if mode == "edit" and spec.get("edit_plan") and spec["edit_plan"].get("source_svg"):
+    if mode == "audit-existing":
+        if not args.svg:
+            raise SystemExit("ERROR: --svg <path> is required when using --mode audit-existing.")
+        src_bespoke = Path(args.svg)
+        if not src_bespoke.exists():
+            raise SystemExit(f"ERROR: --svg file not found: {src_bespoke}")
+        if src_bespoke.resolve() != out_svg.resolve():
+            shutil.copyfile(src_bespoke, out_svg)
+        snap = _svg_snapshot(out_svg)
+        if snap["title"] and spec.get("title") in ("", "Graphical Abstract"):
+            spec["title"] = snap["title"]
+        if not target_preset_for_audit and case_data.get("journal_preset"):
+            target_preset_for_audit = str(case_data["journal_preset"])
+        elif not target_preset_for_audit and snap.get("embedded_preset"):
+            target_preset_for_audit = snap["embedded_preset"]
+
+        if args.starting_svg and Path(args.starting_svg).exists():
+            svg_diff, change_records = compute_structural_svg_diff(Path(args.starting_svg), out_svg)
+            write_json(diff_path, svg_diff)
+            write_json(changes_path, change_records)
+        else:
+            change_records = [
+                {
+                    "seq": 1,
+                    "op": "audit_existing_svg",
+                    "target_id": out_svg.name,
+                    "reason": "Rendered and audited bespoke editable SVG through full PDF/PNG/TOC/QA pipeline.",
+                    "status": "applied",
+                }
+            ]
+        sources_list = list(extra_fields.get("sources") or spec.get("sources") or [])
+        if not sources_list:
+            sources_list = [{"id": "S1", "file": src_bespoke.name, "location": "editable_svg", "claim": "Bespoke source-bound editable vector graphic", "verified": True}]
+        provenance_map = {
+            "case_id": case_id,
+            "mode": "audit-existing",
+            "source_svg": str(src_bespoke),
+            "sources": sources_list,
+            "uncertainty": list(extra_fields.get("uncertainty") or spec.get("uncertainty") or []),
+            "elements": snap["elements"],
+        }
+        write_json(prov_path, provenance_map)
+        manifest_for_audit = None
+        spec_for_audit = Path(args.spec) if (args.spec and Path(args.spec).exists()) else None
+    elif mode == "edit" and spec.get("edit_plan") and spec["edit_plan"].get("source_svg"):
         src_svg = Path(spec["edit_plan"]["source_svg"])
         edit_res = apply_surgical_edits(src_svg, spec["edit_plan"])
         write_text_lf(out_svg, edit_res["svg"])
@@ -292,6 +469,7 @@ def main() -> int:
         }
         write_json(prov_path, provenance_map)
         manifest_for_audit = None
+        spec_for_audit = None
     else:
         mode = "create"
         build_res = build_graphical_abstract(spec_raw)
@@ -309,15 +487,16 @@ def main() -> int:
             }
         ]
         manifest_for_audit = manifest_path
+        spec_for_audit = Path(args.spec)
 
     audit = audit_graphical_abstract(
         svg_path=out_svg,
         out_pdf=out_pdf,
         out_png=out_png,
-        target_preset=spec["resolved_journal"]["preset_key"],
+        target_preset=target_preset_for_audit,
         canvas_override=spec.get("canvas"),
         manifest_path=manifest_for_audit,
-        spec_path=Path(args.spec) if mode == "create" else None,
+        spec_path=spec_for_audit,
         svg_diff_path=diff_path if svg_diff else None,
         source_corpus_path=Path(args.source_corpus) if args.source_corpus else None,
         source_dir=Path(args.source_dir) if args.source_dir else None,

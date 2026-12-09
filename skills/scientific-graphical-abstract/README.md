@@ -1,6 +1,8 @@
 # Scientific Graphical Abstract Skill (`scientific-graphical-abstract`)
 
-A deterministic, source-bound, pure-Python Skill for generating and surgically editing **publication-ready scientific Graphical Abstracts** with layered editable SVG sources, vector PDF & high-DPI PNG exports, journal Table-of-Contents (TOC) thumbnail legibility simulation, grayscale print verification, and full element-level provenance auditing.
+**Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/scientific-graphical-abstract
+
+A deterministic, source-bound, pure-Python Skill for generating, surgically editing, or auditing bespoke **publication-ready scientific Graphical Abstracts** with layered editable SVG sources, vector PDF & high-DPI PNG exports, journal Table-of-Contents (TOC) thumbnail legibility simulation, grayscale print verification, and full element-level provenance auditing.
 
 ## Why This Skill Exists
 
@@ -16,9 +18,10 @@ General-purpose LLM plotting or image generation often fails in real scientific 
 
 ```text
 submission/
-├── SKILL.md                           # Agent entry point & 3-step Harbor execution contract
+├── SKILL.md                           # Agent entry point & 3-step Harbor execution contract (Path A + Path B)
 ├── README.md                          # Usage, architecture, dependencies, and illustrative example
 ├── SUBMISSION.md                      # Challenge design report (好任务 / 好作品 / 好效果)
+├── GITHUB_URL.txt                     # Public GitHub repository link for open verification
 ├── references/
 │   ├── journal_specs.json             # Verified Elsevier/ACS/Nature/Cell/RSC/Wiley/Grant specs
 │   ├── palettes.json                  # Colorblind-safe & grayscale-distinguishable editorial palettes
@@ -104,10 +107,25 @@ Prepare an edit spec referencing an existing `.svg`:
 
 Then run `scripts/run_pipeline.py --spec ./edit_spec.json --out-dir ./edit_out --work-dir ./edit_work`. Untouched layers and element IDs remain intact, and `change_records.json` + `svg_diff.json` log exact preservation ratio and word-count delta.
 
+### 4. Run Path B (`--mode audit-existing`) for Bespoke Custom SVGs
+
+When a study requires bespoke multi-organ artwork or hand-edited vector geometry beyond built-in motifs, pass the custom SVG directly through the full 5-tier rendering, TOC/grayscale simulation, structural diff, and QA pipeline:
+
+```bash
+python3 -B scripts/run_pipeline.py \
+  --mode audit-existing \
+  --svg ./custom_graphical_abstract.svg \
+  --starting-svg ./original_draft.svg \
+  --case-json /input/case.json \
+  --source-dir /input \
+  --out-dir ./audit_out \
+  --work-dir ./audit_work
+```
+
 ## Programmatic QA: Hard Blockers vs Advisory Warnings
 
-- **Hard Blockers** (exit code `2`, `status="partial"`): `SVG_MISSING_OR_CORRUPT`, `NON_EDITABLE_TEXT`, `ASPECT_RATIO_MISMATCH`, `MINI_POSTER_TEXT_OVERLOAD`, `TOC_MICRO_FONT_UNREADABLE`, `SEVERE_OVERLAP_OR_CLIPPING`, `UNVERIFIED_OR_FABRICATED_METRIC`, `LOW_CONTRAST_UNREADABLE`, `SOURCE_EDIT_DESTRUCTIVE`, `RENDERER_UNAVAILABLE`, `EXPORT_MISSING`.
-- **Advisory Warnings** (exit code `0`, `status="completed"`, logged for refinement): `WORD_COUNT_SLIGHTLY_HIGH`, `MODERATE_CONTRAST`, `GRAYSCALE_SERIES_SIMILAR`, `COLORBLIND_PAIR_CLOSE`, `WHITESPACE_TIGHT`.
+- **Hard Blockers** (exit code `2`, `status="partial"`): `SVG_MISSING_OR_CORRUPT`, `NON_EDITABLE_TEXT`, `ASPECT_RATIO_MISMATCH` (>±12%), `MINI_POSTER_TEXT_OVERLOAD` (>160–210 words or >35 words in a single block), `TOC_MICRO_FONT_UNREADABLE` (primary text <7.0 px or TOC <2.2 px), `SEVERE_OVERLAP_OR_CLIPPING`, `UNVERIFIED_OR_FABRICATED_METRIC` (with scientific unit normalization & derived ratio/delta support), `LOW_CONTRAST_UNREADABLE`, `SOURCE_EDIT_DESTRUCTIVE`, `RENDERER_UNAVAILABLE`, `EXPORT_MISSING`.
+- **Advisory Warnings** (exit code `0`, `status="completed"`, logged for refinement): `WORD_COUNT_SLIGHTLY_HIGH`, `TOC_FONT_SMALL`, `ASPECT_RATIO_NOTICE`, `MODERATE_CONTRAST`, `GRAYSCALE_SERIES_SIMILAR`, `COLORBLIND_PAIR_CLOSE`, `WHITESPACE_TIGHT`, `MINOR_BBOX_PROXIMITY`, `PNG_DPI_METADATA_ABSENT`.
 
 ## Self-Check & Hygiene Verification
 

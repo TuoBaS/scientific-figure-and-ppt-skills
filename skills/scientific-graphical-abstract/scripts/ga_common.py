@@ -37,10 +37,92 @@ ADVISORY_WARNING_CODES = {
     "WHITESPACE_SPARSE",
     "CJK_FONT_FALLBACK_NOTICE",
     "MINOR_BBOX_PROXIMITY",
+    "TOC_FONT_SMALL",
+    "ASPECT_RATIO_NOTICE",
+    "PNG_DPI_METADATA_ABSENT",
     "MISSING_SCALE_BAR_OR_CONDITION",
     "MISSING_PROVENANCE_TAG",
     "PLACEHOLDER_TEXT_DETECTED",
 }
+
+
+def normalize_scientific_unit(unit: str) -> str:
+    """Normalize equivalent scientific unit spellings (e.g. ug/mL == μg/mL, degC == °C, fold == x)."""
+    raw = str(unit or "").strip()
+    if not raw:
+        return ""
+    u = raw.replace("µ", "u").replace("μ", "u").replace("℃", "°C").replace("×", "x")
+    u = re.sub(r"\s+", " ", u).strip()
+    low = u.lower()
+    if low in ("percent", "pct", "%"):
+        return "%"
+    if low in ("fold", "-fold", "x", "times"):
+        return "x"
+    if low in ("degc", "deg c", "°c", "c"):
+        return "°C"
+    if low in ("sec", "secs", "second", "seconds", "s"):
+        return "s"
+    if low in ("msec", "ms"):
+        return "ms"
+    if low in ("min", "mins", "minute", "minutes"):
+        return "min"
+    if low in ("hr", "hrs", "hour", "hours", "h"):
+        return "h"
+    if low in ("ug/ml", "mcg/ml"):
+        return "ug/mL"
+    if low in ("mg/ml",):
+        return "mg/mL"
+    if low in ("ng/ml",):
+        return "ng/mL"
+    if low in ("pg/ml",):
+        return "pg/mL"
+    if u in ("uM",):
+        return "uM"
+    if u in ("nM", "mM", "M"):
+        return u
+    if low in ("um", "micron", "microns"):
+        return "um"
+    if low in ("nm", "mm", "cm", "m"):
+        return low
+    if low in ("umol", "umol/l"):
+        return "umol"
+    if low == "mv":
+        return "mV"
+    if low == "v":
+        return "V"
+    if low == "ma":
+        return "mA"
+    if low in ("ppm", "ppb", "hz", "khz", "mhz", "kda", "bp", "kb", "db"):
+        return low
+    return u
+
+
+def scientific_unit_family(unit: str) -> str:
+    """Map normalized unit to its physical dimension family to detect scale/dimension contradictions."""
+    nu = normalize_scientific_unit(unit)
+    if not nu:
+        return ""
+    if nu == "%":
+        return "percent"
+    if nu == "x":
+        return "ratio"
+    if nu in ("°C", "K"):
+        return "temperature"
+    if nu in ("s", "ms", "min", "h"):
+        return "time"
+    if nu in ("ug/mL", "mg/mL", "ng/mL", "pg/mL"):
+        return "mass_conc"
+    if nu in ("uM", "nM", "mM", "M"):
+        return "molarity"
+    if nu in ("nm", "um", "mm", "cm", "m"):
+        return "length"
+    if nu in ("mV", "V"):
+        return "voltage"
+    if nu in ("mA", "A"):
+        return "current"
+    if nu in ("ppm", "ppb"):
+        return "conc_ratio"
+    return nu.lower()
 
 
 def xml_escape(value: Any) -> str:
