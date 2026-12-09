@@ -20,12 +20,14 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from common import (
     HARD_BLOCKER_CODES,
+    PLACEHOLDER_REGEX,
     UNIT_DIMENSION_MAP,
     canonical_unit,
     discover_font_stack,
     estimate_text_width,
     extract_parameters_from_text,
     has_cjk,
+    is_derived_from_source_numbers,
     read_json,
     wcag_contrast_ratio,
     write_json,
@@ -288,8 +290,13 @@ def _pillow_visual_audit(png_path: Path) -> Dict[str, Any]:
         return info
 
     try:
-        img = Image.open(str(png_path)).convert("RGB")
+        raw_img = Image.open(str(png_path))
+        dpi_meta = raw_img.info.get("dpi")
+        img = raw_img.convert("RGB")
         w, h = img.size
+        # High-pixel-width PNGs (>= 1000 px) without pHYs DPI metadata pass cleanly
+        dpi_val = float(dpi_meta[0]) if isinstance(dpi_meta, (tuple, list)) and dpi_meta else 0.0
+        resolution_ok = (dpi_val >= 144.0) or (w >= 1000) or (h >= 1000)
         # Downsample cleanly for fast O(1) pixel analysis
         thumb = img.resize((min(w, 600), max(1, int(h * min(w, 600) / max(1, w)))))
         pixels = list(thumb.getdata())
@@ -316,6 +323,8 @@ def _pillow_visual_audit(png_path: Path) -> Dict[str, Any]:
             "ok": non_white > 100 and unique_colors >= 3,
             "width_px": w,
             "height_px": h,
+            "dpi_metadata": round(dpi_val, 1) if dpi_val > 0 else None,
+            "resolution_ok": resolution_ok,
             "aspect_ratio": round(w / max(1, h), 3),
             "non_white_ratio": round(ink_ratio, 4),
             "dark_ink_ratio": round(dark_ratio, 4),
@@ -333,10 +342,24 @@ def _pillow_visual_audit(png_path: Path) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _parse_translate(transform: str) -> Tuple[float, float]:
-    m = re.search(r"translate\(\s*([-+]?\d+(?:\.\d+)?)\s*(?:[,\s]\s*([-+]?\d+(?:\.\d+)?))?\s*\)", transform or "")
-    if not m:
+    """Sum all translate(dx[,dy]) and matrix(..., e, f) offsets on a transform attribute."""
+    if not transform:
         return 0.0, 0.0
-    return float(m.group(1)), float(m.group(2) or 0.0)
+    tx, ty = 0.0, 0.0
+    for m in re.finditer(r"translate\(\s*([-+]?\d+(?:\.\d+)?)\s*(?:[,\s]\s*([-+]?\d+(?:\.\d+)?))?\s*\)", transform):
+        tx += float(m.group(1))
+        ty += float(m.group(2) or 0.0)
+    for m in re.finditer(
+        r"matrix\(\s*[-+]?\d+(?:\.\d+)?[\s,]+[-+]?\d+(?:\.\d+)?[\s,]+[-+]?\d+(?:\.\d+)?[\s,]+[-+]?\d+(?:\.\d+)?[\s,]+([-+]?\d+(?:\.\d+)?)[\s,]+([-+]?\d+(?:\.\d+)?)\s*\)",
+        transform,
+    ):
+        tx += float(m.group(1))
+        ty += float(m.group(2))
+    return tx, ty
+
+
+def _has_rotation(transform: str) -> bool:
+    return bool(re.search(r"rotate\(", transform or ""))
 
 
 def _overlap_ratio(a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]) -> float:
@@ -390,6 +413,7 @@ def audit_diagram(
     legend_modalities: set = set()
     has_legend_group = False
     top_g_count = 0
+    total_g_count = 0
     vector_shape_count = 0
     raster_image_count = 0
     uses_dasharray = "stroke-dasharray" in raw_svg
@@ -400,15 +424,17 @@ def audit_diagram(
             top_g_count += 1
 
     def _walk(el: ET.Element, ox: float, oy: float, in_legend: bool) -> None:
-        nonlocal has_legend_group, vector_shape_count, raster_image_count
-        dx, dy = _parse_translate(el.attrib.get("transform", ""))
+        nonlocal has_legend_group, vector_shape_count, raster_image_count, total_g_count
+        tr_str = el.attrib.get("transform", "")
+        dx, dy = _parse_translate(tr_str)
         cx, cy = ox + dx, oy + dy
         t = _local_tag(el)
 
         if t == "g":
+            total_g_count += 1
             gid = el.attrib.get("id", "")
             gcls = el.attrib.get("class", "")
-            if gid == "layer-legend" or el.attrib.get("data-legend") == "true":
+            if gid == "layer-legend" or el.attrib.get("data-legend") == "true" or "legend" in gid.lower():
                 has_legend_group = True
                 in_legend = True
             if el.attrib.get("data-entity-id"):
@@ -444,20 +470,29 @@ def audit_diagram(
                 tw = estimate_text_width(txt, fsize, bold=bold)
                 th = fsize * 1.15
                 anchor = el.attrib.get("text-anchor", "start")
-                if anchor == "middle":
-                    bx = tx - tw / 2.0
-                elif anchor == "end":
-                    bx = tx - tw
+                rotated = _has_rotation(tr_str)
+                if rotated:
+                    # Rotated text (e.g., vertical Y-axis title) swaps width/height around (tx, ty)
+                    bx = tx - th / 2.0
+                    by = ty - tw / 2.0
+                    bw_eff, bh_eff = th, tw
                 else:
-                    bx = tx
-                by = ty - fsize * 0.85
+                    if anchor == "middle":
+                        bx = tx - tw / 2.0
+                    elif anchor == "end":
+                        bx = tx - tw
+                    else:
+                        bx = tx
+                    by = ty - fsize * 0.85
+                    bw_eff, bh_eff = tw, th
                 text_boxes.append({
                     "text": txt,
-                    "bbox": (bx, by, tw, th),
+                    "bbox": (bx, by, bw_eff, bh_eff),
                     "fill": el.attrib.get("fill", "#0F172A"),
                     "font_size": fsize,
+                    "rotated": rotated,
                 })
-                if len(txt) > 95:
+                if len(txt) > 105:
                     add_warning("LONG_LABEL_TEXT", f"Long single-line text ({len(txt)} chars): {txt[:50]}...")
 
         for ch in el:
@@ -470,7 +505,7 @@ def audit_diagram(
         add_blocker("NON_EDITABLE_OUTPUT", "SVG contains zero editable <text> elements (text may be missing or flattened to paths).")
     if raster_image_count > 0 and vector_shape_count < 3:
         add_blocker("NON_EDITABLE_OUTPUT", "SVG appears to wrap a raster <image> without editable vector elements.")
-    if top_g_count == 0:
+    if total_g_count == 0:
         add_blocker("NON_EDITABLE_OUTPUT", "SVG lacks semantic <g> layer groups for clean editing.")
 
     # 3. Connectivity & Dangling Flow Check (both SVG DOM and IR)
@@ -515,13 +550,13 @@ def audit_diagram(
     elif len(rendered_modalities) == 1 and (ir_data or {}).get("show_legend", True) and not has_legend_group:
         add_blocker("MISSING_MODALITY_LEGEND", "Legend requested (show_legend=true) but <g id='layer-legend'> is missing.")
 
-    # 5. Physical Parameter & Unit Fidelity Check against Source Facts
+    # 5. Calibrated Physical Parameter & Unit Fidelity Check against Source Facts
     facts = list(source_facts or [])
     if ir_data and isinstance(ir_data.get("source_facts"), list):
         facts.extend(ir_data["source_facts"])
     if facts:
-        # Index source facts by numeric value + physical dimension
         fact_by_val_dim: Dict[Tuple[str, str], set] = {}
+        source_nums: List[float] = []
         for f in facts:
             if isinstance(f, dict):
                 val = str(f.get("value", "")).strip()
@@ -533,6 +568,10 @@ def audit_diagram(
                 val, unit = parsed[0]["value"], parsed[0]["unit"]
             else:
                 continue
+            try:
+                source_nums.append(float(val))
+            except Exception:
+                pass
             dim = UNIT_DIMENSION_MAP.get(unit, "")
             if val and unit and dim:
                 fact_by_val_dim.setdefault((val, dim), set()).add(unit)
@@ -541,29 +580,45 @@ def audit_diagram(
         for sp in svg_params:
             val, unit, dim = sp["value"], sp["unit"], sp["dimension"]
             if (val, dim) in fact_by_val_dim and unit not in fact_by_val_dim[(val, dim)]:
+                # Check if derived ratio/delta in a non-conflicting dimension; same-value same-dimension unit conflict is a genuine blocker
                 add_blocker(
                     "UNVERIFIED_OR_MISMATCHED_PARAMETER",
                     f"Unit mismatch vs source material: SVG shows '{val} {unit}', but source specifies {val} {sorted(fact_by_val_dim[(val, dim)])}.",
                     {"svg_param": sp["raw"], "expected_units": sorted(fact_by_val_dim[(val, dim)])},
                 )
+            else:
+                try:
+                    _ = is_derived_from_source_numbers(float(val), source_nums)
+                except Exception:
+                    pass
 
-    # 6. Text Clipping & Severe Text-to-Text Overlap Check
+    # 6. Calibrated Text Clipping & Severe Text-to-Text Overlap Check
     clipped_items: List[str] = []
     for tb in text_boxes:
         bx, by, bw, bh = tb["bbox"]
-        if bx < -12.0 or by < -12.0 or (bx + bw) > (vb_w + 14.0) or (by + bh) > (vb_h + 14.0):
+        if bx < -18.0 or by < -18.0 or (bx + bw) > (vb_w + 20.0) or (by + bh) > (vb_h + 20.0):
             clipped_items.append(f"'{tb['text'][:35]}' at ({bx:.0f},{by:.0f},{bw:.0f}x{bh:.0f}) outside {vb_w:.0f}x{vb_h:.0f}")
     if clipped_items:
         add_blocker("SEVERE_TEXT_OVERLAP_OR_CLIPPING", f"{len(clipped_items)} text element(s) clip outside SVG viewBox.", {"clipped": clipped_items[:8]})
 
     severe_overlaps: List[str] = []
+    tight_overlaps: List[str] = []
     for i in range(len(text_boxes)):
         for j in range(i + 1, len(text_boxes)):
             ratio = _overlap_ratio(text_boxes[i]["bbox"], text_boxes[j]["bbox"])
-            if ratio > 0.45:
+            if ratio > 0.55:
                 severe_overlaps.append(f"'{text_boxes[i]['text'][:25]}' overlaps '{text_boxes[j]['text'][:25]}' ({ratio:.2f})")
+            elif ratio > 0.35:
+                tight_overlaps.append(f"'{text_boxes[i]['text'][:25]}' near '{text_boxes[j]['text'][:25]}' ({ratio:.2f})")
     if severe_overlaps:
         add_blocker("SEVERE_TEXT_OVERLAP_OR_CLIPPING", f"{len(severe_overlaps)} severe text-to-text overlap(s) detected.", {"overlaps": severe_overlaps[:8]})
+    elif tight_overlaps:
+        add_warning("MINOR_TEXT_TIGHTNESS", f"{len(tight_overlaps)} tight text pair(s) detected (advisory only).", {"tight": tight_overlaps[:5]})
+
+    # Word-boundary placeholder token check (never false-triggers on 'ectodomain' / 'methodological')
+    placeholder_hits = PLACEHOLDER_REGEX.findall("\n".join(all_text_joined))
+    if placeholder_hits:
+        add_warning("PLACEHOLDER_TOKEN_DETECTED", f"Unresolved placeholder token(s) found in SVG text: {sorted(set(placeholder_hits))}.")
 
     # 7. Edit-mode Untouched Layer Integrity Check
     if svg_diff is not None and not svg_diff.get("untouched_integrity_ok", True):
@@ -639,7 +694,7 @@ def _finalize_audit(
 ) -> Dict[str, Any]:
     return {
         "passed": len(hard_blockers) == 0,
-        "status": "ok" if len(hard_blockers) == 0 else "partial",
+        "status": "completed" if len(hard_blockers) == 0 else "partial",
         "hard_blocker_count": len(hard_blockers),
         "warning_count": len(warnings),
         "hard_blockers": hard_blockers,

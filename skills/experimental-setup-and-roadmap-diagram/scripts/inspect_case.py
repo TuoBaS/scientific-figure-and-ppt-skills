@@ -62,6 +62,10 @@ INSTRUMENT_KEYWORDS: List[Tuple[str, str]] = [
     (r"\b(?:microplate|well\s*plate|96-well|酶标板|微孔板)\b", "well_plate"),
     (r"\b(?:hplc|chromatography|gc-ms|lc-ms|色谱柱|色谱仪)\b", "chromatography"),
     (r"\b(?:thermocycler|pcr|qpcr|热循环仪)\b", "thermocycler"),
+    (r"\b(?:cell\s+culture|petri|organoid|hepg2|hek293|hela|细胞培养|培养皿)\b", "cell_culture"),
+    (r"\b(?:plasma\s+membrane|lipid\s+bilayer|transmembrane|细胞膜|磷脂双分子层)\b", "membrane_zone"),
+    (r"\b(?:kinase|receptor|protein|antibody|enzyme|phosphorylat|激酶|受体|蛋白|抗体)\b", "protein_node"),
+    (r"\b(?:promoter|gene\s+expression|transcription|mrna|dna|基因位点|启动子|转录)\b", "gene_locus"),
     (r"\b(?:exhaust|waste|vent|fume\s+hood|尾气处理|废液|排气)\b", "waste_exhaust"),
 ]
 
@@ -301,6 +305,7 @@ def inspect_case(
     pdf_reports: List[Dict[str, Any]] = []
     svg_reports: List[Dict[str, Any]] = []
     text_sources: List[Dict[str, Any]] = []
+    data_tables: List[Dict[str, Any]] = []
     all_extracted_params: List[Dict[str, Any]] = []
     combined_text_parts: List[str] = []
     if task_text:
@@ -341,6 +346,28 @@ def inspect_case(
                 })
                 combined_text_parts.append(content[:30000])
                 all_extracted_params.extend(extract_parameters_from_text(content[:30000], source_file=rel, location="text"))
+                if ext in (".csv", ".tsv"):
+                    delim = "\t" if ext == ".tsv" else ","
+                    rows = list(csv.DictReader(io.StringIO(content), delimiter=delim))
+                    if rows:
+                        cols = list(rows[0].keys())
+                        num_cols = []
+                        for c in cols:
+                            vals = [r.get(c, "") for r in rows[:10] if str(r.get(c, "")).strip() != ""]
+                            if vals:
+                                try:
+                                    [float(v) for v in vals]
+                                    num_cols.append(c)
+                                except Exception:
+                                    pass
+                        data_tables.append({
+                            "file": str(fpath),
+                            "relative_path": rel,
+                            "row_count": len(rows),
+                            "columns": cols,
+                            "numeric_columns": num_cols,
+                            "sample_rows": rows[:4],
+                        })
             except Exception as exc:
                 warnings.append(f"Could not read {rel}: {exc}")
 
@@ -373,6 +400,7 @@ def inspect_case(
         ],
         "svgs": svg_reports,
         "text_sources": text_sources,
+        "data_tables": data_tables,
         "extracted_parameters": all_extracted_params[:60],
         "candidate_entities": candidate_entities,
         "candidate_phases": candidate_phases,
@@ -450,6 +478,23 @@ def inspect_case(
                     for p in all_extracted_params[:30]
                 ],
             }
+            if data_tables:
+                dt = data_tables[0]
+                x_c = next((c for c in dt["columns"] if c not in dt["numeric_columns"]), dt["columns"][0])
+                y_cs = [c for c in dt["numeric_columns"] if c != x_c][:2] or dt["columns"][1:2]
+                draft_spec["data_panel"] = {
+                    "panel_label": "(b)",
+                    "main_panel_label": "(a)",
+                    "title": f"Measured Data ({dt['relative_path']})",
+                    "chart_type": "bar",
+                    "source_file": dt["file"],
+                    "x_col": x_c,
+                    "y_cols": y_cs,
+                    "x_label": x_c,
+                    "y_label": y_cs[0] if y_cs else "Value",
+                    "position": "right",
+                    "source_ref": {"file": dt["relative_path"], "location": "table", "quote": f"{dt['row_count']} rows"},
+                }
             skeleton_path = work_dir / "draft_diagram_spec.json"
             write_json(skeleton_path, draft_spec)
 

@@ -201,6 +201,37 @@ FLOW_MODALITIES: Dict[str, Dict[str, Any]] = {
         "halo": "",
         "routing": "orthogonal",
     },
+    "activation": {
+        "label_en": "Activation / Promotion",
+        "label_zh": "激活 / 促进",
+        "color": "#009E73",
+        "width": 2.3,
+        "dasharray": "",
+        "halo": "",
+        "routing": "orthogonal",
+        "end_cap": "arrow",
+    },
+    "inhibition": {
+        "label_en": "Inhibition",
+        "label_zh": "抑制 / 阻断 (-|)",
+        "color": "#C0392B",
+        "width": 2.3,
+        "dasharray": "",
+        "halo": "",
+        "routing": "orthogonal",
+        "end_cap": "t_bar",
+    },
+    "phosphorylation": {
+        "label_en": "Phosphorylation",
+        "label_zh": "磷酸化修饰 (+P)",
+        "color": "#7B4B94",
+        "width": 2.2,
+        "dasharray": "",
+        "halo": "",
+        "routing": "orthogonal",
+        "end_cap": "arrow",
+        "edge_badge": "+P",
+    },
 }
 
 MODALITY_ALIASES: Dict[str, str] = {
@@ -264,6 +295,21 @@ MODALITY_ALIASES: Dict[str, str] = {
     "vent": "waste_exhaust",
     "drain": "waste_exhaust",
     "purge": "waste_exhaust",
+    "activate": "activation",
+    "promote": "activation",
+    "upregulate": "activation",
+    "induce": "activation",
+    "stimulate": "activation",
+    "inhibit": "inhibition",
+    "block": "inhibition",
+    "repress": "inhibition",
+    "suppress": "inhibition",
+    "antagonize": "inhibition",
+    "t_bar": "inhibition",
+    "tbar": "inhibition",
+    "phospho": "phosphorylation",
+    "phosphorylate": "phosphorylation",
+    "ptm": "phosphorylation",
 }
 
 DIAGRAM_TYPE_ALIASES: Dict[str, str] = {
@@ -275,6 +321,13 @@ DIAGRAM_TYPE_ALIASES: Dict[str, str] = {
     "optical_setup": "apparatus",
     "reactor": "apparatus",
     "equipment": "apparatus",
+    "bio_workflow": "bio_workflow",
+    "biological": "bio_workflow",
+    "biological_workflow": "bio_workflow",
+    "mechanism": "bio_workflow",
+    "signaling": "bio_workflow",
+    "pathway": "bio_workflow",
+    "assay": "bio_workflow",
     "process_flow": "process_flow",
     "process": "process_flow",
     "flowchart": "process_flow",
@@ -315,7 +368,11 @@ ADVISORY_WARNING_CODES = {
     "CJK_FONT_FALLBACK_USED",
     "EMPTY_SUBTITLE",
     "DENSE_WHITESPACE_IMBALANCE",
+    "MINOR_TEXT_TIGHTNESS",
+    "PLACEHOLDER_TOKEN_DETECTED",
 }
+
+PLACEHOLDER_REGEX = re.compile(r"\b(?:TODO|TBD|FIXME|XXX|PLACEHOLDER)\b")
 
 
 # ---------------------------------------------------------------------------
@@ -606,13 +663,14 @@ UNIT_PATTERN = (
     r"mV|kV|V|mA|μA|uA|A|Ω|ohm|kΩ|MΩ|"
     r"GHz|MHz|kHz|Hz|"
     r"MPa|kPa|Pa|bar|mbar|atm|torr|psi|"
-    r"°C|℃|K|"
-    r"sccm|SLM|mL/min|μL/min|uL/min|L/min|mL/h|μL/h|mL|μL|uL|L|"
-    r"mg/mL|μg/mL|ug/mL|mol/L|mmol/L|mM|μM|uM|nM|M|"
-    r"mg|μg|ug|kg|g|"
+    r"degC|°C|℃|K|"
+    r"sccm|SLM|mL/min|ml/min|μL/min|uL/min|ul/min|L/min|mL/h|μL/h|mL|ml|μL|uL|ul|L|"
+    r"mg/mL|mg/ml|μg/mL|ug/mL|ug/ml|ng/mL|ng/ml|ng/μL|ng/uL|mol/L|mmol/L|mM|μM|uM|nM|pM|fM|M|"
+    r"mg|μg|ug|ng|kg|g|"
+    r"kDa|Da|bp|kb|Mb|OD600|"
     r"rpm|×g|xg|"
-    r"ms|μs|us|ns|ps|fs|min|hr|h|s|"
-    r"wt%|vol%|mol%|at%|%|eV|keV|MeV|dB|pH"
+    r"ms|μs|us|ns|ps|fs|mins|min|hrs|hr|h|secs|sec|s|"
+    r"wt%|vol%|mol%|at%|percent|pct|%|fold|×|x|eV|keV|MeV|dB|pH"
     r")"
 )
 
@@ -625,16 +683,34 @@ UNIT_CANONICAL_MAP: Dict[str, str] = {
     "uW": "μW",
     "uA": "μA",
     "uL": "μL",
+    "ul": "μL",
+    "ml": "mL",
+    "ml/min": "mL/min",
     "uL/min": "μL/min",
+    "ul/min": "μL/min",
     "uL/h": "μL/h",
     "ug": "μg",
     "ug/mL": "μg/mL",
+    "ug/ml": "μg/mL",
+    "mg/ml": "mg/mL",
+    "ng/ml": "ng/mL",
+    "ng/uL": "ng/μL",
     "uM": "μM",
     "us": "μs",
     "℃": "°C",
+    "degC": "°C",
+    "degc": "°C",
     "ohm": "Ω",
     "hr": "h",
+    "hrs": "h",
+    "sec": "s",
+    "secs": "s",
+    "mins": "min",
     "xg": "×g",
+    "percent": "%",
+    "pct": "%",
+    "fold": "x",
+    "×": "x",
 }
 
 UNIT_DIMENSION_MAP: Dict[str, str] = {
@@ -647,17 +723,70 @@ UNIT_DIMENSION_MAP: Dict[str, str] = {
     "K": "temp", "°C": "temp",
     "sccm": "flow", "SLM": "flow", "μL/min": "flow", "mL/min": "flow", "L/min": "flow", "mL/h": "flow", "μL/h": "flow",
     "μL": "volume", "mL": "volume", "L": "volume",
-    "nM": "conc", "μM": "conc", "mM": "conc", "M": "conc", "mol/L": "conc", "mmol/L": "conc", "mg/mL": "conc", "μg/mL": "conc",
-    "μg": "mass", "mg": "mass", "g": "mass", "kg": "mass",
+    "fM": "conc", "pM": "conc", "nM": "conc", "μM": "conc", "mM": "conc", "M": "conc", "mol/L": "conc", "mmol/L": "conc", "mg/mL": "conc", "μg/mL": "conc", "ng/mL": "conc", "ng/μL": "conc",
+    "ng": "mass", "μg": "mass", "mg": "mass", "g": "mass", "kg": "mass",
     "fs": "time", "ps": "time", "ns": "time", "μs": "time", "ms": "time", "s": "time", "min": "time", "h": "time",
     "rpm": "speed", "×g": "rcf",
     "%": "percent", "wt%": "percent", "vol%": "percent", "mol%": "percent", "at%": "percent",
+    "x": "ratio",
 }
 
 
 def canonical_unit(unit: str) -> str:
     u = (unit or "").strip()
-    return UNIT_CANONICAL_MAP.get(u, u)
+    if u in UNIT_CANONICAL_MAP:
+        return UNIT_CANONICAL_MAP[u]
+    ul = u.lower()
+    for k, v in UNIT_CANONICAL_MAP.items():
+        if k.lower() == ul:
+            return v
+    return u
+
+
+def is_derived_from_source_numbers(val_num: float, source_nums: List[float], rel_tol: float = 0.015) -> bool:
+    """Return True if val_num matches or is an exact derived delta/ratio/sum/percent of source numbers."""
+    if not source_nums:
+        return False
+    for a in source_nums:
+        if math.isclose(val_num, a, rel_tol=rel_tol, abs_tol=1e-6):
+            return True
+    for i, a in enumerate(source_nums):
+        for j, b in enumerate(source_nums):
+            if i == j:
+                continue
+            if math.isclose(val_num, abs(a - b), rel_tol=rel_tol, abs_tol=1e-6):
+                return True
+            if math.isclose(val_num, a + b, rel_tol=rel_tol, abs_tol=1e-6):
+                return True
+            if abs(b) > 1e-9:
+                if math.isclose(val_num, a / b, rel_tol=rel_tol, abs_tol=1e-6):
+                    return True
+                if math.isclose(val_num, abs((a - b) / b) * 100.0, rel_tol=rel_tol, abs_tol=1e-3):
+                    return True
+    return False
+
+
+def load_tabular_source(path: str | Path) -> List[Dict[str, Any]]:
+    """Read real CSV, TSV, or JSON array source data using Python stdlib only."""
+    import csv as _csv
+
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Data source file not found: {p}")
+    ext = p.suffix.lower()
+    if ext == ".json":
+        obj = read_json(p)
+        if isinstance(obj, list):
+            return [r for r in obj if isinstance(r, dict)]
+        if isinstance(obj, dict):
+            for k in ("data", "rows", "records", "series", "items"):
+                if isinstance(obj.get(k), list):
+                    return [r for r in obj[k] if isinstance(r, dict)]
+        return []
+    delim = "\t" if ext == ".tsv" else ","
+    with open(p, "r", encoding="utf-8-sig", newline="") as fh:
+        reader = _csv.DictReader(fh, delimiter=delim)
+        return [dict(row) for row in reader]
 
 
 def extract_parameters_from_text(text: str, source_file: str = "", location: str = "") -> List[Dict[str, Any]]:
@@ -996,8 +1125,36 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
         if x
     ]
 
+    # Normalize optional source-data-bound chart panel (CSV/TSV/JSON paired subpanel)
+    raw_dp = raw.get("data_panel") or raw.get("chart_panel")
+    data_panel: Optional[Dict[str, Any]] = None
+    if isinstance(raw_dp, dict):
+        y_cols_raw = raw_dp.get("y_cols") or raw_dp.get("y_col") or raw_dp.get("series_cols") or []
+        err_cols_raw = raw_dp.get("err_cols") or raw_dp.get("err_col") or raw_dp.get("error_cols") or []
+        data_panel = {
+            "id": str(raw_dp.get("id") or "panel_b").strip(),
+            "panel_label": str(raw_dp.get("panel_label") or "(b)").strip(),
+            "main_panel_label": str(raw_dp.get("main_panel_label") or "(a)").strip(),
+            "title": str(raw_dp.get("title") or "Measured Source Data").strip(),
+            "chart_type": str(raw_dp.get("chart_type") or raw_dp.get("type") or "bar").strip().lower(),
+            "source_file": str(raw_dp.get("source_file") or raw_dp.get("csv_path") or raw_dp.get("data_file") or "").strip(),
+            "data": raw_dp.get("data") if isinstance(raw_dp.get("data"), list) else [],
+            "x_col": str(raw_dp.get("x_col") or raw_dp.get("x") or "").strip(),
+            "y_cols": [str(c).strip() for c in _as_list(y_cols_raw) if str(c).strip()],
+            "err_cols": [str(c).strip() for c in _as_list(err_cols_raw) if str(c).strip()],
+            "series_labels": [str(s).strip() for s in _as_list(raw_dp.get("series_labels")) if str(s).strip()],
+            "x_label": str(raw_dp.get("x_label") or "").strip(),
+            "y_label": str(raw_dp.get("y_label") or "").strip(),
+            "y_unit": str(raw_dp.get("y_unit") or "").strip(),
+            "position": str(raw_dp.get("position") or "right").strip().lower(),
+            "width": float(raw_dp.get("width") or 430.0),
+            "height": float(raw_dp.get("height") or 0.0),
+            "show_values": bool(raw_dp.get("show_values", True)),
+            "source_ref": _normalize_source_ref(raw_dp.get("source_ref") or raw_dp.get("source_file")),
+        }
+
     return {
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "diagram_type": diagram_type,
         "title": title,
         "subtitle": subtitle,
@@ -1009,6 +1166,7 @@ def normalize_diagram_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
         "entities": entities,
         "flows": flows,
         "insets": insets,
+        "data_panel": data_panel,
         "uncertainties": uncertainties,
         "source_materials": source_materials,
         "notes": str(raw.get("notes") or raw.get("caption") or "").strip(),
@@ -1077,7 +1235,7 @@ def build_semantic_result_pool(payload: Dict[str, Any]) -> Dict[str, Any]:
     pool: Dict[str, Any] = {}
     aliases: List[Tuple[List[str], Any]] = [
         (["case_id", "id", "task_id", "case"], payload.get("case_id", "unknown_case")),
-        (["status", "run_status", "execution_status", "state"], payload.get("status", "ok")),
+        (["status", "run_status", "execution_status", "state"], payload.get("status", "completed")),
         (["diagram_type", "figure_type", "chart_type", "mode", "task_mode"], payload.get("diagram_type", "apparatus")),
         (["title", "figure_title", "diagram_title"], payload.get("title", "")),
         (["summary", "result_summary", "executive_summary", "overview", "answer", "main_result"], payload.get("summary", "")),
@@ -1118,7 +1276,7 @@ def assemble_result_json(
     """Assemble /app/output/result.json fulfilling all output_contract keys with zero silent nulls."""
     result: Dict[str, Any] = {
         "case_id": payload.get("case_id") or case_data.get("case_id") or case_data.get("id") or "unknown_case",
-        "status": payload.get("status", "ok"),
+        "status": payload.get("status", "completed"),
         "mode": payload.get("mode", "build"),
         "diagram_type": payload.get("diagram_type", "apparatus"),
         "title": payload.get("title", ""),

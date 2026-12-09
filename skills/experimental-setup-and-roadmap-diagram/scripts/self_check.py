@@ -108,9 +108,15 @@ def check_smoke_examples() -> List[str]:
 
 def main() -> int:
     errors: List[str] = []
-    for req in ("SKILL.md", "README.md", "SUBMISSION.md"):
+    for req in ("SKILL.md", "README.md", "SUBMISSION.md", "GITHUB_URL.txt"):
         if not (SKILL_ROOT / req).exists():
             errors.append(f"Missing required root file: {req}")
+
+    gh_file = SKILL_ROOT / "GITHUB_URL.txt"
+    if gh_file.exists():
+        first_line = gh_file.read_text(encoding="utf-8").splitlines()[0].strip() if gh_file.read_text(encoding="utf-8").strip() else ""
+        if not first_line.startswith("https://github.com/"):
+            errors.append(f"GITHUB_URL.txt line 1 must be a valid https://github.com/ URL, got: {first_line!r}")
 
     if (SKILL_ROOT / "SKILL.md").exists():
         errors.extend(check_frontmatter(SKILL_ROOT / "SKILL.md"))

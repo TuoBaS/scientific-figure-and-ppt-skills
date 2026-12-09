@@ -111,6 +111,28 @@ SYMBOL_ALIASES: Dict[str, str] = {
     "tube": "sample_vial",
     "pipette": "sample_vial",
     "sample": "sample_vial",
+    "cell": "cell_culture",
+    "cells": "cell_culture",
+    "culture_dish": "cell_culture",
+    "petri": "cell_culture",
+    "organoid": "cell_culture",
+    "membrane_bilayer": "membrane_zone",
+    "bilayer": "membrane_zone",
+    "plasma_membrane": "membrane_zone",
+    "receptor": "protein_node",
+    "kinase": "protein_node",
+    "enzyme": "protein_node",
+    "protein": "protein_node",
+    "ligand": "protein_node",
+    "antibody": "protein_node",
+    "tf": "protein_node",
+    "transcription_factor": "protein_node",
+    "dna": "gene_locus",
+    "gene": "gene_locus",
+    "promoter": "gene_locus",
+    "mrna": "gene_locus",
+    "rna": "gene_locus",
+    "locus": "gene_locus",
     "step": "process_step",
     "task": "process_step",
     "process": "process_step",
@@ -139,6 +161,7 @@ CANONICAL_SYMBOLS = {
     "electrode_cell", "microfluidic_chip", "waste_exhaust", "power_supply",
     "oscilloscope", "daq_pc", "bioreactor", "incubator", "centrifuge",
     "microscope", "well_plate", "chromatography", "thermocycler", "sample_vial",
+    "cell_culture", "membrane_zone", "protein_node", "gene_locus",
     "process_step", "decision_gate", "milestone_card", "deliverable_card",
     "data_store", "generic_box",
 }
@@ -418,6 +441,39 @@ def _draw_apparatus_icon(sym: str, cx: float, cy: float, stroke: str, accent: st
         parts.append(f'<path d="M {cx - 10:.1f} {cy - 16:.1f} L {cx + 10:.1f} {cy - 16:.1f} L {cx + 10:.1f} {cy + 4:.1f} L {cx:.1f} {cy + 18:.1f} L {cx - 10:.1f} {cy + 4:.1f} Z" fill="#F8FAFC" stroke="{stroke}" stroke-width="1.6"/>')
         parts.append(f'<polygon points="{cx - 8.5:.1f},{cy + 2:.1f} {cx + 8.5:.1f},{cy + 2:.1f} {cx:.1f},{cy + 16:.1f}" fill="#34D399" fill-opacity="0.7"/>')
         parts.append(f'<rect x="{cx - 12:.1f}" y="{cy - 19:.1f}" width="24" height="4" rx="1.5" fill="#0072B2"/>')
+
+    elif sym == "cell_culture":
+        # Petri/culture dish with living cells & nuclei inside
+        parts.append(f'<ellipse cx="{cx:.1f}" cy="{cy + 4:.1f}" rx="25" ry="13" fill="#ECFDF5" stroke="#009E73" stroke-width="1.7"/>')
+        parts.append(f'<ellipse cx="{cx:.1f}" cy="{cy - 1:.1f}" rx="25" ry="11" fill="#F0FDF4" fill-opacity="0.85" stroke="#009E73" stroke-width="1.4"/>')
+        for dx, dy in [(-10, -1), (2, 2), (11, -2)]:
+            parts.append(f'<ellipse cx="{cx + dx:.1f}" cy="{cy + dy:.1f}" rx="5.5" ry="3.2" fill="#A7F3D0" stroke="#0F766E" stroke-width="1.0"/>')
+            parts.append(f'<circle cx="{cx + dx:.1f}" cy="{cy + dy:.1f}" r="1.4" fill="#0F766E"/>')
+
+    elif sym == "membrane_zone":
+        # Phospholipid bilayer schematic with transmembrane channel protein
+        for hx in range(-22, 24, 7):
+            parts.append(f'<circle cx="{cx + hx:.1f}" cy="{cy - 9:.1f}" r="2.6" fill="#FDE68A" stroke="#B45309" stroke-width="0.9"/>')
+            parts.append(f'<circle cx="{cx + hx:.1f}" cy="{cy + 9:.1f}" r="2.6" fill="#FDE68A" stroke="#B45309" stroke-width="0.9"/>')
+            parts.append(f'<line x1="{cx + hx:.1f}" y1="{cy - 6.4:.1f}" x2="{cx + hx:.1f}" y2="{cy + 6.4:.1f}" stroke="#D97706" stroke-width="0.9" stroke-dasharray="2,1"/>')
+        parts.append(f'<rect x="{cx - 7:.1f}" y="{cy - 14:.1f}" width="14" height="28" rx="6" fill="#BAE6FD" stroke="#0072B2" stroke-width="1.6"/>')
+        parts.append(f'<line x1="{cx:.1f}" y1="{cy - 16:.1f}" x2="{cx:.1f}" y2="{cy + 16:.1f}" stroke="#0072B2" stroke-width="1.3" stroke-dasharray="3,2"/>')
+
+    elif sym == "protein_node":
+        # Globular protein / kinase domain with active-site pocket & optional phosphorylation site
+        parts.append(f'<path d="M {cx - 20:.1f} {cy:.1f} C {cx - 20:.1f} {cy - 15:.1f}, {cx - 2:.1f} {cy - 18:.1f}, {cx + 8:.1f} {cy - 11:.1f} C {cx + 22:.1f} {cy - 12:.1f}, {cx + 24:.1f} {cy + 8:.1f}, {cx + 10:.1f} {cy + 13:.1f} C {cx - 4:.1f} {cy + 18:.1f}, {cx - 20:.1f} {cy + 13:.1f}, {cx - 20:.1f} {cy:.1f} Z" fill="#EDE9FE" stroke="#7B4B94" stroke-width="1.8"/>')
+        parts.append(f'<circle cx="{cx + 14:.1f}" cy="{cy - 10:.1f}" r="5.5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>')
+        parts.append(f'<text x="{cx + 14:.1f}" y="{cy - 7.0:.1f}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#92400E">P</text>')
+
+    elif sym == "gene_locus":
+        # DNA double helix + transcription start bent arrow
+        parts.append(f'<line x1="{cx - 26:.1f}" y1="{cy + 6:.1f}" x2="{cx + 26:.1f}" y2="{cy + 6:.1f}" stroke="#0072B2" stroke-width="2.0"/>')
+        parts.append(f'<line x1="{cx - 26:.1f}" y1="{cy + 11:.1f}" x2="{cx + 26:.1f}" y2="{cy + 11:.1f}" stroke="#009E73" stroke-width="2.0"/>')
+        for bx in range(-20, 22, 8):
+            parts.append(f'<line x1="{cx + bx:.1f}" y1="{cy + 6:.1f}" x2="{cx + bx:.1f}" y2="{cy + 11:.1f}" stroke="#64748B" stroke-width="1.1"/>')
+        parts.append(f'<rect x="{cx - 4:.1f}" y="{cy + 3:.1f}" width="22" height="11" rx="2" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.3"/>')
+        parts.append(f'<path d="M {cx - 8:.1f} {cy + 6:.1f} L {cx - 8:.1f} {cy - 9:.1f} L {cx + 10:.1f} {cy - 9:.1f}" fill="none" stroke="#1E293B" stroke-width="1.7"/>')
+        parts.append(f'<polygon points="{cx + 15:.1f},{cy - 9:.1f} {cx + 8:.1f},{cy - 12.5:.1f} {cx + 8:.1f},{cy - 5.5:.1f}" fill="#1E293B"/>')
 
     else:
         # Generic technical apparatus icon

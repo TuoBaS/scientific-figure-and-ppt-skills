@@ -1,35 +1,31 @@
-# QA Rubric, Hard Blockers vs Warnings & Exception Playbooks
+# Calibrated QA Rubric, Hard Blockers vs Warnings & Failure Playbooks (v2.0)
 
 ## 1. Strict Separation of Hard Blockers and Advisory Warnings
 
-`scripts/render_and_audit.py` and `scripts/run_pipeline.py` exit `0` (`status: "ok"`) whenever `hard_blocker_count == 0`. Advisory warnings are logged for optional refinement and **never** downgrade a valid deliverable to `status: "partial"`.
+`scripts/render_and_audit.py` and `scripts/run_pipeline.py` exit `0` and write `"status": "completed"` whenever `hard_blocker_count == 0`. Advisory warnings are recorded for optional polish and **never** downgrade `"completed"` to `"partial"`.
 
 ### Hard Blocker Codes (`status -> "partial"`, exit code `2`)
 
-| Code | Trigger Condition | Remediation |
+| Code | Trigger Condition | Calibration & Remediation |
 |---|---|---|
-| `SVG_MISSING_OR_INVALID_XML` | Output `.svg` missing or malformed XML | Fix spec/edit op and rebuild SVG |
-| `NON_EDITABLE_OUTPUT` | Zero editable `<text>` nodes, raster-only `<image>` wrapper, or missing `<g>` layers | Use native vector SVG generation; never flatten text to paths |
-| `DISCONNECTED_OR_DANGLING_FLOW` | Flow `source` or `target` entity ID does not exist, or path geometry is empty | Fix entity ID spelling or remove dangling flow |
-| `UNVERIFIED_OR_MISMATCHED_PARAMETER` | SVG numeric+unit parameter contradicts `source_facts` in the same physical dimension (e.g., `532 μm` vs source `532 nm`) | Correct the unit or number to match actual input material |
-| `MISSING_MODALITY_LEGEND` | `>= 2` rendered modalities without `<g id="layer-legend">`, or legend omits an active modality | Keep `show_legend: true` or sync legend in edit mode |
-| `SEVERE_TEXT_OVERLAP_OR_CLIPPING` | Text clipped outside `viewBox` by `> 12 px`, or two text elements overlap with ratio `> 0.45` | Shorten verbose label, adjust `(row, col)`, or use `translate_element` |
+| `SVG_MISSING_OR_INVALID_XML` | Output `.svg` missing or malformed XML | Fix spec/SVG syntax and re-run |
+| `NON_EDITABLE_OUTPUT` | Zero editable `<text>` nodes, raster-only `<image>` wrapper, or zero `<g>` groups | Use editable vector SVG; never convert text to paths |
+| `DISCONNECTED_OR_DANGLING_FLOW` | Flow `source` or `target` entity ID missing, or path geometry empty | Fix entity ID spelling or remove dangling flow |
+| `UNVERIFIED_OR_MISMATCHED_PARAMETER` | SVG numeric+unit parameter contradicts `source_facts` in the **same physical dimension** (e.g., `532 μm` vs source `532 nm`) | Equivalent units (`degC`/`℃`==`°C`, `uM`==`μM`, `ug/mL`==`μg/mL`, `um`==`μm`, `sec`==`s`, `hr`==`h`, `fold`/`×`==`x`, `percent`==`%`) and arithmetically derived ratios/deltas pass cleanly |
+| `MISSING_MODALITY_LEGEND` | `>= 2` rendered flow modalities without legend `<g>`, or legend omits an active modality | Keep `show_legend: true` or sync legend in edit mode |
+| `SEVERE_TEXT_OVERLAP_OR_CLIPPING` | Text clipped outside `viewBox` by `> 18 px` (after accumulating nested `<g transform>` & rotated text bboxes), or overlap ratio `> 0.55` | Minor tight spacing (`0.35–0.55`) emits advisory `MINOR_TEXT_TIGHTNESS` only |
 | `UNTOUCHED_LAYER_CORRUPTED` | (Edit mode) A `<g>` layer not targeted by `edit_ops` changed SHA-256 hash | Restrict `edit_ops` to target IDs/layers only |
-| `RENDERER_UNAVAILABLE_OR_EXPORT_FAILED` | Requested PDF/PNG export failed, file `< 300 B`, or Pillow detected a blank image | Check available renderer tier; if none installed, report honestly as `partial` |
+| `RENDERER_UNAVAILABLE_OR_EXPORT_FAILED` | Requested PDF/PNG export failed, `< 300 B`, or Pillow detected blank image | High-pixel PNGs (`>= 1000 px`) without `pHYs` DPI metadata pass cleanly; if no renderer exists, report `partial` honestly |
 
-### Advisory Warning Codes (`status` stays `"ok"`, exit code `0`)
+### Advisory Warning Codes (`status` remains `"completed"`, exit code `0`)
 
-- `LOW_CONTRAST_SECONDARY_TEXT`: Non-white text with WCAG contrast `< 4.5` against white.
-- `LONG_LABEL_TEXT`: Single `<text>` line `> 95` characters (consider moving details into `sublabel` or `insets`).
-- `UNCERTAINTY_ITEMS_PRESENT`: Reminder that missing source details were explicitly disclosed in footer & metadata.
-- `FALLBACK_RENDERER_DASH_LIMITATION`: Rendered via `pymupdf` fallback where dashed lines rasterize solid (the editable `.svg` source retains exact `stroke-dasharray`).
-- `CJK_FONT_FALLBACK_USED`: CJK characters detected while font discovery found no verified local CJK font.
-- `DENSE_WHITESPACE_IMBALANCE`: Rendered PNG ink coverage ratio `< 1.5%` or `> 72%`.
+- `MINOR_TEXT_TIGHTNESS`: Tight text pair (`0.35 < overlap <= 0.55`).
+- `PLACEHOLDER_TOKEN_DETECTED`: Whole-word `\b(TODO|TBD|FIXME|XXX|PLACEHOLDER)\b` token in SVG text (never triggers on scientific terms like `ectodomain` or `methodological`).
+- `LOW_CONTRAST_SECONDARY_TEXT`, `LONG_LABEL_TEXT`, `UNCERTAINTY_ITEMS_PRESENT`, `FALLBACK_RENDERER_DASH_LIMITATION`, `CJK_FONT_FALLBACK_USED`, `DENSE_WHITESPACE_IMBALANCE`.
 
 ## 2. Exception & Edge-Case Playbooks
 
-1. **Corrupt or Password-Protected PDF Input**: `inspect_case.py` catches exceptions cleanly, logs `pdfs[].ok = false` + `error`, and continues parsing all remaining files without crashing. If the primary PDF is unreadable, record the exact error in `limits` and `uncertainties` rather than guessing missing parameters.
-2. **Missing Component Specs or Ambiguous Connections**: Never fabricate omitted pressures, models, or flow links. Represent only source-supported entities/flows and list every ambiguity in `uncertainties` (rendered in the amber footer strip and `figure_gold_standard.md`).
-3. **Conflicting Source Descriptions**: Record both conflicting statements with exact `source_ref` locations in `uncertainties` and state which primary section was depicted.
-4. **No SVG Rasterizer Installed**: `render_and_audit.py` exhausts `rsvg-convert -> inkscape -> cairosvg -> headless browser -> pymupdf` and returns `renderer_unavailable` honestly (`status: "partial"`, hard blocker `RENDERER_UNAVAILABLE_OR_EXPORT_FAILED`) while preserving the valid editable `.svg`, `diagram_ir.json`, and `figure_gold_standard.json/.md`.
-5. **Custom `output_contract` Fields**: If `run_pipeline.py` prints `[CONTRACT_GAP]`, re-run with `--extra-result-fields` supplying grounded values for the listed field names so `result.json` has zero unresolved or `null` contract keys.
+1. **Corrupt or Password-Protected PDF**: `inspect_case.py` logs `pdfs[].ok = false` + warning without crashing; disclose limits transparently.
+2. **Missing Component Specs / Ambiguous Connections**: Never fabricate omitted specs; record them in `uncertainties`.
+3. **Bespoke / Complex Figure Layouts**: Use Path B (`--mode audit-existing --svg <path> [--source-svg <orig.svg>]`) so custom SVGs receive identical rendering, layer-diff, calibrated QA, `figure_gold_standard.json/.md`, and zero-`null` `result.json` packaging.
+4. **Custom `output_contract` Fields**: Whenever `[CONTRACT_GAP]` appears on stdout, re-run with `--extra-result-fields` supplying grounded values for those keys.

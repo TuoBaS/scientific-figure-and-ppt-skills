@@ -19,6 +19,7 @@ from common import (
     PALETTES,
     discover_font_stack,
     estimate_text_width,
+    load_tabular_source,
     normalize_diagram_spec,
     read_json,
     wrap_text,
@@ -87,6 +88,248 @@ def _arrow_polygon(tip: Tuple[float, float], prev: Tuple[float, float], length: 
     p2 = (bx + px, by + py)
     p3 = (bx - px, by - py)
     return f"{p1[0]:.1f},{p1[1]:.1f} {p2[0]:.1f},{p2[1]:.1f} {p3[0]:.1f},{p3[1]:.1f}"
+
+
+def _tbar_endpoints(tip: Tuple[float, float], prev: Tuple[float, float], half_w: float = 6.5) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """Compute perpendicular T-bar (-|) endpoints for biological inhibition arrows."""
+    dx = tip[0] - prev[0]
+    dy = tip[1] - prev[1]
+    dist = math.hypot(dx, dy) or 1.0
+    ux, uy = dx / dist, dy / dist
+    cx = tip[0] - ux * 2.0
+    cy = tip[1] - uy * 2.0
+    px, py = -uy * half_w, ux * half_w
+    return (cx + px, cy + py), (cx - px, cy - py)
+
+
+def _nice_axis_max(val: float) -> float:
+    if val <= 0:
+        return 10.0
+    exp = math.floor(math.log10(val))
+    base = 10.0 ** exp
+    frac = val / base
+    if frac <= 1.0:
+        nice = 1.0
+    elif frac <= 1.2:
+        nice = 1.2
+    elif frac <= 1.6:
+        nice = 1.6
+    elif frac <= 2.0:
+        nice = 2.0
+    elif frac <= 2.4:
+        nice = 2.4
+    elif frac <= 4.0:
+        nice = 4.0
+    elif frac <= 5.0:
+        nice = 5.0
+    else:
+        nice = 10.0
+    return nice * base
+
+
+def _render_data_panel_svg(
+    dp: Dict[str, Any],
+    box: Tuple[float, float, float, float],
+    palette: Dict[str, Any],
+) -> Tuple[str, Dict[str, Any]]:
+    """Render a publication-grade pure-Python vector bar/line/scatter subpanel bound to CSV/TSV/JSON data."""
+    x, y, w, h = box
+    rows: List[Dict[str, Any]] = []
+    src_file = dp.get("source_file", "")
+    if src_file and Path(src_file).exists():
+        rows = load_tabular_source(src_file)
+    elif dp.get("data"):
+        rows = dp["data"]
+
+    meta: Dict[str, Any] = {
+        "source_file": src_file,
+        "chart_type": dp.get("chart_type", "bar"),
+        "row_count": len(rows),
+        "x_col": dp.get("x_col", ""),
+        "y_cols": dp.get("y_cols", []),
+    }
+
+    lines: List[str] = [
+        f'  <g id="layer-data-panel" class="diagram-data-panel" data-source-file="{xml_escape(src_file)}" data-chart-type="{xml_escape(dp.get("chart_type", "bar"))}">',
+        f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="10" fill="#FFFFFF" stroke="{palette["canvas_border"]}" stroke-width="1.4"/>',
+    ]
+
+    # Panel badge + Title header
+    plbl = dp.get("panel_label") or "(b)"
+    lines.append(f'    <text x="{x + 14:.1f}" y="{y + 24:.1f}" font-size="13.5" font-weight="700" fill="{palette["title"]}">{xml_escape(plbl)}</text>')
+    title_x = x + 14.0 + estimate_text_width(plbl, 13.5, bold=True) + 8.0
+    title_fit = wrap_text(dp.get("title", "Measured Source Data"), w - (title_x - x) - 16.0, 12.2, bold=True, max_lines=1)
+    lines.append(f'    <text x="{title_x:.1f}" y="{y + 24:.1f}" font-size="12.2" font-weight="700" fill="{palette["title"]}">{xml_escape(title_fit[0] if title_fit else "Measured Data")}</text>')
+
+    src_name = Path(src_file).name if src_file else (dp.get("source_ref", {}).get("file") or "inline")
+    lines.append(f'    <text x="{x + 14:.1f}" y="{y + 40:.1f}" font-size="9.2" fill="{palette["text_muted"]}">Source data: {xml_escape(src_name)} ({len(rows)} rows)</text>')
+
+    if not rows:
+        lines.append(f'    <text x="{x + w / 2:.1f}" y="{y + h / 2:.1f}" text-anchor="middle" font-size="11" fill="{palette["text_muted"]}">No tabular rows loaded</text>')
+        lines.append("  </g>")
+        return "\n".join(lines), meta
+
+    cols = list(rows[0].keys())
+    x_col = dp.get("x_col") if dp.get("x_col") in cols else cols[0]
+    y_cols = [c for c in (dp.get("y_cols") or []) if c in cols]
+    if not y_cols:
+        y_cols = [c for c in cols if c != x_col][:2]
+    err_cols = [c for c in (dp.get("err_cols") or []) if c in cols]
+    series_labels = dp.get("series_labels") or y_cols
+    meta["x_col"] = x_col
+    meta["y_cols"] = y_cols
+
+    def _to_float(v: Any) -> Optional[float]:
+        try:
+            return float(str(v).strip())
+        except Exception:
+            return None
+
+    x_vals = [str(r.get(x_col, "")).strip() for r in rows]
+    series_data: List[List[float]] = []
+    err_data: List[List[float]] = []
+    for si, yc in enumerate(y_cols):
+        ys = [(_to_float(r.get(yc)) or 0.0) for r in rows]
+        series_data.append(ys)
+        if si < len(err_cols):
+            es = [abs(_to_float(r.get(err_cols[si])) or 0.0) for r in rows]
+        else:
+            es = [0.0 for _ in rows]
+        err_data.append(es)
+
+    # Plot bounding box
+    has_series_legend = len(y_cols) > 1
+    plot_x = x + 60.0
+    plot_y = y + (72.0 if has_series_legend else 54.0)
+    plot_w = max(140.0, w - 82.0)
+    plot_h = max(120.0, h - (plot_y - y) - 52.0)
+
+    series_colors = ["#0072B2", "#D55E00", "#009E73", "#7B4B94", "#B86B00"]
+
+    # Inline series legend if multi-series
+    if has_series_legend:
+        lx = plot_x
+        ly = y + 57.0
+        for si, yc in enumerate(y_cols):
+            slbl = series_labels[si] if si < len(series_labels) else yc
+            sc = series_colors[si % len(series_colors)]
+            lines.append(f'    <rect x="{lx:.1f}" y="{ly - 8:.1f}" width="10" height="10" rx="2" fill="{sc}"/>')
+            lines.append(f'    <text x="{lx + 14:.1f}" y="{ly + 1:.1f}" font-size="9.4" font-weight="600" fill="{palette["text_secondary"]}">{xml_escape(slbl)}</text>')
+            lx += estimate_text_width(slbl, 9.4, bold=True) + 28.0
+
+    # Y-axis range
+    all_hi = [
+        series_data[si][ri] + err_data[si][ri]
+        for si in range(len(series_data))
+        for ri in range(len(rows))
+    ]
+    all_lo = [
+        series_data[si][ri] - err_data[si][ri]
+        for si in range(len(series_data))
+        for ri in range(len(rows))
+    ]
+    y_min = min(0.0, min(all_lo, default=0.0))
+    y_max_raw = max(all_hi, default=1.0)
+    y_max = _nice_axis_max(y_max_raw * 1.15)
+    y_span = max(1e-6, y_max - y_min)
+
+    def _y_px(val: float) -> float:
+        return plot_y + plot_h - ((val - y_min) / y_span) * plot_h
+
+    # Gridlines & Y ticks
+    n_ticks = 4
+    for ti in range(n_ticks + 1):
+        tv = y_min + y_span * (ti / n_ticks)
+        ty = _y_px(tv)
+        lines.append(f'    <line x1="{plot_x:.1f}" y1="{ty:.1f}" x2="{plot_x + plot_w:.1f}" y2="{ty:.1f}" stroke="#E2E8F0" stroke-width="1.0" stroke-dasharray="3,2"/>')
+        lbl_v = f"{tv:.0f}" if abs(tv - round(tv)) < 1e-3 else f"{tv:.1f}"
+        lines.append(f'    <text x="{plot_x - 8:.1f}" y="{ty + 3.4:.1f}" text-anchor="end" font-size="9.2" fill="{palette["text_secondary"]}">{lbl_v}</text>')
+
+    # Axes spines
+    zero_y = _y_px(0.0)
+    lines.append(f'    <line x1="{plot_x:.1f}" y1="{plot_y:.1f}" x2="{plot_x:.1f}" y2="{plot_y + plot_h:.1f}" stroke="#334155" stroke-width="1.4"/>')
+    lines.append(f'    <line x1="{plot_x:.1f}" y1="{zero_y:.1f}" x2="{plot_x + plot_w:.1f}" y2="{zero_y:.1f}" stroke="#334155" stroke-width="1.4"/>')
+
+    chart_type = dp.get("chart_type", "bar")
+    n_cats = max(1, len(rows))
+    slot_w = plot_w / n_cats
+    n_ser = max(1, len(series_data))
+
+    if chart_type == "bar":
+        group_w = min(slot_w * 0.72, 62.0 * n_ser)
+        bar_w = max(8.0, (group_w - max(0, n_ser - 1) * 4.0) / n_ser)
+        for ri in range(len(rows)):
+            cx = plot_x + (ri + 0.5) * slot_w
+            start_bx = cx - (bar_w * n_ser + max(0, n_ser - 1) * 4.0) / 2.0
+            for si in range(n_ser):
+                val = series_data[si][ri]
+                err = err_data[si][ri]
+                bx = start_bx + si * (bar_w + 4.0)
+                by_top = _y_px(max(val, 0.0))
+                by_bot = _y_px(min(val, 0.0))
+                bh = max(1.0, by_bot - by_top)
+                sc = series_colors[si % len(series_colors)]
+                lines.append(f'    <rect x="{bx:.1f}" y="{by_top:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" rx="2.5" fill="{sc}" fill-opacity="0.88" stroke="{sc}" stroke-width="1.0"/>')
+                if err > 0:
+                    e_top = _y_px(val + err)
+                    e_bot = _y_px(val - err)
+                    ecx = bx + bar_w / 2.0
+                    lines.append(f'    <line x1="{ecx:.1f}" y1="{e_top:.1f}" x2="{ecx:.1f}" y2="{e_bot:.1f}" stroke="#0F172A" stroke-width="1.3"/>')
+                    lines.append(f'    <line x1="{ecx - 3.5:.1f}" y1="{e_top:.1f}" x2="{ecx + 3.5:.1f}" y2="{e_top:.1f}" stroke="#0F172A" stroke-width="1.3"/>')
+                    lines.append(f'    <line x1="{ecx - 3.5:.1f}" y1="{e_bot:.1f}" x2="{ecx + 3.5:.1f}" y2="{e_bot:.1f}" stroke="#0F172A" stroke-width="1.3"/>')
+                if dp.get("show_values", True) and n_cats * n_ser <= 12:
+                    vtxt = f"{val:.1f}" if abs(val - round(val)) >= 0.05 else f"{val:.0f}"
+                    vy = _y_px(val + err) - 5.0
+                    lines.append(f'    <text x="{bx + bar_w / 2:.1f}" y="{vy:.1f}" text-anchor="middle" font-size="8.6" font-weight="600" fill="{palette["text_primary"]}">{vtxt}</text>')
+    else:
+        # Line or Scatter chart
+        x_nums = [_to_float(xv) for xv in x_vals]
+        all_x_numeric = all(v is not None for v in x_nums) and len(set(x_nums)) > 1
+        if all_x_numeric:
+            xmin_n, xmax_n = min(x_nums), max(x_nums)  # type: ignore
+            xspan_n = max(1e-6, xmax_n - xmin_n)  # type: ignore
+            xs_px = [plot_x + 14.0 + ((v - xmin_n) / xspan_n) * (plot_w - 28.0) for v in x_nums]  # type: ignore
+        else:
+            xs_px = [plot_x + (ri + 0.5) * slot_w for ri in range(len(rows))]
+
+        for si in range(n_ser):
+            sc = series_colors[si % len(series_colors)]
+            pts_str = []
+            for ri in range(len(rows)):
+                px, py = xs_px[ri], _y_px(series_data[si][ri])
+                pts_str.append(f"{px:.1f},{py:.1f}")
+            if chart_type == "line" and len(pts_str) >= 2:
+                lines.append(f'    <polyline points="{" ".join(pts_str)}" fill="none" stroke="{sc}" stroke-width="2.2" stroke-linejoin="round"/>')
+            for ri in range(len(rows)):
+                px, py = xs_px[ri], _y_px(series_data[si][ri])
+                err = err_data[si][ri]
+                if err > 0:
+                    et, eb = _y_px(series_data[si][ri] + err), _y_px(series_data[si][ri] - err)
+                    lines.append(f'    <line x1="{px:.1f}" y1="{et:.1f}" x2="{px:.1f}" y2="{eb:.1f}" stroke="{sc}" stroke-width="1.3"/>')
+                    lines.append(f'    <line x1="{px - 3:.1f}" y1="{et:.1f}" x2="{px + 3:.1f}" y2="{et:.1f}" stroke="{sc}" stroke-width="1.3"/>')
+                    lines.append(f'    <line x1="{px - 3:.1f}" y1="{eb:.1f}" x2="{px + 3:.1f}" y2="{eb:.1f}" stroke="{sc}" stroke-width="1.3"/>')
+                lines.append(f'    <circle cx="{px:.1f}" cy="{py:.1f}" r="4.0" fill="{sc}" stroke="#FFFFFF" stroke-width="1.3"/>')
+
+    # X tick labels
+    for ri, xtxt in enumerate(x_vals):
+        if chart_type != "bar":
+            tx = xs_px[ri]
+        else:
+            tx = plot_x + (ri + 0.5) * slot_w
+        fit_x = wrap_text(xtxt, max(36.0, slot_w - 6.0), 9.0, max_lines=1)[0]
+        lines.append(f'    <text x="{tx:.1f}" y="{plot_y + plot_h + 15.0:.1f}" text-anchor="middle" font-size="9.0" fill="{palette["text_secondary"]}">{xml_escape(fit_x)}</text>')
+
+    # Axis titles
+    xlbl = dp.get("x_label") or x_col
+    ylbl = dp.get("y_label") or (y_cols[0] if y_cols else "Value")
+    if dp.get("y_unit") and dp["y_unit"] not in ylbl:
+        ylbl = f"{ylbl} ({dp['y_unit']})"
+    lines.append(f'    <text x="{plot_x + plot_w / 2:.1f}" y="{plot_y + plot_h + 36.0:.1f}" text-anchor="middle" font-size="10.2" font-weight="700" fill="{palette["text_primary"]}">{xml_escape(xlbl)}</text>')
+    yc_rot = plot_y + plot_h / 2.0
+    lines.append(f'    <text x="{x + 17.0:.1f}" y="{yc_rot:.1f}" text-anchor="middle" font-size="10.2" font-weight="700" fill="{palette["text_primary"]}" transform="rotate(-90 {x + 17.0:.1f} {yc_rot:.1f})">{xml_escape(ylbl)}</text>')
+
+    lines.append("  </g>")
+    return "\n".join(lines), meta
 
 
 def _shorten_segment_end(p1: Tuple[float, float], p2: Tuple[float, float], trim: float) -> Tuple[float, float]:
@@ -177,7 +420,7 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
     margin = max(28.0, float(ir["canvas"].get("margin", 36)))
 
     header_h = 66.0 if ir["subtitle"] else 46.0
-    content_top = margin + header_h + 14.0
+    content_top = margin + header_h + (36.0 if ir.get("data_panel") else 14.0)
 
     # Pre-size every entity cleanly
     sizes: Dict[str, Tuple[float, float]] = {}
@@ -427,7 +670,7 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
     feedback_corridor_y = content_bottom + 34.0
     after_content_y = content_bottom + (76.0 if has_feedback_bus else 46.0)
 
-    # Optional zoomed detail insets placed cleanly on right side or below content
+    # Optional zoomed detail insets placed cleanly on right side
     inset_boxes: Dict[str, Tuple[float, float, float, float]] = {}
     if insets:
         ins_w = 248.0
@@ -440,6 +683,25 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
             ins_y += ins_h + 20.0
         content_right = max(content_right, ins_x + ins_w)
         after_content_y = max(after_content_y, ins_y + 10.0)
+
+    # Optional CSV/TSV/JSON-bound Data Chart Subpanel (panel (b))
+    data_panel_box: Optional[Tuple[float, float, float, float]] = None
+    dp = ir.get("data_panel")
+    if isinstance(dp, dict):
+        dp_pos = dp.get("position", "right")
+        if dp_pos == "bottom":
+            dp_w = max(560.0, content_right - margin)
+            dp_h = max(260.0, float(dp.get("height") or 290.0))
+            data_panel_box = (margin, after_content_y, dp_w, dp_h)
+            after_content_y += dp_h + 22.0
+        else:
+            dp_w = max(360.0, float(dp.get("width") or 430.0))
+            dp_h = max(290.0, float(dp.get("height") or (content_bottom - content_top)))
+            dp_x = content_right + 36.0
+            dp_y = content_top
+            data_panel_box = (dp_x, dp_y, dp_w, dp_h)
+            content_right = max(content_right, dp_x + dp_w)
+            after_content_y = max(after_content_y, dp_y + dp_h + 24.0)
 
     # Legend box height & width
     active_modalities = []
@@ -486,6 +748,7 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
         "entity_boxes": entity_boxes,
         "zone_boxes": zone_boxes,
         "inset_boxes": inset_boxes,
+        "data_panel_box": data_panel_box,
         "legend_box": legend_box,
         "active_modalities": active_modalities,
         "feedback_corridor_y": feedback_corridor_y,
@@ -920,12 +1183,23 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
         if mcfg.get("halo"):
             fg.append(f'      <path d="{path_d}" fill="none" stroke="{mcfg["halo"]}" stroke-width="{stroke_w + 4.4:.1f}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.65"/>')
         fg.append(f'      <path d="{path_d}" fill="none" stroke="{stroke_c}" stroke-width="{stroke_w:.1f}"{dash_attr} stroke-linecap="round" stroke-linejoin="round"/>')
-        # Forward arrowhead polygon (100% renderer-independent!)
-        arrow_pts = _arrow_polygon(pts[-1], pts[-2], length=9.5, half_w=4.5)
-        fg.append(f'      <polygon points="{arrow_pts}" fill="{stroke_c}"/>')
+        # Forward end-cap: triangle arrowhead OR biological T-bar (-|) for inhibition
+        end_cap = mcfg.get("end_cap", "arrow")
+        if end_cap == "t_bar":
+            tb1, tb2 = _tbar_endpoints(pts[-1], pts[-2], half_w=6.8)
+            fg.append(f'      <line x1="{tb1[0]:.1f}" y1="{tb1[1]:.1f}" x2="{tb2[0]:.1f}" y2="{tb2[1]:.1f}" stroke="{stroke_c}" stroke-width="2.6" stroke-linecap="round"/>')
+        else:
+            arrow_pts = _arrow_polygon(pts[-1], pts[-2], length=9.5, half_w=4.5)
+            fg.append(f'      <polygon points="{arrow_pts}" fill="{stroke_c}"/>')
         if fl.get("bidirectional"):
             rev_pts = _arrow_polygon(pts[0], pts[1], length=9.5, half_w=4.5)
             fg.append(f'      <polygon points="{rev_pts}" fill="{stroke_c}"/>')
+        if mcfg.get("edge_badge"):
+            # Render crisp circular biochemical modification badge (+P) near end of flow
+            b_x = (pts[-2][0] + pts[-1][0] * 2.0) / 3.0
+            b_y = (pts[-2][1] + pts[-1][1] * 2.0) / 3.0 - 12.0
+            fg.append(f'      <circle cx="{b_x:.1f}" cy="{b_y:.1f}" r="9.5" fill="#FEF3C7" stroke="{stroke_c}" stroke-width="1.3"/>')
+            fg.append(f'      <text x="{b_x:.1f}" y="{b_y + 3.3:.1f}" text-anchor="middle" font-size="8.6" font-weight="700" fill="{stroke_c}">{xml_escape(mcfg["edge_badge"])}</text>')
         fg.append("    </g>")
         flow_svgs.append("\n".join(fg))
 
@@ -997,6 +1271,16 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
             svg.append("    </g>")
         svg.append("  </g>")
 
+    # Layer 7b: Optional Source-Data-Bound Subpanel Chart (panel (b)) + Main Panel (a) tag
+    data_panel_meta: Dict[str, Any] = {}
+    if ir.get("data_panel") and layout.get("data_panel_box") is not None:
+        main_plbl = ir["data_panel"].get("main_panel_label") or "(a)"
+        svg.append('  <g id="layer-panel-tags">')
+        svg.append(f'    <text x="{margin:.1f}" y="{layout["content_top"] - 18.0:.1f}" font-size="13.5" font-weight="700" fill="{palette["title"]}">{xml_escape(main_plbl)}</text>')
+        svg.append("  </g>")
+        dp_svg, data_panel_meta = _render_data_panel_svg(ir["data_panel"], layout["data_panel_box"], palette)
+        svg.append(dp_svg)
+
     # Layer 8: Standardized Modality Legend
     legend_entries: List[Dict[str, Any]] = []
     if layout["legend_box"] is not None:
@@ -1028,7 +1312,10 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
             if mcfg.get("halo"):
                 svg.append(f'      <line x1="{item_x:.1f}" y1="{item_y - 3:.1f}" x2="{item_x + 28:.1f}" y2="{item_y - 3:.1f}" stroke="{mcfg["halo"]}" stroke-width="6.5" stroke-opacity="0.65"/>')
             svg.append(f'      <line x1="{item_x:.1f}" y1="{item_y - 3:.1f}" x2="{item_x + 26:.1f}" y2="{item_y - 3:.1f}" stroke="{mcfg["color"]}" stroke-width="{mcfg["width"]:.1f}"{dash_attr}/>')
-            svg.append(f'      <polygon points="{item_x + 33:.1f},{item_y - 3:.1f} {item_x + 25:.1f},{item_y - 6.8:.1f} {item_x + 25:.1f},{item_y + 0.8:.1f}" fill="{mcfg["color"]}"/>')
+            if mcfg.get("end_cap") == "t_bar":
+                svg.append(f'      <line x1="{item_x + 29:.1f}" y1="{item_y - 8.5:.1f}" x2="{item_x + 29:.1f}" y2="{item_y + 2.5:.1f}" stroke="{mcfg["color"]}" stroke-width="2.4" stroke-linecap="round"/>')
+            else:
+                svg.append(f'      <polygon points="{item_x + 33:.1f},{item_y - 3:.1f} {item_x + 25:.1f},{item_y - 6.8:.1f} {item_x + 25:.1f},{item_y + 0.8:.1f}" fill="{mcfg["color"]}"/>')
             svg.append(f'      <text x="{item_x + 40:.1f}" y="{item_y + 0.8:.1f}" font-size="9.8" fill="{palette["text_secondary"]}">{xml_escape(lbl_fit)}</text>')
             svg.append("    </g>")
             legend_entries.append({"modality": mod, "label": lbl, "color": mcfg["color"], "dasharray": mcfg.get("dasharray", "")})
@@ -1089,6 +1376,7 @@ def build_diagram(spec: Dict[str, Any], out_svg: Path, out_ir: Optional[Path] = 
             for z in ir["zones"]
         ],
         "legend_entries": legend_entries,
+        "data_panel": data_panel_meta,
         "uncertainties": ir["uncertainties"],
     }
 
