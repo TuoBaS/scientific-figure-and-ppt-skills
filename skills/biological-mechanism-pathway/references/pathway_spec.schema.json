@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pathway_spec.schema.json",
+  "title": "Biological Mechanism and Pathway Declarative Specification",
+  "type": "object",
+  "required": ["case_id", "title"],
+  "properties": {
+    "case_id": { "type": "string", "minLength": 1 },
+    "mode": { "type": "string", "enum": ["create", "edit"], "default": "create" },
+    "title": { "type": "string", "minLength": 1 },
+    "subtitle": { "type": "string" },
+    "species": { "type": "string", "enum": ["human", "mouse", "rat", "yeast", "zebrafish", "drosophila", "mixed"] },
+    "language": { "type": "string", "enum": ["en", "zh", "bilingual"] },
+    "orientation": { "type": "string", "enum": ["top_to_bottom", "left_to_right"], "default": "top_to_bottom" },
+    "starting_svg": { "type": "string", "description": "Required in edit mode: path to existing editable SVG." },
+    "canvas": {
+      "type": "object",
+      "properties": {
+        "width": { "type": "integer", "minimum": 960, "maximum": 3000 },
+        "height": { "type": "integer", "minimum": 0, "maximum": 3600 },
+        "dpi": { "type": "integer", "minimum": 150, "maximum": 600 }
+      }
+    },
+    "compartments": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "extracellular", "plasma_membrane", "cytoplasm", "mitochondrion",
+          "er", "golgi", "endosome", "lysosome", "vesicle", "cell_synapse",
+          "nucleus", "phenotype"
+        ]
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "entity_type", "compartment"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "ligand", "receptor_rtk", "receptor_gpcr", "receptor_channel", "receptor",
+              "protein", "kinase", "enzyme", "complex", "transcription_factor",
+              "gene", "mrna", "metabolite", "drug", "cell", "phenotype"
+            ]
+          },
+          "compartment": { "type": "string" },
+          "species": { "type": "string" },
+          "canonical_id": { "type": "string" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "members": { "type": "array", "items": { "type": "string" } },
+          "ptms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": { "type": "string", "enum": ["P", "-P", "Ub", "Ac", "Me", "GTP", "GDP"] },
+                "site": { "type": "string" }
+              }
+            }
+          },
+          "data": { "type": "object" },
+          "evidence_strength": { "type": "string", "enum": ["verified", "hypothesized", "external_context"] },
+          "provenance": {
+            "type": "object",
+            "properties": {
+              "source_file": { "type": "string" },
+              "locator": { "type": "string" },
+              "quote": { "type": "string" }
+            }
+          },
+          "tier": { "type": ["integer", "null"] },
+          "lane": { "type": ["number", "null"] }
+        }
+      }
+    },
+    "interactions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "source", "target", "interaction"],
+        "properties": {
+          "id": { "type": "string" },
+          "source": { "type": "string" },
+          "target": { "type": "string" },
+          "interaction": {
+            "type": "string",
+            "enum": [
+              "activation", "inhibition", "phosphorylation", "dephosphorylation",
+              "ubiquitination", "acetylation", "methylation", "catalysis",
+              "binding", "recruitment", "translocation", "transcription",
+              "cleavage", "feedback_negative", "feedback_positive", "hypothesized"
+            ]
+          },
+          "polarity": { "type": "string", "enum": ["positive", "negative", "neutral", "uncertain"] },
+          "label": { "type": "string" },
+          "ptm_site": { "type": "string" },
+          "evidence_strength": { "type": "string", "enum": ["verified", "hypothesized"] },
+          "weight": { "type": ["number", "null"] },
+          "is_feedback": { "type": "boolean" },
+          "provenance": {
+            "type": "object",
+            "properties": {
+              "source_file": { "type": "string" },
+              "locator": { "type": "string" },
+              "quote": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "data_encoding": {
+      "type": "object",
+      "properties": {
+        "node_color": {
+          "type": "object",
+          "properties": {
+            "field": { "type": "string" },
+            "label": { "type": "string" },
+            "palette": { "type": "string", "enum": ["blue_white_red", "purple_white_teal", "sequential_ylorrd", "sequential_blues"] },
+            "vmin": { "type": "number" },
+            "vmax": { "type": "number" },
+            "source_file": { "type": "string" }
+          }
+        },
+        "edge_width": {
+          "type": "object",
+          "properties": {
+            "field": { "type": "string" },
+            "label": { "type": "string" },
+            "vmin": { "type": "number" },
+            "vmax": { "type": "number" }
+          }
+        },
+        "node_significance": {
+          "type": "object",
+          "properties": {
+            "field": { "type": "string" },
+            "source_file": { "type": "string" }
+          }
+        }
+      }
+    },
+    "edit_operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["op"],
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "rename_entity", "update_text", "recolor_entity", "update_ptm",
+              "flip_edge_polarity", "update_edge_interaction", "remove_edge",
+              "remove_entity", "add_entity", "add_edge", "update_legend", "update_title_or_footer"
+            ]
+          },
+          "target_id": { "type": "string" },
+          "reason": { "type": "string" },
+          "locator": { "type": "string" }
+        }
+      }
+    },
+    "legend": { "type": "object" },
+    "sources": { "type": "array" },
+    "uncertainty": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "_comment": "ILLUSTRATIVE OUTPUT ONLY — demonstrates the structured Harbor result.json produced by run_pipeline.py. Not a formal evaluation output.",
+  "case_id": "illustrative_egfr_pi3k_akt_001",
+  "status": "completed",
+  "mode": "create",
+  "summary": "EGF-Driven EGFR / PI3K / AKT / mTOR Signaling Mechanism (Illustrative) (create mode; 10 entities, 10 interactions, compartments=['extracellular', 'plasma_membrane', 'cytoplasm', 'nucleus', 'phenotype']; render_status=ok).",
+  "editable_source": "/app/output/pathway_diagram.svg",
+  "exports": {
+    "svg": "/app/output/pathway_diagram.svg",
+    "pdf": "/app/output/pathway_diagram.pdf",
+    "png": "/app/output/pathway_diagram.png"
+  },
+  "evidence_map": "/app/output/evidence_map.json",
+  "pathway_gold_standard": "/app/output/pathway_gold_standard.json",
+  "qa_report": "/app/output/qa_report.json",
+  "export_checks": {
+    "render_status": "ok",
+    "backend_pdf": "chromium-headless",
+    "backend_png": "chromium-headless",
+    "svg_editable_text_count": 41,
+    "png_dimensions": "2880x1860",
+    "pdf_page_count": 1,
+    "hard_blocker_count": 0,
+    "warning_count": 0
+  },
+  "sources": [
+    { "file": "illustrative_notes.md", "type": "text", "status": "illustrative" }
+  ],
+  "uncertainty": [
+    "Edge e9 (S6K1 -> CCND1) is marked hypothesized (dashed + '?') per speculative wording."
+  ],
+  "change_records": [],
+  "version": "1.0.0"
+}

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evidence_map.schema.json",
+  "title": "Biological Pathway Evidence and Provenance Map",
+  "type": "object",
+  "required": ["case_id", "mode", "title", "svg_file", "entities", "interactions"],
+  "properties": {
+    "case_id": { "type": "string" },
+    "mode": { "type": "string", "enum": ["create", "edit"] },
+    "title": { "type": "string" },
+    "species": { "type": "string" },
+    "svg_file": { "type": "string" },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "entity_type", "compartment", "evidence_strength", "provenance"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "entity_type": { "type": "string" },
+          "compartment": { "type": "string" },
+          "canonical_id": { "type": "string" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "ptms": { "type": "array" },
+          "data": { "type": "object" },
+          "evidence_strength": { "type": "string" },
+          "provenance": { "type": "object" }
+        }
+      }
+    },
+    "interactions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "source", "target", "interaction", "polarity", "evidence_strength", "provenance"],
+        "properties": {
+          "id": { "type": "string" },
+          "source": { "type": "string" },
+          "source_label": { "type": "string" },
+          "target": { "type": "string" },
+          "target_label": { "type": "string" },
+          "interaction": { "type": "string" },
+          "polarity": { "type": "string" },
+          "ptm_site": { "type": "string" },
+          "evidence_strength": { "type": "string" },
+          "provenance": { "type": "object" }
+        }
+      }
+    },
+    "data_encoding": { "type": "object" },
+    "legend_items": { "type": "array" },
+    "sources": { "type": "array" },
+    "uncertainty": { "type": "array", "items": { "type": "string" } }
+  }
+}

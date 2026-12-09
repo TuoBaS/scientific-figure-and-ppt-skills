@@ -1,0 +1,195 @@
+{
+  "_comment": "ILLUSTRATIVE EXAMPLE ONLY — demonstrates the declarative pathway_spec.json interface on a synthetic canonical EGF -> EGFR -> PI3K/AKT/mTOR signaling pathway. Not a formal benchmark case.",
+  "case_id": "illustrative_egfr_pi3k_akt_001",
+  "mode": "create",
+  "title": "EGF-Driven EGFR / PI3K / AKT / mTOR Signaling Mechanism (Illustrative)",
+  "subtitle": "Multi-compartment mechanism with PTM badges, PTEN T-bar inhibition, S6K1 negative feedback, and hypothesized crosstalk",
+  "species": "human",
+  "language": "en",
+  "orientation": "top_to_bottom",
+  "canvas": { "width": 1440, "height": 0, "dpi": 300 },
+  "compartments": ["extracellular", "plasma_membrane", "cytoplasm", "nucleus", "phenotype"],
+  "entities": [
+    {
+      "id": "egf",
+      "label": "EGF",
+      "entity_type": "ligand",
+      "compartment": "extracellular",
+      "canonical_id": "HGNC:3229",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 1", "quote": "Extracellular EGF binds transmembrane EGFR." }
+    },
+    {
+      "id": "egfr",
+      "label": "EGFR",
+      "entity_type": "receptor_rtk",
+      "compartment": "plasma_membrane",
+      "aliases": ["ERBB1", "HER1"],
+      "ptms": [{ "type": "P", "site": "Tyr1068" }],
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 1", "quote": "EGFR dimerizes and autophosphorylates at Tyr1068." }
+    },
+    {
+      "id": "pi3k",
+      "label": "PI3K",
+      "entity_type": "complex",
+      "compartment": "cytoplasm",
+      "members": ["p85", "p110α"],
+      "tier": 0,
+      "lane": 1,
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 2", "quote": "Activated EGFR recruits PI3K (p85/p110alpha)." }
+    },
+    {
+      "id": "pten",
+      "label": "PTEN",
+      "entity_type": "enzyme",
+      "compartment": "cytoplasm",
+      "subtitle": "PIP3 phosphatase",
+      "tier": 0,
+      "lane": 2,
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 2", "quote": "PTEN dephosphorylates PIP3 and inhibits PI3K/AKT signaling." }
+    },
+    {
+      "id": "akt1",
+      "label": "AKT1",
+      "entity_type": "kinase",
+      "compartment": "cytoplasm",
+      "aliases": ["AKT", "PKB"],
+      "ptms": [{ "type": "P", "site": "Ser473" }],
+      "tier": 1,
+      "lane": 1,
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 2", "quote": "PI3K triggers AKT1 phosphorylation at Ser473." }
+    },
+    {
+      "id": "mtorc1",
+      "label": "mTORC1",
+      "entity_type": "complex",
+      "compartment": "cytoplasm",
+      "members": ["mTOR", "Raptor"],
+      "tier": 2,
+      "lane": 0,
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 3", "quote": "p-AKT1 activates mTORC1." }
+    },
+    {
+      "id": "s6k1",
+      "label": "S6K1",
+      "entity_type": "kinase",
+      "compartment": "cytoplasm",
+      "tier": 3,
+      "lane": 0,
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 3", "quote": "mTORC1 activates S6K1, which mediates negative feedback inhibition on PI3K." }
+    },
+    {
+      "id": "foxo3_cyto",
+      "label": "FOXO3",
+      "entity_type": "transcription_factor",
+      "compartment": "nucleus",
+      "tier": 0,
+      "lane": 1,
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 4", "quote": "AKT1 inhibits nuclear FOXO3." }
+    },
+    {
+      "id": "ccnd1_gene",
+      "label": "CCND1",
+      "entity_type": "gene",
+      "compartment": "nucleus",
+      "tier": 1,
+      "lane": 0,
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 4", "quote": "Downstream signaling promotes CCND1 transcription." }
+    },
+    {
+      "id": "survival_outcome",
+      "label": "Cell Proliferation & Survival",
+      "entity_type": "phenotype",
+      "compartment": "phenotype",
+      "subtitle": "↑ G1/S progression",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 4", "quote": "Drives cell proliferation and survival." }
+    }
+  ],
+  "interactions": [
+    {
+      "id": "e1",
+      "source": "egf",
+      "target": "egfr",
+      "interaction": "binding",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 1", "quote": "EGF binds EGFR." }
+    },
+    {
+      "id": "e2",
+      "source": "egfr",
+      "target": "pi3k",
+      "interaction": "recruitment",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 2", "quote": "EGFR recruits PI3K." }
+    },
+    {
+      "id": "e3",
+      "source": "pten",
+      "target": "pi3k",
+      "interaction": "inhibition",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 2", "quote": "PTEN inhibits PI3K/PIP3 signaling." }
+    },
+    {
+      "id": "e4",
+      "source": "pi3k",
+      "target": "akt1",
+      "interaction": "phosphorylation",
+      "ptm_site": "Ser473",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 2", "quote": "PI3K activates AKT1 phosphorylation at Ser473." }
+    },
+    {
+      "id": "e5",
+      "source": "akt1",
+      "target": "mtorc1",
+      "interaction": "activation",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 3", "quote": "AKT1 activates mTORC1." }
+    },
+    {
+      "id": "e6",
+      "source": "mtorc1",
+      "target": "s6k1",
+      "interaction": "phosphorylation",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 3", "quote": "mTORC1 phosphorylates S6K1." }
+    },
+    {
+      "id": "e7",
+      "source": "s6k1",
+      "target": "pi3k",
+      "interaction": "feedback_negative",
+      "label": "Feedback",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 3", "quote": "S6K1 inhibits upstream PI3K via negative feedback." }
+    },
+    {
+      "id": "e8",
+      "source": "akt1",
+      "target": "foxo3_cyto",
+      "interaction": "inhibition",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 4", "quote": "AKT1 inhibits nuclear FOXO3." }
+    },
+    {
+      "id": "e9",
+      "source": "s6k1",
+      "target": "ccnd1_gene",
+      "interaction": "hypothesized",
+      "label": "Proposed",
+      "evidence_strength": "hypothesized",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 4", "quote": "S6K1 may indirectly promote CCND1 transcription." }
+    },
+    {
+      "id": "e10",
+      "source": "ccnd1_gene",
+      "target": "survival_outcome",
+      "interaction": "transcription",
+      "evidence_strength": "verified",
+      "provenance": { "source_file": "illustrative_notes.md", "locator": "Section 4", "quote": "CCND1 expression drives cell proliferation and survival." }
+    }
+  ],
+  "legend": { "auto": true, "title": "Legend (SBGN Notation)" },
+  "sources": [{ "file": "illustrative_notes.md", "type": "text", "status": "illustrative" }],
+  "uncertainty": ["Edge e9 (S6K1 -> CCND1) is marked hypothesized (dashed + '?') per speculative wording."]
+}

@@ -21,6 +21,8 @@ All skills are pure UTF-8 text packages with zero external network dependencies,
 | :--- | :--- | :--- |
 | `scientific-data-chart` | Scientific Data Chart Generation & Editing (科研数据图表生成与编辑) | [skills/scientific-data-chart](skills/scientific-data-chart) |
 
+| `biological-mechanism-pathway` | Biological Mechanism & Signaling Pathway Diagrams (生物机制图与通路图) | [skills/biological-mechanism-pathway](skills/biological-mechanism-pathway) |
+
 ## Verification
 
 Each skill includes a standalone `scripts/self_check.py` and illustrative minimal examples under `examples/`.
