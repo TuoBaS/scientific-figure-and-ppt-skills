@@ -81,12 +81,15 @@ def inspect_pdf(
             return info
         info["parser"] = "pymupdf"
         info["page_count"] = len(doc)
-        for i in range(len(doc)):
+        max_text_pages = min(len(doc), 100)
+        for i in range(max_text_pages):
             pages_text.append(doc[i].get_text("text") or "")
+        if len(doc) > max_text_pages:
+            info["warnings"].append(f"PDF has {len(doc)} pages; indexed first {max_text_pages} pages into text.")
         if render_pages:
             pdir = out_dir / f"{pdf_path.stem}_pages"
             pdir.mkdir(parents=True, exist_ok=True)
-            for i in range(min(len(doc), 12)):
+            for i in range(min(len(doc), 16)):
                 pix = doc[i].get_pixmap(dpi=150)
                 out_png = pdir / f"page_{i+1:02d}.png"
                 pix.save(str(out_png))
@@ -104,7 +107,7 @@ def inspect_pdf(
                 return info
             info["parser"] = "pypdf"
             info["page_count"] = len(reader.pages)
-            for page in reader.pages:
+            for page in reader.pages[:100]:
                 pages_text.append(page.extract_text() or "")
         except Exception as e_pypdf:
             # Tier 3: pdftotext
@@ -800,16 +803,10 @@ def main() -> int:
         }
         if requested_mode == "edit" and svgs:
             skeleton["starting_svg"] = str(svgs[0])
-            skeleton["edit_operations"] = [
-                {
-                    "op": "rename_entity",
-                    "target_id": "[FILL: existing svg node id or old_text]",
-                    "old_text": "[FILL: exact existing text]",
-                    "new_text": "[FILL: corrected text]",
-                    "reason": "[FILL: source-grounded reason]",
-                    "locator": "[FILL: source page/table]",
-                }
-            ]
+            # Keep edit_operations clean (empty list, zero literal [FILL:] dummy op!)
+            skeleton["edit_operations"] = []
+            if svg_reports and svg_reports[0].get("text_labels"):
+                skeleton["title"] = svg_reports[0]["text_labels"][0].get("text") or skeleton["title"]
         save_json(args.emit_skeleton, skeleton)
 
     print(

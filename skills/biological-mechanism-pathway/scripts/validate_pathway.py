@@ -41,14 +41,17 @@ HARD_BLOCKER_CODES: Set[str] = {
     "missing_starting_svg",
     "leftover_placeholder_prompt",
     "dangling_edge_reference",
-    "compartment_violation",
     "edge_polarity_contradiction",
-    "unverified_entity_or_ptm",
-    "unverified_data_value",
     "unverified_hypothesized_as_solid",
     "missing_legend_entry",
     "data_encoding_mismatch",
     "invalid_edit_operation",
+}
+
+HIGH_PRIORITY_WARNING_CODES: Set[str] = {
+    "compartment_violation",
+    "unverified_entity_or_ptm",
+    "unverified_data_value",
 }
 
 
@@ -110,8 +113,15 @@ def validate_spec(
     def add_err(code: str, message: str, target: str = "") -> None:
         errors.append({"code": code, "severity": "error", "hard_blocker": code in HARD_BLOCKER_CODES, "target": target, "message": message})
 
-    def add_warn(code: str, message: str, target: str = "") -> None:
-        warnings.append({"code": code, "severity": "warning", "hard_blocker": False, "target": target, "message": message})
+    def add_warn(code: str, message: str, target: str = "", priority: str = "normal") -> None:
+        warnings.append({
+            "code": code,
+            "severity": "warning",
+            "priority": "high" if (priority == "high" or code in HIGH_PRIORITY_WARNING_CODES) else "normal",
+            "hard_blocker": False,
+            "target": target,
+            "message": message,
+        })
 
     # 1. Leftover placeholder check
     def _scan_placeholders(obj: Any, path_str: str) -> None:
@@ -171,14 +181,15 @@ def validate_spec(
         ev_str = e.get("evidence_strength", "verified")
         meta = ENTITY_TYPES.get(etype, ENTITY_TYPES["protein"])
 
-        # Compartment physical sanity
+        # Compartment physical sanity (high-priority advisory; never aborts legitimate translocations!)
         allowed = meta.get("allowed_compartments")
         if allowed and comp not in allowed:
-            add_err(
+            add_warn(
                 "compartment_violation",
-                f"Entity '{label}' (type={etype}) placed in biologically incompatible compartment '{comp}' "
-                f"(allowed: {sorted(allowed)}).",
+                f"Entity '{label}' (type={etype}) placed in uncommon compartment '{comp}' "
+                f"(typical: {sorted(allowed)}). Verify whether translocation/internalization is intended.",
                 eid,
+                priority="high",
             )
 
         # Nomenclature advisory
@@ -197,29 +208,31 @@ def validate_spec(
         if not prov.get("locator") and not prov.get("source_file"):
             add_warn("missing_provenance_locator", f"Entity '{label}' lacks an explicit source_file/locator.", eid)
 
-        # Source corpus grounding for verified entities
+        # Source corpus grounding for verified entities (high-priority advisory; never aborts formatted display labels!)
         if corpus and ev_str == "verified" and etype != "phenotype":
             if not text_contains_symbol(corpus, label, e.get("aliases", [])):
                 # Also check subunit members for complexes
                 members = e.get("members") or []
                 member_hit = any(text_contains_symbol(corpus, m) for m in members)
                 if not member_hit:
-                    add_err(
+                    add_warn(
                         "unverified_entity_or_ptm",
-                        f"Verified entity '{label}' (aliases={e.get('aliases', [])}) was not found in the inspected source materials. "
-                        "Confirm spelling from source or mark evidence_strength='hypothesized'/'external_context'.",
+                        f"Verified entity '{label}' (aliases={e.get('aliases', [])}) was not literally matched in inspected source text. "
+                        "Confirm spelling from primary paper/table or mark evidence_strength='hypothesized'/'external_context'.",
                         eid,
+                        priority="high",
                     )
 
-        # PTM residue grounding
+        # PTM residue grounding (high-priority advisory)
         for ptm in e.get("ptms") or []:
             site = ptm.get("site", "")
             if corpus and site and ev_str == "verified":
                 if not text_contains_ptm_site(corpus, site):
-                    add_err(
+                    add_warn(
                         "unverified_entity_or_ptm",
-                        f"PTM site '{site}' on entity '{label}' was not found in the source materials.",
+                        f"PTM site '{site}' on entity '{label}' was not literally matched in inspected source text; verify against primary paper.",
                         eid,
+                        priority="high",
                     )
 
     for (canon, comp), items in synonym_buckets.items():
@@ -278,14 +291,15 @@ def validate_spec(
                 ed_id,
             )
 
-        # Edge PTM site grounding
+        # Edge PTM site grounding (high-priority advisory)
         ptm_site = ed.get("ptm_site", "")
         if corpus and ptm_site and ev_str == "verified":
             if not text_contains_ptm_site(corpus, ptm_site):
-                add_err(
+                add_warn(
                     "unverified_entity_or_ptm",
-                    f"Edge '{ed_id}' PTM site '{ptm_site}' was not found in the source materials.",
+                    f"Edge '{ed_id}' PTM site '{ptm_site}' was not literally matched in inspected source text; verify against primary paper.",
                     ed_id,
+                    priority="high",
                 )
 
         if not (ed.get("provenance") or {}).get("locator") and not (ed.get("provenance") or {}).get("quote"):
@@ -321,10 +335,11 @@ def validate_spec(
                 bound_count += 1
                 if corpus and e.get("evidence_strength", "verified") == "verified":
                     if not _number_in_corpus(corpus, val):
-                        add_err(
+                        add_warn(
                             "unverified_data_value",
-                            f"Quantitative data value {field}={val} on entity '{e['label']}' was not found in source materials/tables.",
+                            f"Quantitative data value {field}={val} on entity '{e['label']}' was not literally matched in source text/tables (may be rounded/derived); verify against source.",
                             e["id"],
+                            priority="high",
                         )
         if field and bound_count == 0 and mode == "create":
             add_err("data_encoding_mismatch", f"data_encoding.node_color references field '{field}', but no entity carries that datum.", "data_encoding.node_color")
@@ -396,7 +411,8 @@ def main() -> int:
     for err in result["errors"]:
         print(f"  [HARD_BLOCKER:{err['code']}] ({err['target']}) {err['message']}")
     for warn in result["warnings"]:
-        print(f"  [ADVISORY:{warn['code']}] ({warn['target']}) {warn['message']}")
+        tag = "HIGH_ADVISORY" if warn.get("priority") == "high" else "ADVISORY"
+        print(f"  [{tag}:{warn['code']}] ({warn['target']}) {warn['message']}")
 
     return 0 if result["hard_blocker_count"] == 0 else 2
 

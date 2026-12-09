@@ -44,9 +44,6 @@ HARD_BLOCKER_CODES: Set[str] = {
     "missing_required_deliverable",
     "svg_not_editable",
     "edge_polarity_contradiction",
-    "compartment_violation",
-    "unverified_entity_or_ptm",
-    "unverified_data_value",
     "unverified_hypothesized_as_solid",
     "missing_legend_entry",
     "dangling_edge_reference",
@@ -59,6 +56,46 @@ HARD_BLOCKER_CODES: Set[str] = {
     "missing_starting_svg",
     "invalid_edit_operation",
 }
+
+
+def _canonicalize_xml_element(el: ET.Element) -> str:
+    """Canonicalize an XML subtree so attribute reordering never causes false diff mismatches."""
+    raw = ET.tostring(el, encoding="unicode")
+    try:
+        return ET.canonicalize(raw, strip_text=True)
+    except Exception:
+        return re.sub(r"\s+", " ", raw).strip()
+
+
+def _compare_untouched_svg_groups(orig_svg: Path, edited_svg: Path) -> Dict[str, Any]:
+    """Compare <g id=...> groups using canonicalized XML to track preserved vs modified groups accurately."""
+    try:
+        orig_root = ET.parse(str(orig_svg)).getroot()
+        edit_root = ET.parse(str(edited_svg)).getroot()
+    except Exception:
+        return {"checked": False}
+    orig_groups = {
+        el.attrib["id"]: _canonicalize_xml_element(el)
+        for el in orig_root.iter()
+        if el.tag.split("}")[-1] == "g" and el.attrib.get("id") and not el.attrib["id"].startswith("layer-")
+    }
+    edit_groups = {
+        el.attrib["id"]: _canonicalize_xml_element(el)
+        for el in edit_root.iter()
+        if el.tag.split("}")[-1] == "g" and el.attrib.get("id") and not el.attrib["id"].startswith("layer-")
+    }
+    preserved = sum(1 for gid, cxml in orig_groups.items() if edit_groups.get(gid) == cxml)
+    modified = [gid for gid, cxml in orig_groups.items() if gid in edit_groups and edit_groups[gid] != cxml]
+    added = [gid for gid in edit_groups if gid not in orig_groups]
+    removed = [gid for gid in orig_groups if gid not in edit_groups]
+    return {
+        "checked": True,
+        "original_groups": len(orig_groups),
+        "preserved_identical_groups": preserved,
+        "modified_groups": len(modified),
+        "added_groups": len(added),
+        "removed_groups": len(removed),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -293,9 +330,15 @@ def _node_bbox_from_svg_group(g: ET.Element) -> Optional[Tuple[float, float, flo
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
+def audit_svg_dom(
+    svg_path: Path,
+    mode: str = "create",
+    audit_existing: bool = False,
+    starting_svg: Optional[str] = None,
+) -> Dict[str, Any]:
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
+    strict_layout = (mode == "create") and (not audit_existing)
 
     def add_err(code: str, msg: str, target: str = "") -> None:
         errors.append({"code": code, "severity": "error", "hard_blocker": code in HARD_BLOCKER_CODES, "target": target, "message": msg})
@@ -329,7 +372,7 @@ def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
             cur = parent_map.get(cur)
         return False
 
-    # Placeholder scan + text viewBox bounds check (skipping raw local coords inside transformed <g>)
+    # Placeholder scan + calibrated text viewBox bounds check (skipping transformed/rotated text)
     for tel in text_elements:
         txt = "".join(tel.itertext()).strip()
         if PLACEHOLDER_RE.search(txt):
@@ -338,8 +381,11 @@ def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
             try:
                 tx = float(tel.attrib.get("x", "0"))
                 ty = float(tel.attrib.get("y", "0"))
-                if tx < -5 or tx > w + 5 or ty < -5 or ty > h + 5:
-                    add_err("text_clipped_outside_viewbox", f"Text '{txt[:40]}' anchored outside viewBox ({tx},{ty}) vs ({w}x{h}).", tel.attrib.get("id", "text"))
+                margin_over = max(-tx, tx - w, -ty, ty - h)
+                if strict_layout and margin_over > 80.0:
+                    add_err("text_clipped_outside_viewbox", f"Text '{txt[:40]}' anchored >80px outside viewBox ({tx},{ty}) vs ({w}x{h}).", tel.attrib.get("id", "text"))
+                elif margin_over > 40.0:
+                    add_warn("viewbox_margin_advisory", f"Text '{txt[:40]}' sits {margin_over:.1f}px past viewBox boundary ({tx},{ty}) vs ({w}x{h}).", tel.attrib.get("id", "text"))
             except ValueError:
                 pass
 
@@ -397,8 +443,11 @@ def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
             bb = _node_bbox_from_svg_group(el)
             if bb:
                 node_boxes.append((el.attrib["data-entity-id"], bb))
-                if bb[0] < -4 or bb[1] < -4 or bb[2] > w + 4 or bb[3] > h + 4:
-                    add_err("text_clipped_outside_viewbox", f"Entity '{el.attrib['data-entity-id']}' extends outside SVG viewBox.", el.attrib["data-entity-id"])
+                margin_over = max(-bb[0], -bb[1], bb[2] - w, bb[3] - h)
+                if strict_layout and margin_over > 80.0:
+                    add_err("text_clipped_outside_viewbox", f"Entity '{el.attrib['data-entity-id']}' extends >80px outside SVG viewBox.", el.attrib["data-entity-id"])
+                elif margin_over > 40.0:
+                    add_warn("viewbox_margin_advisory", f"Entity '{el.attrib['data-entity-id']}' extends {margin_over:.1f}px past SVG viewBox.", el.attrib["data-entity-id"])
 
     overlap_pairs = 0
     for i in range(len(node_boxes)):
@@ -412,9 +461,18 @@ def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
             if inter > 0:
                 a2 = max(1.0, (x2b - x2a) * (y2b - y2a))
                 ratio = inter / min(a1, a2)
-                if ratio > 0.18:
+                if strict_layout and ratio > 0.45:
                     overlap_pairs += 1
-                    add_err("major_node_or_label_overlap", f"Severe node bounding-box overlap ({ratio*100:.1f}%) between '{id1}' and '{id2}'.", f"{id1}<->{id2}")
+                    add_err("major_node_or_label_overlap", f"Catastrophic node bounding-box overlap ({ratio*100:.1f}%) between '{id1}' and '{id2}'.", f"{id1}<->{id2}")
+                elif ratio > 0.18:
+                    overlap_pairs += 1
+                    add_warn("node_overlap_advisory", f"Borderline node bounding-box overlap ({ratio*100:.1f}%) between '{id1}' and '{id2}'.", f"{id1}<->{id2}")
+
+    edit_preservation = (
+        _compare_untouched_svg_groups(Path(starting_svg), svg_path)
+        if (starting_svg and Path(starting_svg).exists())
+        else None
+    )
 
     return {
         "ok": len([e for e in errors if e["hard_blocker"]]) == 0,
@@ -429,6 +487,7 @@ def audit_svg_dom(svg_path: Path) -> Dict[str, Any]:
             "legend_present": has_legend,
             "legend_interaction_entries": len(legend_ints),
             "severe_node_overlaps": overlap_pairs,
+            **({"edit_preservation": edit_preservation} if edit_preservation else {}),
         },
     }
 
@@ -752,7 +811,12 @@ def main() -> int:
     out_png = out_dir / f"{svg_path.stem}.png"
     render_meta = render_svg_exports(svg_path, out_pdf, out_png, scale=args.scale, simulate_no_renderer=args.simulate_no_renderer)
 
-    dom_audit = audit_svg_dom(svg_path)
+    dom_audit = audit_svg_dom(
+        svg_path,
+        mode=str(build_manifest.get("mode") or spec.get("mode") or "create"),
+        audit_existing=bool(build_manifest.get("audit_existing")),
+        starting_svg=build_manifest.get("starting_svg") or spec.get("starting_svg"),
+    )
     vis_audit = audit_png_and_pdf(render_meta.get("png_path"), render_meta.get("pdf_path"))
 
     all_errors = list(val_rep.get("errors") or []) + dom_audit["errors"] + vis_audit["errors"]

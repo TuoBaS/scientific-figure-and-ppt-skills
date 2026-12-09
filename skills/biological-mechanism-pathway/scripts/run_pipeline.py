@@ -147,6 +147,32 @@ def _compute_svg_text_diff(orig_svg: Path, edited_svg: Path) -> List[Dict[str, A
     return records
 
 
+def _resolve_extra_result_fields(work_dir: Path, cli_extra: Optional[str]) -> Optional[str]:
+    """Auto-load work_dir/extra_contract_fields.json and merge CLI --extra-result-fields if provided."""
+    merged: Dict[str, Any] = {}
+    auto_path = work_dir / "extra_contract_fields.json"
+    if auto_path.exists():
+        try:
+            loaded = load_json(auto_path)
+            if isinstance(loaded, dict):
+                merged.update(loaded)
+        except Exception:
+            pass
+    if cli_extra:
+        raw = cli_extra.strip()
+        try:
+            extra_obj = load_json(raw) if Path(raw).exists() else json.loads(raw)
+            if isinstance(extra_obj, dict):
+                merged.update(extra_obj)
+        except Exception:
+            return cli_extra
+    if not merged:
+        return None
+    merged_path = work_dir / "_merged_extra_result_fields.json"
+    save_json(merged_path, merged)
+    return str(merged_path)
+
+
 def run_audit_existing_mode(args: argparse.Namespace, work_dir: Path, out_dir: Path, py: List[str]) -> int:
     """Path B: Audit, render, generate provenance/gold-standard, and assemble result.json for a bespoke SVG."""
     if not args.svg or not Path(args.svg).exists():
@@ -228,8 +254,9 @@ def run_audit_existing_mode(args: argparse.Namespace, work_dir: Path, out_dir: P
     ]
     if args.case_json:
         cmd_render.extend(["--case-json", str(args.case_json)])
-    if args.extra_result_fields:
-        cmd_render.extend(["--extra-result-fields", str(args.extra_result_fields)])
+    extra_arg = _resolve_extra_result_fields(work_dir, args.extra_result_fields)
+    if extra_arg:
+        cmd_render.extend(["--extra-result-fields", extra_arg])
     if args.simulate_no_renderer:
         cmd_render.append("--simulate-no-renderer")
     rc_render = _run(cmd_render)
@@ -329,8 +356,9 @@ def main() -> int:
     ]
     if args.case_json:
         cmd_render.extend(["--case-json", str(args.case_json)])
-    if args.extra_result_fields:
-        cmd_render.extend(["--extra-result-fields", str(args.extra_result_fields)])
+    extra_arg = _resolve_extra_result_fields(work_dir, args.extra_result_fields)
+    if extra_arg:
+        cmd_render.extend(["--extra-result-fields", extra_arg])
     if args.simulate_no_renderer:
         cmd_render.append("--simulate-no-renderer")
     rc_render = _run(cmd_render)
