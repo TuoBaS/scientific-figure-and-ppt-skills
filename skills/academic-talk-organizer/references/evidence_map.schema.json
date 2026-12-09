@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bohrium.playground/skills/academic-talk-organizer/evidence_map.schema.json",
+  "title": "Page-Level Evidence Map & Claim Provenance Ledger",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "case_id",
+    "audience_type",
+    "talk_type",
+    "main_duration_minutes",
+    "sources",
+    "slides"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "2.0" },
+    "case_id": { "type": "string" },
+    "audience_type": { "type": "string" },
+    "talk_type": { "type": "string" },
+    "main_duration_minutes": { "type": "number" },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "role"],
+        "properties": {
+          "path": { "type": "string" },
+          "role": { "type": "string" },
+          "title": { "type": "string" }
+        }
+      }
+    },
+    "triage_summary": {
+      "type": "object",
+      "properties": {
+        "keep_main": { "type": "integer" },
+        "move_to_backup": { "type": "integer" },
+        "merge_into_slide": { "type": "integer" },
+        "cut": { "type": "integer" }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "slide_number",
+          "slide_id",
+          "slide_role",
+          "narrative_beat",
+          "title",
+          "single_claim",
+          "evidence_strength",
+          "allocated_seconds",
+          "evidence"
+        ],
+        "properties": {
+          "slide_number": { "type": "integer", "minimum": 1 },
+          "slide_id": { "type": "string" },
+          "slide_role": { "type": "string", "enum": ["main", "backup_divider", "backup"] },
+          "narrative_beat": { "type": "string" },
+          "title": { "type": "string" },
+          "single_claim": { "type": "string" },
+          "evidence_strength": { "type": "string" },
+          "allocated_seconds": { "type": "number" },
+          "cited_assets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "asset_id": { "type": "string" },
+                "label": { "type": "string" },
+                "asset_kind": { "type": "string" },
+                "attribution": { "type": "string" }
+              }
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["label", "section", "page", "quote_or_value"],
+              "properties": {
+                "source_file": { "type": "string" },
+                "label": { "type": "string" },
+                "section": { "type": "string" },
+                "page": { "type": ["integer", "string"] },
+                "quote_or_value": { "type": "string" },
+                "unit": { "type": "string" },
+                "condition": { "type": "string" },
+                "attribution": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

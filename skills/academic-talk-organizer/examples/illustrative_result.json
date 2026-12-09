@@ -1,0 +1,91 @@
+{
+  "case_id": "illustrative_thermogate_5min_pitch",
+  "status": "completed",
+  "note": "ILLUSTRATIVE OUTPUT EXAMPLE ONLY — NOT A FORMAL BENCHMARK RUN RESULT.",
+  "goal_contract": {
+    "talk_type": "lightning_pitch",
+    "primary_objective": "Convince an interdisciplinary scientific audience in 5 minutes that dual-stage physics-gated screening accelerates catalyst discovery by 4.2x while clearly bounding material scope.",
+    "checkable_outcomes": [
+      "Audience understands why quantum simulations bottleneck catalyst search without requiring subfield notation.",
+      "Audience sees the verified 94.5% recall and 4.2x speedup under fixed 12,400-surface evaluation.",
+      "Audience hears explicit oxide-only scope boundaries and knows ablations/baselines are ready in backup slides."
+    ],
+    "claim_strength_ceiling": "direct_experimental"
+  },
+  "audience_profile": {
+    "audience_type": "interdisciplinary",
+    "jargon_policy": "strict_plain_language"
+  },
+  "deliverables": {
+    "presentation_pptx": "/app/output/presentation.pptx",
+    "presentation_pdf": "/app/output/presentation.pdf",
+    "preview_pngs": [
+      "/app/output/previews/slide_001.png",
+      "/app/output/previews/slide_002.png",
+      "/app/output/previews/slide_003.png",
+      "/app/output/previews/slide_004.png",
+      "/app/output/previews/slide_005.png",
+      "/app/output/previews/slide_006.png",
+      "/app/output/previews/slide_007.png"
+    ],
+    "evidence_map_json": "/app/output/evidence_map.json",
+    "evidence_map_md": "/app/output/evidence_map.md",
+    "talk_organization_md": "/app/output/talk_organization.md",
+    "speaker_script_md": "/app/output/speaker_script.md",
+    "qa_prep_md": "/app/output/qa_prep.md",
+    "qa_report_json": "/app/output/qa_report.json"
+  },
+  "pacing_summary": {
+    "audience_type": "interdisciplinary",
+    "main_talk_minutes": 5.0,
+    "main_slide_count": 5,
+    "backup_slide_count": 1,
+    "main_allocated_seconds": 295.0,
+    "main_estimated_spoken_seconds": 286.0,
+    "budget_seconds": 300.0,
+    "pacing_ratio_estimated": 0.953
+  },
+  "triage_summary": {
+    "total_decisions": 6,
+    "keep_main": 4,
+    "move_to_backup": 1,
+    "merge_into_slide": 0,
+    "cut": 1
+  },
+  "qa_readiness_summary": {
+    "total_qa_items": 4,
+    "covered_mandatory_axes": [
+      "mechanism_or_assumptions",
+      "data_or_statistics",
+      "baselines_or_controls",
+      "limitations_or_scope"
+    ],
+    "required_min_axes": 3,
+    "backup_slides_linked": 3
+  },
+  "qa_summary": {
+    "pass": true,
+    "error_count": 0,
+    "warning_count": 0,
+    "pptx_slide_count": 7,
+    "editable_slides": 7
+  },
+  "sources": [
+    {
+      "path": "illustrative://thermogate_paper.pdf",
+      "role": "primary_paper",
+      "title": "ThermoGate: Dual-Stage Surrogate Screening for Electrocatalyst Discovery (Illustrative Example)"
+    }
+  ],
+  "uncertainty": [
+    "Illustrative synthetic example demonstrating interface and schema compliance; not a formal benchmark result."
+  ],
+  "change_records": [
+    {
+      "op": "create_deck_from_talk_plan",
+      "slides_created": 7,
+      "template": "builtin_clean_academic_16x9",
+      "reason": "Built audience- and duration-calibrated academic deck from verified source materials."
+    }
+  ]
+}

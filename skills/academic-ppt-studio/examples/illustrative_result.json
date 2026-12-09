@@ -1,0 +1,93 @@
+{
+  "_comment": "ILLUSTRATIVE SYNTHETIC EXAMPLE ONLY — demonstrates Harbor /app/output/result.json contract shape.",
+  "case_id": "illustrative_example_case_01",
+  "status": "completed",
+  "mode": "edit",
+  "summary": "Delivered 4-slide editable academic presentation (mode=edit, evidence=100%, QA errors=0, render=ok).",
+  "deliverables": {
+    "editable_pptx": "/app/output/presentation.pptx",
+    "rendered_pdf": "/app/output/presentation.pdf",
+    "preview_pngs": [
+      "/app/output/previews/slide_01.png",
+      "/app/output/previews/slide_02.png",
+      "/app/output/previews/slide_03.png",
+      "/app/output/previews/slide_04.png"
+    ],
+    "evidence_map_json": "/app/output/evidence_map.json",
+    "evidence_map_md": "/app/output/evidence_map.md",
+    "speaker_notes_md": "/app/output/speaker_notes.md",
+    "deck_diff_json": "/app/output/deck_diff.json",
+    "deck_diff_md": "/app/output/deck_diff.md",
+    "version_history_json": "/app/output/version_history.json",
+    "qa_report_json": "/app/output/qa_report.json",
+    "build_manifest_json": "/app/work/build_manifest.json"
+  },
+  "presentation": {
+    "slide_count": 4,
+    "editable_slides": 4,
+    "estimated_speaking_minutes": 5.4,
+    "fonts_used": ["Liberation Sans"]
+  },
+  "evidence_map": [
+    {
+      "slide_number": 2,
+      "narrative_role": "method_overview",
+      "title": "Sparse Edge Gating Preserves Local Binding Accuracy Under 4.5 Å Cutoff",
+      "evidence_items": [
+        { "label": "Sec. 3.1", "section": "3. Methodology", "page": 2, "quote_or_value": "4.5 Å; 3.2 ms", "attribution": "this_paper" }
+      ]
+    }
+  ],
+  "render_record": {
+    "render_status": "ok",
+    "renderer": "/usr/bin/soffice",
+    "pdf_path": "/app/output/presentation.pdf",
+    "pdf_page_count": 4,
+    "preview_pngs": [
+      "/app/output/previews/slide_01.png",
+      "/app/output/previews/slide_02.png",
+      "/app/output/previews/slide_03.png",
+      "/app/output/previews/slide_04.png"
+    ]
+  },
+  "version_record": {
+    "delivery_version": "v1_revised",
+    "total_versions": 2,
+    "version_history_path": "/app/output/version_history.json",
+    "deck_diff_summary": { "unchanged": 2, "modified": 2, "added": 0, "removed": 0 },
+    "master_and_collateral_integrity": {
+      "slide_size_preserved": true,
+      "master_preserved": true,
+      "theme_preserved": true,
+      "layouts_preserved": true,
+      "collateral_damage": false,
+      "unintended_slide_modifications": []
+    }
+  },
+  "qa_summary": {
+    "pass": true,
+    "error_count": 0,
+    "warning_count": 0,
+    "slide_count": 4,
+    "editable_slides": 4,
+    "evidence_coverage_ratio": 1.0
+  },
+  "sources": [
+    { "type": "source_material", "path": "/input/example_paper.pdf" },
+    { "type": "starting_deck", "path": "/input/starting_deck.pptx" }
+  ],
+  "uncertainty": [],
+  "change_records": [
+    {
+      "round": 1,
+      "op_index": 1,
+      "op": "update_table_cell",
+      "slide_number": 3,
+      "target": "table[0](3,1)",
+      "reason": "Restore exact paper precision (95% -> 94.52%)",
+      "before": "95%",
+      "after": "94.52%",
+      "status": "applied"
+    }
+  ]
+}

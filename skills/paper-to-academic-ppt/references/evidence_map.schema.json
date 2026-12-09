@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evidence_map.schema.json",
+  "title": "Slide-to-Paper Page-Level Evidence Map",
+  "description": "Auditable traceability table linking every slide's claim, quantitative metrics, and figures back to exact paper locations.",
+  "type": "object",
+  "required": ["paper_title", "source_pdf", "total_slides", "slides"],
+  "properties": {
+    "paper_title": { "type": "string" },
+    "source_pdf": { "type": "string" },
+    "audience": { "type": "string" },
+    "duration_minutes": { "type": ["number", "null"] },
+    "total_slides": { "type": "integer", "minimum": 1 },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slide_number", "narrative_role", "claim", "evidence_items"],
+        "properties": {
+          "slide_number": { "type": "integer", "minimum": 1 },
+          "slide_id": { "type": "string" },
+          "narrative_role": { "type": "string" },
+          "claim": { "type": "string" },
+          "layout": { "type": "string" },
+          "evidence_items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["page"],
+              "properties": {
+                "source_type": { "type": "string" },
+                "label": { "type": "string" },
+                "section": { "type": "string" },
+                "page": { "type": "integer", "minimum": 1 },
+                "quote_or_value": { "type": "string" },
+                "unit": { "type": "string" },
+                "condition": { "type": "string" },
+                "attribution": {
+                  "type": "string",
+                  "enum": ["this_paper", "prior_work", "adapted_from_prior_work"]
+                }
+              }
+            }
+          },
+          "uncertainty_or_conditions": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "case_id": "illustrative_example_case_01",
+  "status": "completed",
+  "mode": "migrate",
+  "summary": "[ILLUSTRATIVE EXAMPLE] Adapted 5-slide editable presentation to target template ([13.333, 7.5] in; editable=5/5; logo_occlusions=0; hard_errors=0; render=ok).",
+  "deliverables": {
+    "editable_pptx": "/app/output/presentation.pptx",
+    "rendered_pdf": "/app/output/presentation.pdf",
+    "preview_pngs": [
+      "/app/output/previews/slide_01.png",
+      "/app/output/previews/slide_02.png",
+      "/app/output/previews/slide_03.png",
+      "/app/output/previews/slide_04.png",
+      "/app/output/previews/slide_05.png"
+    ],
+    "migration_map_json": "/app/output/migration_map.json",
+    "evidence_map_json": "/app/output/evidence_map.json",
+    "evidence_map_md": "/app/output/evidence_map.md",
+    "page_gold_standard_json": "/app/output/page_gold_standard.json",
+    "page_gold_standard_md": "/app/output/page_gold_standard.md",
+    "speaker_notes_md": "/app/output/speaker_notes.md",
+    "qa_report_json": "/app/output/qa_report.json",
+    "adaptation_manifest_json": "/app/work/adaptation_manifest.json"
+  },
+  "template_conformance": {
+    "target_template": "/input/university_16x9_template.pptx",
+    "dimensions_in": [13.333, 7.5],
+    "theme_palette_applied": {
+      "canvas": "#FFFFFF",
+      "header_bg": "#1B365D",
+      "title": "#FFFFFF",
+      "body": "#1F2937",
+      "primary": "#1B365D",
+      "accent1": "#2563EB",
+      "accent2": "#0F766E"
+    },
+    "fonts_applied": {
+      "title_latin": "Carlito",
+      "body_latin": "Carlito",
+      "title_ea": "Noto Sans CJK SC",
+      "body_ea": "Noto Sans CJK SC"
+    },
+    "batch_consistency": {
+      "title_top_spread_in": 0.0,
+      "title_left_spread_in": 0.0,
+      "distinct_body_latin_fonts": 1,
+      "footer_or_number_coverage": "4/4"
+    },
+    "logo_occlusions": 0,
+    "distorted_images": 0,
+    "pass": true
+  },
+  "migration_summary": {
+    "source_deck": "/input/legacy_4x3_talk.pptx",
+    "preservation": {
+      "checked": true,
+      "source_slides": 5,
+      "output_slides": 5,
+      "source_images": 2,
+      "output_images": 2,
+      "source_table_cells": 20,
+      "output_table_cells": 20,
+      "source_slides_with_notes": 5,
+      "output_slides_with_notes": 5,
+      "source_numeric_claims": 12,
+      "dropped_numeric_claims": [],
+      "dropped_citations": []
+    }
+  },
+  "evidence_map": [
+    {
+      "slide_number": 2,
+      "source_slide_number": 2,
+      "title": "Problem Gap: Accuracy Drops Under Domain Shift",
+      "archetype": "bullets",
+      "target_layout_name": "Title and Content",
+      "evidence_items": [
+        {
+          "label": "Section 1 Introduction",
+          "section": "1. Problem Formulation",
+          "page": 1,
+          "quote_or_value": "14.2%",
+          "unit": "%",
+          "attribution": "this_paper"
+        }
+      ]
+    }
+  ],
+  "page_gold_standard": [
+    {
+      "slide_number": 2,
+      "source_slide_number": 2,
+      "title": "Problem Gap: Accuracy Drops Under Domain Shift",
+      "target_layout_name": "Title and Content",
+      "layout_inherited_from_template": true,
+      "editable": true,
+      "logo_occlusions": 0,
+      "distorted_images": 0,
+      "slide_pass": true
+    }
+  ],
+  "render_record": {
+    "render_status": "ok",
+    "renderer": "/usr/bin/soffice",
+    "pdf_path": "/app/output/presentation.pdf",
+    "pdf_page_count": 5,
+    "preview_pngs": [
+      "/app/output/previews/slide_01.png",
+      "/app/output/previews/slide_02.png",
+      "/app/output/previews/slide_03.png",
+      "/app/output/previews/slide_04.png",
+      "/app/output/previews/slide_05.png"
+    ],
+    "pdf_embedded_fonts": ["Carlito", "NotoSansCJKsc"],
+    "pdf_unmatched_pptx_fonts": [],
+    "pdf_pages_missing_images": []
+  },
+  "qa_summary": {
+    "pass": true,
+    "hard_error_count": 0,
+    "error_count": 0,
+    "warning_count": 0,
+    "slide_count": 5,
+    "editable_slides": 5,
+    "evidence_coverage_ratio": 1.0
+  },
+  "sources": [
+    { "type": "target_pptx_template", "path": "/input/university_16x9_template.pptx" },
+    { "type": "source_pptx_deck", "path": "/input/legacy_4x3_talk.pptx" }
+  ],
+  "uncertainty": [],
+  "change_records": [
+    {
+      "slide": 0,
+      "action": "aspect_ratio_reflow_configured",
+      "detail": "Migrated from 10.0x7.5 in to 13.333x7.5 in (16:9) with real target master/layout inheritance."
+    },
+    {
+      "slide": 3,
+      "action": "slide_adapted_to_template",
+      "source_slide": 3,
+      "target_layout": "Title Only",
+      "archetype": "figure_right",
+      "detail": "Mapped to layout 'Title Only' with aspect-ratio-locked figure and zero logo collision."
+    }
+  ]
+}

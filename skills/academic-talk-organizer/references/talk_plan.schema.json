@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bohrium.playground/skills/academic-talk-organizer/talk_plan.schema.json",
+  "title": "Academic Talk Organization Plan",
+  "description": "Declarative intermediate representation for audience- and duration-constrained academic talk planning, content triage, editable PPTX generation/editing, timed speaker scripts, evidence mapping, and Q&A defense.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "case_id",
+    "mode",
+    "language",
+    "goal_contract",
+    "audience_profile",
+    "time_budget",
+    "triage_log",
+    "slides",
+    "qa_preparation"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "2.0"
+    },
+    "case_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["create", "edit"],
+      "description": "'create' builds a new deck from a template (or clean academic default); 'edit' surgically adapts/reorganizes an existing starting_deck.pptx."
+    },
+    "language": {
+      "type": "string",
+      "enum": ["en", "zh", "bilingual"],
+      "default": "en"
+    },
+    "source_materials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "role"],
+        "properties": {
+          "path": { "type": "string" },
+          "role": { "type": "string", "enum": ["primary_paper", "notes_or_draft", "starting_deck", "template", "supplementary", "data_table"] },
+          "title": { "type": "string" }
+        }
+      }
+    },
+    "goal_contract": {
+      "type": "object",
+      "required": ["talk_type", "primary_objective", "checkable_outcomes"],
+      "properties": {
+        "talk_type": {
+          "type": "string",
+          "enum": [
+            "lightning_pitch",
+            "conference_talk",
+            "lab_group_meeting",
+            "thesis_defense",
+            "grant_or_panel_review",
+            "collaborator_alignment"
+          ]
+        },
+        "primary_objective": {
+          "type": "string",
+          "minLength": 5,
+          "description": "Concrete observable outcome the talk must achieve for this audience."
+        },
+        "checkable_outcomes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "claim_strength_ceiling": {
+          "type": "string",
+          "enum": ["direct_experimental", "ablation_or_control", "theoretical_or_derived", "preliminary_or_scoped"],
+          "default": "direct_experimental"
+        },
+        "non_goals": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "audience_profile": {
+      "type": "object",
+      "required": ["audience_type", "prior_knowledge", "key_concerns"],
+      "properties": {
+        "audience_type": {
+          "type": "string",
+          "enum": [
+            "specialist_peers",
+            "defense_committee",
+            "interdisciplinary",
+            "grant_or_panel_reviewers",
+            "lab_group_meeting",
+            "industry_or_collaborators"
+          ]
+        },
+        "prior_knowledge": { "type": "string" },
+        "key_concerns": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "likely_skepticism": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "jargon_policy": {
+          "type": "string",
+          "enum": ["strict_plain_language", "define_on_first_use", "domain_standard_allowed"],
+          "default": "define_on_first_use"
+        },
+        "defined_acronyms": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Glossary of domain acronyms explicitly defined in the talk (e.g. {'OER': 'oxygen evolution reaction'})."
+        }
+      }
+    },
+    "time_budget": {
+      "type": "object",
+      "required": ["total_duration_minutes", "main_talk_minutes"],
+      "properties": {
+        "total_duration_minutes": { "type": "number", "minimum": 1 },
+        "main_talk_minutes": { "type": "number", "minimum": 1 },
+        "qa_buffer_minutes": { "type": "number", "minimum": 0, "default": 0 },
+        "max_main_slides": { "type": "integer", "minimum": 1 },
+        "min_main_slides": { "type": "integer", "minimum": 1 },
+        "max_total_slides": { "type": "integer", "minimum": 1 },
+        "include_backup_in_pptx": { "type": "boolean", "default": true },
+        "speaking_rate_wpm": { "type": "number", "default": 135 },
+        "speaking_rate_cpm": { "type": "number", "default": 205 }
+      }
+    },
+    "triage_log": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Auditable Cut / Keep / Move-to-Backup decision ledger from source materials to final slides.",
+      "items": {
+        "type": "object",
+        "required": ["item_id", "source_unit", "source_locator", "decision", "rationale"],
+        "properties": {
+          "item_id": { "type": "string" },
+          "source_unit": { "type": "string", "description": "Paper section, claim, figure, table, or limitation." },
+          "unit_type": {
+            "type": "string",
+            "enum": ["problem_gap", "background", "method", "result_figure", "result_table", "ablation", "limitation", "related_work", "derivation", "other"],
+            "default": "other"
+          },
+          "source_locator": { "type": "string", "description": "e.g. Sec. 3.2, p. 4, Fig. 2" },
+          "decision": {
+            "type": "string",
+            "enum": ["keep_main", "move_to_backup", "merge_into_slide", "cut"]
+          },
+          "target_slide_id": { "type": ["string", "null"] },
+          "rationale": { "type": "string", "minLength": 5 }
+        }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["slide_id", "slide_role", "narrative_beat", "layout", "title", "single_claim", "evidence_strength", "allocated_seconds", "speaker_notes", "evidence"],
+        "properties": {
+          "slide_id": { "type": "string", "description": "e.g. S1, S2, ..., B1, B2" },
+          "slide_role": {
+            "type": "string",
+            "enum": ["main", "backup_divider", "backup"]
+          },
+          "narrative_beat": {
+            "type": "string",
+            "enum": [
+              "title",
+              "hook_problem",
+              "context_gap",
+              "core_method",
+              "key_evidence",
+              "limitations_impact",
+              "qa_divider",
+              "qa_backup"
+            ]
+          },
+          "layout": {
+            "type": "string",
+            "enum": [
+              "title",
+              "bullets",
+              "two_column",
+              "figure_right",
+              "figure_left",
+              "two_figures",
+              "figure_top",
+              "table",
+              "method_flow",
+              "takeaways_limitations",
+              "section_divider",
+              "qa_backup_card"
+            ]
+          },
+          "title": { "type": "string", "minLength": 2 },
+          "subtitle": { "type": "string" },
+          "single_claim": {
+            "type": "string",
+            "description": "One concise, speakable claim this slide must establish."
+          },
+          "evidence_strength": {
+            "type": "string",
+            "enum": [
+              "title_framing",
+              "direct_experimental",
+              "ablation_or_control",
+              "theoretical_or_derived",
+              "preliminary_or_scoped",
+              "prior_work_context"
+            ]
+          },
+          "allocated_seconds": { "type": "number", "minimum": 0 },
+          "bullets": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                { "type": "string" },
+                {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": {
+                    "lead": { "type": "string" },
+                    "text": { "type": "string" }
+                  }
+                }
+              ]
+            }
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["heading", "bullets"],
+              "properties": {
+                "heading": { "type": "string" },
+                "accent": { "type": "string" },
+                "bullets": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "flow_steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["step", "title", "detail"],
+              "properties": {
+                "step": { "type": "string" },
+                "title": { "type": "string" },
+                "detail": { "type": "string" }
+              }
+            }
+          },
+          "table": {
+            "type": "object",
+            "required": ["headers", "rows"],
+            "properties": {
+              "caption": { "type": "string" },
+              "headers": { "type": "array", "items": { "type": "string" } },
+              "rows": {
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "string" } }
+              },
+              "highlight_rows": { "type": "array", "items": { "type": "integer" } }
+            }
+          },
+          "figures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["asset_id"],
+              "properties": {
+                "asset_id": { "type": "string" },
+                "label": { "type": "string" },
+                "caption": { "type": "string" },
+                "asset_kind": {
+                  "type": "string",
+                  "enum": ["experimental_plot", "schematic_diagram", "table_image", "equation_image", "microscopy_or_photo"]
+                },
+                "attribution": {
+                  "type": "string",
+                  "enum": ["this_paper", "prior_work", "adapted_from_prior_work"]
+                }
+              }
+            }
+          },
+          "takeaway": { "type": "string" },
+          "limitations_panel": {
+            "type": "object",
+            "properties": {
+              "verified_heading": { "type": "string" },
+              "verified_items": { "type": "array", "items": { "type": "string" } },
+              "limitations_heading": { "type": "string" },
+              "limitations_items": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "qa_card": {
+            "type": "object",
+            "properties": {
+              "anticipated_question": { "type": "string" },
+              "concise_answer": { "type": "string" },
+              "supporting_points": { "type": "array", "items": { "type": "string" } },
+              "boundary_disclaimer": { "type": "string" }
+            }
+          },
+          "meta_footer": { "type": "string" },
+          "speaker_notes": {
+            "type": "object",
+            "required": ["opening_transition", "talking_points", "conditions_and_qa"],
+            "properties": {
+              "opening_transition": { "type": "string" },
+              "talking_points": { "type": "array", "items": { "type": "string" } },
+              "jargon_translations": { "type": "array", "items": { "type": "string" } },
+              "timing_and_emphasis_cue": { "type": "string" },
+              "conditions_and_qa": { "type": "string" }
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["label", "section", "page", "quote_or_value"],
+              "properties": {
+                "source_file": { "type": "string" },
+                "label": { "type": "string" },
+                "section": { "type": "string" },
+                "page": { "type": ["integer", "string"] },
+                "quote_or_value": { "type": "string" },
+                "unit": { "type": "string" },
+                "condition": { "type": "string" },
+                "attribution": {
+                  "type": "string",
+                  "enum": ["this_paper", "prior_work", "adapted_from_prior_work"],
+                  "default": "this_paper"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "qa_preparation": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Anticipated audience questions mapped to 4 rigorous academic defense axes.",
+      "items": {
+        "type": "object",
+        "required": ["qa_id", "category", "question", "linked_main_slides", "source_evidence", "verbal_answer", "boundary_disclaimer"],
+        "properties": {
+          "qa_id": { "type": "string" },
+          "category": {
+            "type": "string",
+            "enum": [
+              "mechanism_or_assumptions",
+              "data_or_statistics",
+              "baselines_or_controls",
+              "limitations_or_scope",
+              "impact_or_deployment"
+            ]
+          },
+          "question": { "type": "string", "minLength": 5 },
+          "why_asked": { "type": "string" },
+          "linked_main_slides": { "type": "array", "items": { "type": "string" } },
+          "linked_backup_slide": { "type": ["string", "null"] },
+          "source_evidence": { "type": "string", "minLength": 3 },
+          "verbal_answer": { "type": "string", "minLength": 10 },
+          "boundary_disclaimer": { "type": "string", "minLength": 5 }
+        }
+      }
+    },
+    "edit_operations": {
+      "type": "array",
+      "description": "Used in mode='edit' to surgically modify/reorganize a starting_deck.pptx while preserving masters and recording exact before/after change_records.",
+      "items": {
+        "type": "object",
+        "required": ["op"],
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "update_slide_text",
+              "update_table_cell",
+              "replace_or_add_figure",
+              "update_notes",
+              "add_provenance_footer",
+              "insert_slide",
+              "delete_slide",
+              "reorder_slides"
+            ]
+          },
+          "slide_index": { "type": "integer", "minimum": 1 },
+          "reason": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "uncertainty": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

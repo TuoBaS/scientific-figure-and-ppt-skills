@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "mode": "migrate",
+  "source_deck": "/input/legacy_4x3_talk.pptx",
+  "source_pdf": "/input/paper.pdf",
+  "global_options": {
+    "footer_text": "Illustrative Lab Seminar | Academic Template Adaptation Example",
+    "show_slide_number": true,
+    "preserve_semantic_colors": true,
+    "title_font_pt": 24.0,
+    "body_font_pt": 15.5,
+    "table_font_pt": 11.5
+  },
+  "slide_overrides": [
+    {
+      "source_slide_number": 2,
+      "archetype": "bullets",
+      "takeaway": "Key gap: baseline solvers lose 14.2% accuracy under cross-domain shifts.",
+      "evidence": [
+        {
+          "label": "Section 1 Introduction",
+          "section": "1. Problem Formulation",
+          "page": 1,
+          "quote_or_value": "14.2%",
+          "unit": "%",
+          "attribution": "this_paper"
+        }
+      ]
+    },
+    {
+      "source_slide_number": 3,
+      "archetype": "figure_right",
+      "speaker_notes": {
+        "opening_transition": "Moving from the problem gap to our experimental validation in Fig. 1.",
+        "talking_points": [
+          "Highlight how the aspect-ratio-locked plot preserves every axis label after 4:3 to 16:9 reflow.",
+          "Point out the latency drop from 12.4 ms to 3.2 ms at batch size 32."
+        ],
+        "conditions_and_qa": "Measured on single A100 GPU, FP16 precision, n=5 independent runs."
+      },
+      "evidence": [
+        {
+          "label": "Fig. 1",
+          "section": "4. Experiments",
+          "page": 4,
+          "quote_or_value": "3.2 ms",
+          "unit": "ms",
+          "condition": "A100 FP16, batch=32",
+          "attribution": "this_paper"
+        }
+      ]
+    }
+  ]
+}

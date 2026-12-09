@@ -1,0 +1,81 @@
+{
+  "_comment": "ILLUSTRATIVE SYNTHETIC EXAMPLE ONLY — demonstrates surgical non-destructive edit_operations.",
+  "mode": "edit",
+  "deck_title": "Synthetic Example: Reviewer-Ready Surgical Revision",
+  "source_pdf": "/input/example_paper.pdf",
+  "audience": "peer_reviewer",
+  "language": "en",
+  "duration_minutes": 8,
+  "edit_operations": [
+    {
+      "op": "update_table_cell",
+      "slide": 3,
+      "table_index": 0,
+      "row": 3,
+      "col": 1,
+      "value": "94.52%",
+      "highlight": true,
+      "reason": "Restore exact paper precision (fix casual rounding 95% -> 94.52% per Table 1, p. 4)."
+    },
+    {
+      "op": "compress_or_rewrite_slide",
+      "slide": 2,
+      "title": "Sparse Edge Gating Preserves Local Binding Accuracy Under 4.5 Å Cutoff",
+      "bullets": [
+        { "lead": "Cutoff rationale", "text": "4.5 Å radius captures first- and second-shell neighbors (Sec. 3.1)." },
+        { "lead": "Latency profile", "text": "3.2 ms per slab vs. 13.4 ms for dense baselines (A100, batch 64)." },
+        { "lead": "Verification gate", "text": "Top-50 hits undergo exact spin-polarized PBE validation." }
+      ],
+      "target_audience": "peer_reviewer",
+      "target_language": "en",
+      "reason": "Adapt Slide 2 wording for peer reviewers while preserving all exact symbols, units, and numbers."
+    },
+    {
+      "op": "update_notes",
+      "slide": 3,
+      "speaker_notes": {
+        "opening_transition": "Turning to the benchmark comparison, notice that every cell matches Table 1 verbatim without rounding.",
+        "talking_points": [
+          "Highlight the 3.37 percentage-point gain over Dense-GNN under identical splits.",
+          "Explain why we keep Table 1 natively editable rather than pasting a low-res screenshot."
+        ],
+        "conditions_and_qa": [
+          "Evaluated across 5 random seeds on 1,240 held-out slabs; std dev ±0.31%."
+        ]
+      },
+      "reason": "Replace copy-pasted speaker notes on Slide 3 with non-redundant transition, intuition, and Q&A cues."
+    },
+    {
+      "op": "fix_layout_defects",
+      "slide": 3,
+      "remove_empty_placeholders": true,
+      "fix_distorted_images": true,
+      "clamp_bounds": true,
+      "reason": "Remove leftover placeholder boxes and verify bounds on edited slide only (zero collateral edits)."
+    }
+  ],
+  "slides": [
+    {
+      "slide_number": 1,
+      "narrative_role": "title",
+      "title": "Sparse Graph Attention Cuts DFT Catalyst Screening Cost by 4.2x",
+      "evidence": []
+    },
+    {
+      "slide_number": 2,
+      "narrative_role": "method_overview",
+      "title": "Sparse Edge Gating Preserves Local Binding Accuracy Under 4.5 Å Cutoff",
+      "evidence": [
+        { "label": "Sec. 3.1", "section": "3. Methodology", "page": 2, "quote_or_value": "4.5 Å; 3.2 ms", "unit": "ms", "attribution": "this_paper" }
+      ]
+    },
+    {
+      "slide_number": 3,
+      "narrative_role": "main_results",
+      "title": "Table 1 Benchmark Comparison",
+      "evidence": [
+        { "label": "Table 1", "section": "4. Experiments", "page": 4, "quote_or_value": "94.52%", "unit": "%", "attribution": "this_paper" }
+      ]
+    }
+  ]
+}

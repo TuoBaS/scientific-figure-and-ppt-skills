@@ -1,0 +1,100 @@
+{
+  "note": "ILLUSTRATIVE MINIMAL OUTPUT EXAMPLE ONLY — not a real Harbor test case result.",
+  "case_id": "example-illustrative-001",
+  "status": "completed",
+  "summary": "Generated 5-slide editable academic presentation (evidence coverage 100%, QA errors=0, render=ok).",
+  "deliverables": {
+    "editable_pptx": "/app/output/presentation.pptx",
+    "rendered_pdf": "/app/output/presentation.pdf",
+    "preview_pngs": [
+      "/app/output/previews/slide_01.png",
+      "/app/output/previews/slide_02.png",
+      "/app/output/previews/slide_03.png",
+      "/app/output/previews/slide_04.png",
+      "/app/output/previews/slide_05.png"
+    ],
+    "evidence_map_json": "/app/output/evidence_map.json",
+    "evidence_map_md": "/app/output/evidence_map.md",
+    "speaker_notes_md": "/app/output/speaker_notes.md",
+    "qa_report_json": "/app/output/qa_report.json",
+    "build_manifest_json": "/app/work/build_manifest.json"
+  },
+  "presentation": {
+    "slide_count": 5,
+    "editable_slides": 5,
+    "estimated_speaking_minutes": 4.4,
+    "fonts_used": ["Liberation Sans"],
+    "font_audit": {
+      "title": {
+        "requested": "Calibri",
+        "resolved": "Liberation Sans",
+        "substituted": true,
+        "reason": "metric_compatible_substitution",
+        "installed_verified": true
+      }
+    }
+  },
+  "evidence_map": [
+    {
+      "slide_number": 4,
+      "slide_id": "S04",
+      "narrative_role": "main_result",
+      "claim": "On ImageNet-1k (batch=1, FP16), our method reaches 81.4% top-1 at 11.2 ms vs 25.8 ms dense.",
+      "evidence_items": [
+        {
+          "source_type": "table",
+          "label": "Table 1",
+          "section": "Sec. 4.2",
+          "page": 5,
+          "quote_or_value": "81.4% top-1, 11.2 ms latency, 2.3x speedup, 1.7 GB peak memory",
+          "unit": "%, ms, GB",
+          "condition": "ImageNet-1k, Jetson Orin Nano, FP16, batch=1, n=5 runs",
+          "attribution": "this_paper"
+        }
+      ]
+    }
+  ],
+  "render_record": {
+    "render_status": "ok",
+    "renderer": "/usr/bin/soffice",
+    "renderer_version": "LibreOffice 24.2.x",
+    "pdf_path": "/app/output/presentation.pdf",
+    "pdf_page_count": 5,
+    "preview_pngs": [
+      "/app/output/previews/slide_01.png",
+      "/app/output/previews/slide_02.png",
+      "/app/output/previews/slide_03.png",
+      "/app/output/previews/slide_04.png",
+      "/app/output/previews/slide_05.png"
+    ]
+  },
+  "qa_summary": {
+    "slide_count": 5,
+    "editable_slides": 5,
+    "evidence_coverage_ratio": 1.0,
+    "citations_checked": 4,
+    "citations_verified": 4,
+    "numeric_claims_checked": 14,
+    "numeric_claims_verified": 14,
+    "numeric_fidelity_ratio": 1.0,
+    "error_count": 0,
+    "warning_count": 0,
+    "pass": true
+  },
+  "sources": [
+    { "type": "paper_pdf", "path": "/input/example_paper.pdf" },
+    { "type": "pptx_template", "path": "/input/conference_template.pptx" }
+  ],
+  "uncertainty": [
+    "Template font 'Calibri' substituted with metric-compatible 'Liberation Sans' for Linux LibreOffice PDF export."
+  ],
+  "change_records": [
+    {
+      "slide_number": null,
+      "action": "build_from_deck_plan",
+      "before": "/input/conference_template.pptx",
+      "after": "5 editable slides built from structured deck_plan.json",
+      "reason": "Restructured paper narrative into 5-minute spotlight academic presentation."
+    }
+  ]
+}

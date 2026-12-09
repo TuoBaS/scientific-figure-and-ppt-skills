@@ -1,0 +1,441 @@
+{
+  "schema_version": "2.0",
+  "case_id": "illustrative_thermogate_5min_pitch",
+  "mode": "create",
+  "language": "en",
+  "source_materials": [
+    {
+      "path": "illustrative://thermogate_paper.pdf",
+      "role": "primary_paper",
+      "title": "ThermoGate: Dual-Stage Surrogate Screening for Electrocatalyst Discovery (Illustrative Example)"
+    }
+  ],
+  "goal_contract": {
+    "talk_type": "lightning_pitch",
+    "primary_objective": "Convince an interdisciplinary scientific audience in 5 minutes that dual-stage physics-gated screening accelerates catalyst discovery by 4.2x while clearly bounding material scope.",
+    "checkable_outcomes": [
+      "Audience understands why quantum simulations bottleneck catalyst search without requiring subfield notation.",
+      "Audience sees the verified 94.5% recall and 4.2x speedup under fixed 12,400-surface evaluation.",
+      "Audience hears explicit oxide-only scope boundaries and knows ablations/baselines are ready in backup slides."
+    ],
+    "claim_strength_ceiling": "direct_experimental",
+    "non_goals": [
+      "Full derivation of graph message-passing equations",
+      "Comprehensive literature survey of prior neural potentials"
+    ]
+  },
+  "audience_profile": {
+    "audience_type": "interdisciplinary",
+    "prior_knowledge": "Broad scientific training in physics, chemistry, or computing; not electrocatalysis specialists.",
+    "key_concerns": [
+      "Real-world bottleneck and significance",
+      "Reliability of AI filtering (false-negative risk)",
+      "Generalization boundaries beyond the tested chemical space"
+    ],
+    "likely_skepticism": [
+      "Does fast screening miss rare breakthrough catalysts?",
+      "Was the 4.2x speedup measured against fair modern baselines?"
+    ],
+    "jargon_policy": "strict_plain_language",
+    "defined_acronyms": {
+      "DFT": "Density Functional Theory (accurate but costly quantum chemistry simulation)",
+      "OER": "Oxygen Evolution Reaction (rate-limiting half-reaction in water splitting)"
+    }
+  },
+  "time_budget": {
+    "total_duration_minutes": 7.0,
+    "main_talk_minutes": 5.0,
+    "qa_buffer_minutes": 2.0,
+    "min_main_slides": 4,
+    "max_main_slides": 5,
+    "max_total_slides": 8,
+    "include_backup_in_pptx": true,
+    "speaking_rate_wpm": 135,
+    "speaking_rate_cpm": 205
+  },
+  "triage_log": [
+    {
+      "item_id": "T1",
+      "source_unit": "Sec. 1: Catalyst DFT bottleneck (42 CPU-hours/candidate)",
+      "unit_type": "problem_gap",
+      "source_locator": "Sec. 1, p. 1",
+      "decision": "keep_main",
+      "target_slide_id": "S2",
+      "rationale": "Anchors interdisciplinary motivation with a concrete cost metric."
+    },
+    {
+      "item_id": "T2",
+      "source_unit": "Sec. 2: Extended related work on ML interatomic potentials",
+      "unit_type": "related_work",
+      "source_locator": "Sec. 2, p. 2",
+      "decision": "cut",
+      "target_slide_id": null,
+      "rationale": "Detailed taxonomy exceeds 5-min interdisciplinary budget; core accuracy-vs-cost trade-off summarized in S2."
+    },
+    {
+      "item_id": "T3",
+      "source_unit": "Sec. 3 & Fig. 1: Dual-stage ThermoGate architecture",
+      "unit_type": "method",
+      "source_locator": "Sec. 3.1, p. 2, Fig. 1",
+      "decision": "keep_main",
+      "target_slide_id": "S3",
+      "rationale": "Translated into a 3-step plain-language workflow so non-specialists grasp the core mechanism."
+    },
+    {
+      "item_id": "T4",
+      "source_unit": "Sec. 4.1 & Table 1: Headline 94.5% recall at 4.2x speedup",
+      "unit_type": "result_table",
+      "source_locator": "Sec. 4.1, p. 4, Table 1",
+      "decision": "keep_main",
+      "target_slide_id": "S4",
+      "rationale": "Primary quantitative proof of the talk objective; condensed to top 3 rows for rapid readability."
+    },
+    {
+      "item_id": "T5",
+      "source_unit": "Sec. 4.2 & Fig. 3: Component ablation isolating physics gate",
+      "unit_type": "ablation",
+      "source_locator": "Sec. 4.2, p. 4, Fig. 3",
+      "decision": "move_to_backup",
+      "target_slide_id": "B1",
+      "rationale": "Not required for 5-min narrative flow, but directly answers reviewer questions on mechanism necessity."
+    },
+    {
+      "item_id": "T6",
+      "source_unit": "Sec. 5: Oxide-only scope & aqueous pH limitations",
+      "unit_type": "limitation",
+      "source_locator": "Sec. 5, p. 5",
+      "decision": "keep_main",
+      "target_slide_id": "S5",
+      "rationale": "Preserves scientific honesty and prevents overclaiming generalization."
+    }
+  ],
+  "slides": [
+    {
+      "slide_id": "S1",
+      "slide_role": "main",
+      "narrative_beat": "title",
+      "layout": "title",
+      "title": "Physics-Gated Screening Accelerates Clean-Hydrogen Catalyst Discovery by 4.2x",
+      "subtitle": "ThermoGate: Balancing Quantum Accuracy and Search Speed (Illustrative 5-Min Pitch)",
+      "single_claim": "Dual-stage physics-gated screening cuts quantum catalyst evaluation cost by 4.2x while retaining 94.5% of top candidates.",
+      "evidence_strength": "title_framing",
+      "allocated_seconds": 25,
+      "meta_footer": "Illustrative Example | Target Audience: Interdisciplinary Scientists | 5 min + 2 min Q&A",
+      "speaker_notes": {
+        "opening_transition": "Good afternoon everyone. Today I want to show how combining a fast statistical filter with a simple physical check lets us discover clean-hydrogen catalysts more than four times faster without sacrificing reliability.",
+        "talking_points": [
+          "Set expectations upfront: in five minutes we will cover the simulation bottleneck, the two-stage idea, our benchmark result, and where the method still has limits."
+        ],
+        "jargon_translations": [],
+        "timing_and_emphasis_cue": "00:00–00:25; keep brisk and welcoming.",
+        "conditions_and_qa": "Backup slide B1 holds full ablation details if questioned."
+      },
+      "evidence": []
+    },
+    {
+      "slide_id": "S2",
+      "slide_role": "main",
+      "narrative_beat": "hook_problem",
+      "layout": "two_column",
+      "title": "Quantum Simulations Stall Catalyst Search, While Naive Filters Drop Top Hits",
+      "single_claim": "Exhaustive Density Functional Theory (DFT) evaluation costs 42 CPU-hours per candidate, whereas fast single-stage surrogates miss promising Oxygen Evolution Reaction (OER) catalysts.",
+      "evidence_strength": "prior_work_context",
+      "allocated_seconds": 65,
+      "columns": [
+        {
+          "heading": "Why Discovery Is Bottlenecked",
+          "bullets": [
+            "Density Functional Theory (DFT) costs 42 CPU-hours per oxide surface.",
+            "Screening 12,400 Oxygen Evolution Reaction (OER) candidates exceeds lab budgets."
+          ]
+        },
+        {
+          "heading": "Why Simple Surrogates Fail",
+          "bullets": [
+            "Single-stage filters run in 3.2 ms but misrank unusual reconstructions.",
+            "Uncalibrated pruning drops top hits before quantum verification."
+          ]
+        }
+      ],
+      "takeaway": "Core trade-off: cut quantum compute without silently dropping top catalysts.",
+      "speaker_notes": {
+        "opening_transition": "To appreciate why speed and safety must be solved together, look at what happens when materials scientists search for green-hydrogen catalysts today.",
+        "talking_points": [
+          "Every time researchers evaluate a new oxide material for splitting water, they rely on Density Functional Theory—a quantum-level simulator that averages forty-two CPU hours for just one candidate surface.",
+          "Across a realistic library of twelve thousand four hundred compositions, exhaustive simulation stalls routine lab discovery for months.",
+          "Fast machine learning shortcuts run in just three milliseconds, yet they often behave overconfidently on unusual atomic geometries and silently throw away rare high-performing catalysts.",
+          "Our objective was therefore a conservative screening funnel that skips obvious dead ends while keeping uncertain edge cases alive for full quantum verification."
+        ],
+        "jargon_translations": [
+          "DFT means Density Functional Theory, our gold-standard quantum physics simulator.",
+          "OER means the Oxygen Evolution Reaction, the slowest energy-consuming step in producing green hydrogen from water."
+        ],
+        "timing_and_emphasis_cue": "00:25–01:30 (~65s); define DFT and OER clearly aloud.",
+        "conditions_and_qa": "Prior-work baseline costs from Sec. 1 and Sec. 2 (p. 1–2)."
+      },
+      "evidence": [
+        {
+          "source_file": "thermogate_paper.pdf",
+          "label": "Sec. 1",
+          "section": "Introduction",
+          "page": 1,
+          "quote_or_value": "42 CPU-hours per candidate across 12,400 oxide surfaces",
+          "unit": "CPU-hours",
+          "condition": "Standard PBE+U DFT workflow",
+          "attribution": "prior_work"
+        }
+      ]
+    },
+    {
+      "slide_id": "S3",
+      "slide_role": "main",
+      "narrative_beat": "core_method",
+      "layout": "method_flow",
+      "title": "ThermoGate Pairs Fast Uncertainty Scoring with a Physical Stability Check",
+      "single_claim": "A three-step funnel filters clear non-performers in 3.2 ms and routes uncertain or promising candidates through a physics check before costly quantum runs.",
+      "evidence_strength": "theoretical_or_derived",
+      "allocated_seconds": 65,
+      "flow_steps": [
+        {
+          "step": "1",
+          "title": "Fast Ensemble Score",
+          "detail": "Predicts catalytic activity plus epistemic uncertainty in 3.2 ms per surface."
+        },
+        {
+          "step": "2",
+          "title": "Physics Stability Gate",
+          "detail": "Checks bond-length and thermodynamic plausibility to rescue uncertain outliers."
+        },
+        {
+          "step": "3",
+          "title": "Selective DFT Run",
+          "detail": "Allocates full quantum verification only to surviving top candidates (23.8% of pool)."
+        }
+      ],
+      "takeaway": "Two lightweight gates turn an all-or-nothing black box into a conservative scientific sieve.",
+      "speaker_notes": {
+        "opening_transition": "So how do we get millisecond speed without blindly trusting a black-box score? We split the decision into three transparent stages.",
+        "talking_points": [
+          "First, a compact five-member ensemble predicts both expected catalytic efficiency and its own epistemic confidence in just three point two milliseconds per surface.",
+          "Second—and this is the key design shift—instead of immediately discarding borderline structures, a lightweight physical stability gate checks local atomic bond lengths and thermodynamic plausibility, rescuing uncertain outliers.",
+          "Third, only the surviving twenty-three point eight percent of candidates proceed to expensive quantum verification, concentrating cluster compute where discoveries actually live while running fully in parallel."
+        ],
+        "jargon_translations": [],
+        "timing_and_emphasis_cue": "01:30–02:35 (~65s); point left-to-right across the three cards.",
+        "conditions_and_qa": "Schematic workflow from Sec. 3.1, p. 2 (Fig. 1). If asked whether the physics gate truly matters, jump to Backup Slide B1."
+      },
+      "evidence": [
+        {
+          "source_file": "thermogate_paper.pdf",
+          "label": "Fig. 1",
+          "section": "Sec. 3.1 Method",
+          "page": 2,
+          "quote_or_value": "3.2 ms surrogate inference; 23.8% candidate pass-through to DFT",
+          "unit": "ms",
+          "condition": "Single CPU thread screening pipeline",
+          "attribution": "this_paper"
+        }
+      ]
+    },
+    {
+      "slide_id": "S4",
+      "slide_role": "main",
+      "narrative_beat": "key_evidence",
+      "layout": "table",
+      "title": "ThermoGate Retains 94.5% of Top Catalysts While Cutting Compute by 4.2x",
+      "single_claim": "Across 12,400 benchmark oxide surfaces, ThermoGate achieves 94.5% ± 0.4% top-100 recall at 4.2x wall-clock speedup over exhaustive DFT.",
+      "evidence_strength": "direct_experimental",
+      "allocated_seconds": 75,
+      "table": {
+        "caption": "Table 1 (Condensed): Screening Performance on 12,400 Oxide Surfaces (5-Seed Mean ± SD)",
+        "headers": ["Method", "Top-100 Recall", "DFT Fraction Run", "End-to-End Speedup"],
+        "rows": [
+          ["Exhaustive DFT", "100.0%", "100.0%", "1.0x"],
+          ["Single-Stage Surrogate", "86.2% ± 0.7%", "24.1%", "4.1x"],
+          ["ThermoGate (Ours)", "94.5% ± 0.4%", "23.8%", "4.2x"]
+        ],
+        "highlight_rows": [2]
+      },
+      "takeaway": "Matching the compute budget of naive filtering, adding the physics gate recovers +8.3 pp recall.",
+      "speaker_notes": {
+        "opening_transition": "Does this conservative two-stage funnel actually pay off on a large realistic catalog? Let us look at the numbers across twelve thousand four hundred oxide surfaces.",
+        "talking_points": [
+          "The top row represents brute-force quantum simulation: perfect recall, but baseline one-x cost across every single surface.",
+          "A standard single-stage machine learning filter runs roughly one quarter of the catalog for a four-point-one-x speedup, yet it misses nearly fourteen percent of the best catalysts.",
+          "With essentially the same compute budget—twenty-three point eight percent of candidates verified—our dual-gate approach recovers ninety-four point five percent of top catalysts, an eight-point-three percentage-point jump with tight variance across five random seeds."
+        ],
+        "jargon_translations": [],
+        "timing_and_emphasis_cue": "02:35–03:50 (~75s); pause 3s on the highlighted ThermoGate row.",
+        "conditions_and_qa": "Direct experimental benchmark from Table 1, Sec. 4.1, p. 4. Full ablation removing each gate is in Backup Slide B1."
+      },
+      "evidence": [
+        {
+          "source_file": "thermogate_paper.pdf",
+          "label": "Table 1",
+          "section": "Sec. 4.1 Main Benchmark",
+          "page": 4,
+          "quote_or_value": "94.5% ± 0.4% top-100 recall, 23.8% DFT fraction, 4.2x speedup vs 86.2% ± 0.7% single-stage baseline",
+          "unit": "%",
+          "condition": "12,400 oxide surfaces, 5 random seeds",
+          "attribution": "this_paper"
+        }
+      ]
+    },
+    {
+      "slide_id": "S5",
+      "slide_role": "main",
+      "narrative_beat": "limitations_impact",
+      "layout": "takeaways_limitations",
+      "title": "Validated for Binary and Ternary Oxides; Alloys and Aqueous Effects Remain Open",
+      "single_claim": "ThermoGate provides a practical 4.2x screening gain on tested oxide catalogs, while high-entropy alloys and solvent pH shifts lie outside current empirical validation.",
+      "evidence_strength": "preliminary_or_scoped",
+      "allocated_seconds": 65,
+      "limitations_panel": {
+        "verified_heading": "Verified Impact (Ready Today)",
+        "verified_items": [
+          "4.2x faster screening with 94.5% ± 0.4% recall on 12,400 oxides.",
+          "Physics-gated routing recovers +8.3 pp over naive filtering.",
+          "Drop-in pre-filter needing no changes to downstream solvers."
+        ],
+        "limitations_heading": "Explicit Scope Boundaries",
+        "limitations_items": [
+          "Validated on binary/ternary oxides; untested on high-entropy alloys.",
+          "Vacuum-slab descriptors omit aqueous pH and dissolution kinetics.",
+          "Needs >= 500 labeled surfaces per new family for calibration."
+        ]
+      },
+      "takeaway": "Ready for oxide screening today; alloys and wet-interface extensions are active next steps.",
+      "speaker_notes": {
+        "opening_transition": "Before I wrap up, I want to be equally clear about where you can trust this workflow today and where our empirical evidence honestly stops.",
+        "talking_points": [
+          "On the left, for binary and ternary oxide libraries, the pipeline already cuts screening time more than fourfold without touching downstream quantum code, while rescuing over eight percentage points of top catalysts.",
+          "On the right, three explicit boundaries matter for anyone adopting this method: we have not validated disordered high-entropy alloys, our descriptors omit liquid electrolyte pH and dissolution effects, and entering a brand-new chemistry family still requires five hundred calibration surfaces.",
+          "Keeping those boundaries explicit ensures teams deploy this safely today while guiding our next phase on solvated interfaces. Thank you—I welcome your questions, and I have ablation numbers ready in backup slides."
+        ],
+        "jargon_translations": [],
+        "timing_and_emphasis_cue": "03:50–04:55 (~65s); finish crisply under 5:00 to protect Q&A.",
+        "conditions_and_qa": "Limitations from Sec. 5, p. 5. Ready for Q&A (QA1–QA4)."
+      },
+      "evidence": [
+        {
+          "source_file": "thermogate_paper.pdf",
+          "label": "Sec. 5",
+          "section": "Limitations & Scope",
+          "page": 5,
+          "quote_or_value": "Tested on binary/ternary oxides; untested on high-entropy alloys and explicit aqueous pH; requires >= 500 calibration surfaces",
+          "unit": "",
+          "condition": "Author-reported validity envelope",
+          "attribution": "this_paper"
+        }
+      ]
+    },
+    {
+      "slide_id": "D1",
+      "slide_role": "backup_divider",
+      "narrative_beat": "qa_divider",
+      "layout": "section_divider",
+      "title": "Q&A & Backup Slides",
+      "subtitle": "On-demand defense evidence: component ablations, baseline parity, and scope details",
+      "single_claim": "Backup divider separating the 5-minute main presentation from on-demand Q&A defense material.",
+      "evidence_strength": "title_framing",
+      "allocated_seconds": 0,
+      "speaker_notes": {
+        "opening_transition": "Pause here during Q&A and jump directly to B1 when asked about ablations or baseline fairness.",
+        "talking_points": ["Wait for audience questions before advancing."],
+        "conditions_and_qa": "Backup index: B1 = Component Ablation & Baseline Parity."
+      },
+      "evidence": []
+    },
+    {
+      "slide_id": "B1",
+      "slide_role": "backup",
+      "narrative_beat": "qa_backup",
+      "layout": "qa_backup_card",
+      "title": "Backup B1: Removing Either Uncertainty or Physics Gate Drops Recall by 4.9–8.3 pp",
+      "single_claim": "Controlled ablations under fixed ~24% DFT budget confirm both uncertainty routing and physical stability gating contribute independently to the 94.5% recall.",
+      "evidence_strength": "ablation_or_control",
+      "allocated_seconds": 45,
+      "qa_card": {
+        "anticipated_question": "Is the physics stability gate actually necessary, or does an ensemble uncertainty filter alone explain the gain?",
+        "concise_answer": "Under the same ~24% DFT budget, ensemble uncertainty alone reaches 89.6% recall; adding the physics stability gate contributes the remaining +4.9 pp to reach 94.5%.",
+        "supporting_points": [
+          "Single-stage point predictor: 86.2% ± 0.7% recall (Table 1).",
+          "Ensemble uncertainty only (no physics gate): 89.6% ± 0.5% recall (Fig. 3, p. 4).",
+          "Full ThermoGate (uncertainty + physics gate): 94.5% ± 0.4% recall (Fig. 3, p. 4)."
+        ],
+        "boundary_disclaimer": "Ablation thresholds were tuned on oxide validation splits; optimal gate weights may shift for non-oxide catalysts."
+      },
+      "speaker_notes": {
+        "opening_transition": "That is a great mechanistic question—we ran a fixed-budget ablation specifically to separate ensemble uncertainty from the physics check.",
+        "talking_points": [
+          "Holding quantum compute constant at roughly twenty-four percent of the pool, adding uncertainty alone lifts recall by three-point-four percentage points, and layering the physical stability check adds another four-point-nine points.",
+          "So both stages carry distinct signal rather than duplicating one another."
+        ],
+        "jargon_translations": [],
+        "timing_and_emphasis_cue": "On-demand Q&A (~35–45s).",
+        "conditions_and_qa": "Grounded in Sec. 4.2, Fig. 3, p. 4."
+      },
+      "evidence": [
+        {
+          "source_file": "thermogate_paper.pdf",
+          "label": "Fig. 3",
+          "section": "Sec. 4.2 Ablation Study",
+          "page": 4,
+          "quote_or_value": "Uncertainty-only 89.6% ± 0.5% vs full ThermoGate 94.5% ± 0.4% at ~24% DFT budget",
+          "unit": "%",
+          "condition": "5 random seeds on 12,400 oxide surfaces",
+          "attribution": "this_paper"
+        }
+      ]
+    }
+  ],
+  "qa_preparation": [
+    {
+      "qa_id": "QA1",
+      "category": "mechanism_or_assumptions",
+      "question": "Why is the physics stability gate needed on top of ensemble uncertainty?",
+      "why_asked": "Tests whether the two-stage mechanism is genuinely non-redundant.",
+      "linked_main_slides": ["S3"],
+      "linked_backup_slide": "B1",
+      "source_evidence": "Sec. 4.2, p. 4, Fig. 3",
+      "verbal_answer": "Ensemble variance alone misses systematically biased regions where all members agree wrongly, reaching 89.6% ± 0.5% recall. Adding bond-length and thermodynamic plausibility checks rescues those structures and raises recall to 94.5% ± 0.4% at the same 23.8% DFT budget.",
+      "boundary_disclaimer": "Threshold weights were calibrated on oxide validation splits and have not yet been tested on metallic alloys."
+    },
+    {
+      "qa_id": "QA2",
+      "category": "data_or_statistics",
+      "question": "How sensitive is the 94.5% recall to random splits and initialization variance?",
+      "why_asked": "Checks statistical stability and reproducibility.",
+      "linked_main_slides": ["S4"],
+      "linked_backup_slide": "B1",
+      "source_evidence": "Sec. 4.1, p. 4, Table 1",
+      "verbal_answer": "All headline metrics are averaged across 5 independent random seeds on the 12,400-surface catalog, yielding a narrow standard deviation of ±0.4% for ThermoGate versus ±0.7% for the single-stage baseline.",
+      "boundary_disclaimer": "Cross-family zero-shot splits (holding out an entire crystal prototype) were not part of the main 5-seed benchmark."
+    },
+    {
+      "qa_id": "QA3",
+      "category": "baselines_or_controls",
+      "question": "Was the 4.2x speedup measured fairly against the single-stage baseline using identical compute?",
+      "why_asked": "Ensures no hidden overhead or unfair hardware comparison.",
+      "linked_main_slides": ["S4"],
+      "linked_backup_slide": "B1",
+      "source_evidence": "Sec. 4.1, p. 4, Table 1",
+      "verbal_answer": "Yes: both methods verify nearly identical DFT fractions (23.8% vs 24.1%) on the same compute cluster, and surrogate inference takes only 3.2 ms per surface—negligible relative to 42 CPU-hours per DFT run.",
+      "boundary_disclaimer": "Training time for the initial 500-surface calibration set is amortized over large catalogs and would reduce net speedup on very small libraries."
+    },
+    {
+      "qa_id": "QA4",
+      "category": "limitations_or_scope",
+      "question": "Can ThermoGate immediately screen high-entropy alloys in acidic aqueous electrolyzers?",
+      "why_asked": "Probes whether the presenter overclaims generalization.",
+      "linked_main_slides": ["S5"],
+      "linked_backup_slide": null,
+      "source_evidence": "Sec. 5, p. 5",
+      "verbal_answer": "No—current empirical validation covers binary and ternary oxides under vacuum-slab adsorption descriptors. Extending to disordered high-entropy alloys and explicit aqueous pH dissolution requires new calibration labels and solvation features.",
+      "boundary_disclaimer": "Do not deploy outside binary/ternary oxide screening without recalibrating on at least 500 domain-specific surfaces."
+    }
+  ],
+  "uncertainty": [
+    "Illustrative synthetic example demonstrating interface and schema compliance; not a formal benchmark result."
+  ]
+}

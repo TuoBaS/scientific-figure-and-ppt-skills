@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic PPT Template Adaptation Plan",
+  "description": "Declarative plan consumed by adapt_deck_to_template.py in either migrate mode (source .pptx -> target template with overrides) or build mode (structured paper/material plan -> target template).",
+  "type": "object",
+  "required": ["mode"],
+  "properties": {
+    "schema_version": { "type": "string", "default": "1.0" },
+    "mode": {
+      "type": "string",
+      "enum": ["migrate", "build"],
+      "description": "migrate: adapt an existing source .pptx onto target template. build: compile slides[] directly onto target template."
+    },
+    "source_deck": {
+      "type": ["string", "null"],
+      "description": "Optional path to source/starting .pptx deck (used in migrate mode if --source-deck CLI flag not set)."
+    },
+    "source_pdf": {
+      "type": ["string", "null"],
+      "description": "Optional path to source research paper PDF for provenance tracking."
+    },
+    "global_options": {
+      "type": "object",
+      "properties": {
+        "footer_text": { "type": ["string", "null"], "description": "Uniform footer text enforced across all content slides." },
+        "show_slide_number": { "type": "boolean", "default": true },
+        "preserve_semantic_colors": { "type": "boolean", "default": true },
+        "font_override_latin": { "type": ["string", "null"] },
+        "font_override_ea": { "type": ["string", "null"] },
+        "cover_title_pt": { "type": "number", "minimum": 20, "maximum": 48 },
+        "cover_subtitle_pt": { "type": "number", "minimum": 12, "maximum": 28 },
+        "title_font_pt": { "type": "number", "minimum": 17, "maximum": 36 },
+        "body_font_pt": { "type": "number", "minimum": 12.5, "maximum": 24 },
+        "table_font_pt": { "type": "number", "minimum": 9.5, "maximum": 18 }
+      },
+      "additionalProperties": false
+    },
+    "slide_overrides": {
+      "type": "array",
+      "description": "Migrate mode only: targeted overrides keyed by 1-based source_slide_number.",
+      "items": {
+        "type": "object",
+        "required": ["source_slide_number"],
+        "properties": {
+          "source_slide_number": { "type": "integer", "minimum": 1 },
+          "skip": { "type": "boolean", "default": false },
+          "title": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "archetype": { "$ref": "#/$defs/archetype" },
+          "bullets": { "$ref": "#/$defs/bullets" },
+          "columns": { "$ref": "#/$defs/columns" },
+          "table": { "$ref": "#/$defs/table" },
+          "figures": { "type": "array", "items": { "$ref": "#/$defs/figure" } },
+          "flow_steps": { "$ref": "#/$defs/flow_steps" },
+          "takeaway": { "type": "string" },
+          "footer_text": { "type": ["string", "null"] },
+          "speaker_notes": { "$ref": "#/$defs/speaker_notes" },
+          "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence_item" } }
+        },
+        "additionalProperties": false
+      }
+    },
+    "extra_slides": {
+      "type": "array",
+      "description": "Migrate mode only: additional slides appended (e.g., split overflow or limitations slide).",
+      "items": { "$ref": "#/$defs/slide_spec" }
+    },
+    "slides": {
+      "type": "array",
+      "description": "Build mode only: full ordered sequence of slides to compile onto the target template.",
+      "items": { "$ref": "#/$defs/slide_spec" }
+    }
+  },
+  "$defs": {
+    "archetype": {
+      "type": "string",
+      "enum": [
+        "title",
+        "section",
+        "bullets",
+        "two_column",
+        "figure_content",
+        "figure_right",
+        "figure_left",
+        "figure_top",
+        "multi_figure",
+        "two_figures",
+        "table",
+        "chart",
+        "method_flow",
+        "takeaways_limitations"
+      ]
+    },
+    "bullets": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["text"],
+            "properties": {
+              "lead": { "type": "string" },
+              "text": { "type": "string" },
+              "level": { "type": "integer", "minimum": 0, "maximum": 3 },
+              "bold": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "columns": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "properties": {
+          "heading": { "type": "string" },
+          "bullets": { "$ref": "#/$defs/bullets" }
+        },
+        "required": ["bullets"],
+        "additionalProperties": false
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": ["rows"],
+      "properties": {
+        "headers": { "type": "array", "items": { "type": "string" } },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                { "type": "string" },
+                { "type": "number" },
+                {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": {
+                    "text": { "type": "string" },
+                    "bold": { "type": "boolean" },
+                    "semantic_color": { "type": ["string", "null"] }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "col_weights": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 } },
+        "highlight_rows": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+      },
+      "additionalProperties": false
+    },
+    "figure": {
+      "type": "object",
+      "properties": {
+        "asset_id": { "type": "string" },
+        "path": { "type": "string" },
+        "caption": { "type": "string" },
+        "asset_kind": {
+          "type": ["string", "null"],
+          "enum": ["experimental_plot", "schematic_diagram", "table_image", "equation_image", "microscopy_or_photo", null]
+        },
+        "attribution": {
+          "type": ["string", "null"],
+          "enum": ["this_paper", "prior_work", "adapted_from_prior_work", null]
+        }
+      },
+      "additionalProperties": false
+    },
+    "flow_steps": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": ["title", "detail"],
+        "properties": {
+          "title": { "type": "string" },
+          "detail": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "speaker_notes": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "opening_transition": { "type": "string" },
+            "talking_points": {
+              "oneOf": [
+                { "type": "string" },
+                { "type": "array", "items": { "type": "string" } }
+              ]
+            },
+            "conditions_and_qa": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "evidence_item": {
+      "type": "object",
+      "required": ["label"],
+      "properties": {
+        "label": { "type": "string" },
+        "section": { "type": "string" },
+        "page": { "type": ["integer", "string"] },
+        "quote_or_value": { "type": "string" },
+        "unit": { "type": "string" },
+        "condition": { "type": "string" },
+        "attribution": {
+          "type": "string",
+          "enum": ["this_paper", "prior_work", "adapted_from_prior_work", "source_deck"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "slide_spec": {
+      "type": "object",
+      "required": ["title"],
+      "properties": {
+        "source_slide_number": { "type": ["integer", "null"] },
+        "archetype": { "$ref": "#/$defs/archetype" },
+        "layout": { "$ref": "#/$defs/archetype" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "bullets": { "$ref": "#/$defs/bullets" },
+        "columns": { "$ref": "#/$defs/columns" },
+        "table": { "$ref": "#/$defs/table" },
+        "figure": { "$ref": "#/$defs/figure" },
+        "figures": { "type": "array", "items": { "$ref": "#/$defs/figure" } },
+        "flow_steps": { "$ref": "#/$defs/flow_steps" },
+        "takeaway": { "type": "string" },
+        "footer_text": { "type": ["string", "null"] },
+        "speaker_notes": { "$ref": "#/$defs/speaker_notes" },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence_item" } }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

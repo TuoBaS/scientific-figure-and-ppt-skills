@@ -1,0 +1,362 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "deck_plan.schema.json",
+  "title": "Academic Presentation Deck Plan",
+  "description": "Declarative intermediate representation consumed by scripts/build_academic_deck.py in create or edit mode.",
+  "type": "object",
+  "required": ["paper_title", "slides"],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["create", "edit"],
+      "default": "create",
+      "description": "'create' builds slides on top of a template/canvas; 'edit' applies edit_operations to a starting_deck."
+    },
+    "case_id": { "type": ["string", "null"] },
+    "paper_title": { "type": "string" },
+    "source_pdf": { "type": "string" },
+    "language": {
+      "type": "string",
+      "description": "Primary presentation language, e.g. 'en' or 'zh'."
+    },
+    "audience": { "type": "string" },
+    "duration_minutes": { "type": "number", "minimum": 1 },
+    "template_path": { "type": ["string", "null"] },
+    "starting_deck_path": { "type": ["string", "null"] },
+    "clear_template_sample_slides": {
+      "type": "boolean",
+      "default": true
+    },
+    "constraints": {
+      "type": "object",
+      "properties": {
+        "min_slides": { "type": "integer", "minimum": 1 },
+        "max_slides": { "type": "integer", "minimum": 1 },
+        "target_slides": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "fonts": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "description": "Optional color overrides (#RRGGBB). Omit to inherit template theme automatically.",
+      "properties": {
+        "bg": { "type": "string" },
+        "text": { "type": "string" },
+        "muted": { "type": "string" },
+        "primary": { "type": "string" },
+        "accent": { "type": "string" },
+        "card_bg": { "type": "string" },
+        "border": { "type": "string" }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/slideSpec" }
+    },
+    "edit_operations": {
+      "type": "array",
+      "description": "Ordered surgical modifications applied in mode='edit'.",
+      "items": {
+        "type": "object",
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "update_slide_text",
+              "update_notes",
+              "update_table_cell",
+              "replace_or_add_figure",
+              "add_provenance_footer",
+              "insert_slide",
+              "delete_slide",
+              "reorder_slides"
+            ]
+          },
+          "slide_number": { "type": "integer", "minimum": 1 },
+          "reason": { "type": "string" },
+          "new_title": { "type": "string" },
+          "new_bullets": { "type": "array" },
+          "shape_index": { "type": "integer", "minimum": 0 },
+          "replace_text_pairs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["old", "new"],
+              "properties": {
+                "old": { "type": "string" },
+                "new": { "type": "string" }
+              }
+            }
+          },
+          "table_index": { "type": "integer", "minimum": 0 },
+          "row": { "type": "integer", "minimum": 0 },
+          "col": { "type": "integer", "minimum": 0 },
+          "new_value": { "type": "string" },
+          "figure": { "$ref": "#/$defs/figureRef" },
+          "replace_picture_index": { "type": "integer", "minimum": 0 },
+          "box_in": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "speaker_notes": { "$ref": "#/$defs/speakerNotes" },
+          "evidence": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/evidenceItem" }
+          },
+          "text": { "type": "string" },
+          "slide_spec": { "$ref": "#/$defs/slideSpec" },
+          "insert_at": { "type": "integer", "minimum": 1 },
+          "new_order": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "bulletItem": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "required": ["text"],
+          "properties": {
+            "lead": { "type": "string" },
+            "text": { "type": "string" },
+            "level": { "type": "integer", "minimum": 0, "maximum": 2 }
+          }
+        }
+      ]
+    },
+    "figureRef": {
+      "type": "object",
+      "properties": {
+        "asset_id": { "type": "string" },
+        "path": { "type": "string" },
+        "label": { "type": "string" },
+        "asset_kind": {
+          "type": "string",
+          "enum": [
+            "experimental_plot",
+            "schematic_diagram",
+            "table_image",
+            "equation_image",
+            "microscopy_or_photo",
+            "mixed_schematic_and_data",
+            "other"
+          ]
+        },
+        "attribution": {
+          "type": "string",
+          "enum": ["this_paper", "prior_work", "adapted_from_prior_work"],
+          "default": "this_paper"
+        },
+        "source_page": { "type": "integer", "minimum": 1 },
+        "caption": { "type": "string" },
+        "conditions": { "type": "string" }
+      }
+    },
+    "evidenceItem": {
+      "type": "object",
+      "required": ["page"],
+      "properties": {
+        "source_type": {
+          "type": "string",
+          "enum": ["figure", "table", "equation", "section", "claim", "dataset", "limitation"]
+        },
+        "label": { "type": "string", "description": "e.g., 'Fig. 2', 'Table 1', 'Eq. (3)'" },
+        "section": { "type": "string", "description": "e.g., 'Sec. 3.2'" },
+        "page": { "type": "integer", "minimum": 1 },
+        "quote_or_value": { "type": "string" },
+        "unit": { "type": "string" },
+        "condition": { "type": "string" },
+        "attribution": {
+          "type": "string",
+          "enum": ["this_paper", "prior_work", "adapted_from_prior_work"],
+          "default": "this_paper"
+        }
+      }
+    },
+    "speakerNotes": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "opening_transition": { "type": "string" },
+            "talking_points": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "emphasis": { "type": "string" },
+            "conditions_and_qa": { "type": "string" },
+            "pacing_hint": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "slideSpec": {
+      "type": "object",
+      "required": ["title", "layout"],
+      "properties": {
+        "slide_id": { "type": "string" },
+        "narrative_role": {
+          "type": "string",
+          "enum": [
+            "title",
+            "agenda",
+            "motivation",
+            "gap",
+            "method_overview",
+            "method_detail",
+            "setup",
+            "main_result",
+            "ablation_or_analysis",
+            "comparison",
+            "limitations",
+            "conclusion"
+          ]
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "title",
+            "agenda",
+            "bullets",
+            "claim_points",
+            "two_column",
+            "figure_right",
+            "figure_left",
+            "two_figures",
+            "figure_top",
+            "table",
+            "table_with_takeaways",
+            "chart",
+            "chart_right",
+            "chart_left",
+            "method_flow",
+            "takeaways_limitations"
+          ]
+        },
+        "template_layout_name": { "type": "string" },
+        "template_layout_index": { "type": "integer", "minimum": 0 },
+        "title": { "type": "string", "description": "Concise claim-driven slide title." },
+        "claim": { "type": "string", "description": "Core single claim for evidence_map." },
+        "subtitle": { "type": "string" },
+        "authors": { "type": "string" },
+        "venue": { "type": "string" },
+        "affiliation": { "type": "string" },
+        "presenter": { "type": "string" },
+        "date": { "type": "string" },
+        "bullets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/bulletItem" }
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "heading": { "type": "string" },
+              "accent": { "type": "string" },
+              "bullets": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/bulletItem" }
+              }
+            }
+          }
+        },
+        "figure": { "$ref": "#/$defs/figureRef" },
+        "figures": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/figureRef" }
+        },
+        "figure_ratio": { "type": "number", "minimum": 0.35, "maximum": 0.68 },
+        "table": {
+          "type": "object",
+          "properties": {
+            "headers": { "type": "array", "items": { "type": "string" } },
+            "rows": {
+              "type": "array",
+              "items": { "type": "array", "items": { "type": "string" } }
+            },
+            "highlight_rows": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0 },
+              "description": "0-based indices into data rows (excluding header) to visually highlight."
+            }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["title"],
+            "properties": {
+              "title": { "type": "string" },
+              "detail": { "type": "string" }
+            }
+          }
+        },
+        "takeaways": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/bulletItem" }
+        },
+        "limitations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/bulletItem" }
+        },
+        "kpis": {
+          "type": "array",
+          "description": "Optional 2-4 headline KPI callout stat cards displayed across top of content area.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": { "type": "string" },
+              "label": { "type": "string" },
+              "delta": { "type": "string" }
+            }
+          }
+        },
+        "chart": {
+          "type": "object",
+          "description": "Optional native data-bound OOXML chart specification.",
+          "properties": {
+            "chart_type": { "type": "string", "enum": ["column", "bar", "line"] },
+            "title": { "type": "string" },
+            "categories": { "type": "array", "items": { "type": "string" } },
+            "series": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "values": { "type": "array", "items": { "type": "number" } }
+                }
+              }
+            }
+          }
+        },
+        "takeaway": { "type": "string" },
+        "provenance_footer": { "type": "string" },
+        "conditions": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidenceItem" }
+        },
+        "speaker_notes": { "$ref": "#/$defs/speakerNotes" }
+      }
+    }
+  }
+}

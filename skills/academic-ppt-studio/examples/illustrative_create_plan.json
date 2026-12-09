@@ -1,0 +1,148 @@
+{
+  "_comment": "ILLUSTRATIVE SYNTHETIC EXAMPLE ONLY — NOT a formal evaluation case answer.",
+  "mode": "create",
+  "deck_title": "Synthetic Example: Sparse-Attention Catalyst Screening",
+  "source_pdf": "/input/example_paper.pdf",
+  "source_materials": ["/input/example_paper.pdf", "/input/table1_metrics.csv"],
+  "audience": "group_meeting",
+  "language": "en",
+  "duration_minutes": 8,
+  "slides": [
+    {
+      "slide_number": 1,
+      "narrative_role": "title",
+      "layout": "title",
+      "title": "Sparse Graph Attention Cuts DFT Catalyst Screening Cost by 4.2x",
+      "subtitle": "Illustrative Academic Presentation Generated from Synthetic Research Materials",
+      "authors": "A. Researcher, B. Collaborator",
+      "affiliation": "Example Materials Lab",
+      "date_or_venue": "Group Meeting | Illustrative Example",
+      "venue_or_tag": "ILLUSTRATIVE EXAMPLE",
+      "evidence": [],
+      "speaker_notes": {
+        "opening_transition": "Good morning everyone; today I will walk through how sparse graph attention accelerates catalyst screening without sacrificing ranking fidelity.",
+        "talking_points": [
+          "Frame the core trade-off between DFT accuracy and combinatorial search throughput.",
+          "Preview our three main deliverables: architecture intuition, verified benchmark table, and failure boundaries."
+        ],
+        "conditions_and_qa": [
+          "All metrics in this synthetic example are illustrative placeholders."
+        ]
+      }
+    },
+    {
+      "slide_number": 2,
+      "narrative_role": "method_overview",
+      "layout": "method_flow",
+      "title": "Three-Stage Pipeline Filters 12,400 Candidates Before Exact DFT",
+      "steps": [
+        { "title": "Graph Encoding", "detail": "Encode local coordination within 4.5 Å cutoff." },
+        { "title": "Sparse Attention", "detail": "Prune low-weight edges; cut inference latency to 3.2 ms." },
+        { "title": "Active DFT Gate", "detail": "Verify top-50 candidates with spin-polarized PBE." }
+      ],
+      "takeaway": "Preserves local binding geometry while avoiding dense O(N^2) message passing.",
+      "evidence": [
+        {
+          "label": "Sec. 3",
+          "section": "3. Methodology",
+          "page": 2,
+          "quote_or_value": "4.5 Å cutoff; 3.2 ms inference latency",
+          "unit": "ms",
+          "condition": "Single A100 GPU, batch size 64",
+          "asset_kind": "schematic_diagram",
+          "attribution": "this_paper"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "Moving from the screening bottleneck to our architecture, here is how we structure the compute funnel.",
+        "talking_points": [
+          "Explain why long-range edges add quadratic overhead with minimal impact on local adsorption energy.",
+          "Emphasize that DFT remains the final verifier rather than being replaced outright."
+        ],
+        "conditions_and_qa": [
+          "If asked about periodic boundary conditions: radial cutoff respects minimum-image convention."
+        ]
+      }
+    },
+    {
+      "slide_number": 3,
+      "narrative_role": "main_results",
+      "layout": "chart_with_takeaways",
+      "title": "Verified Table 1 Metrics Confirm 94.52% Top-50 Recall at 3.2 ms",
+      "chart": {
+        "chart_type": "column_clustered",
+        "title": "Top-50 Recall (%) Across Methods",
+        "data_source_ref": "Table 1 (p. 4, verified CSV)",
+        "categories": ["RF-Desc", "Dense-GNN", "Sparse-GAT (Ours)"],
+        "series": [
+          { "name": "Top-50 Recall (%)", "values": [78.40, 91.15, 94.52] }
+        ],
+        "y_axis_label": "Recall (%)",
+        "caption": "Native editable chart redrawn strictly from verified Table 1 numbers."
+      },
+      "bullets": [
+        { "lead": "Accuracy gain", "text": "Reaches 94.52% recall vs. 91.15% for Dense-GNN (Table 1)." },
+        { "lead": "Speedup", "text": "Cuts per-slab latency from 13.4 ms to 3.2 ms (4.2x faster)." },
+        { "lead": "Redraw policy", "text": "Native chart bound directly to verified Table 1 CSV." }
+      ],
+      "evidence": [
+        {
+          "label": "Table 1",
+          "section": "4. Experiments",
+          "page": 4,
+          "quote_or_value": "94.52% recall; 3.2 ms latency",
+          "unit": "%",
+          "condition": "Test split n=1,240 slabs",
+          "asset_kind": "native_chart",
+          "attribution": "this_paper"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "Next, let us verify whether sparse pruning hurts screening recall on the held-out test slabs.",
+        "talking_points": [
+          "Point out that sparse gating improves generalization slightly on noisy surface facets.",
+          "Note that all three bars are natively editable PowerPoint chart series backed by Table 1."
+        ],
+        "conditions_and_qa": [
+          "Error bars (±0.31% across 5 seeds) are reported in Table 1."
+        ]
+      }
+    },
+    {
+      "slide_number": 4,
+      "narrative_role": "limitations_future",
+      "layout": "takeaways_limitations",
+      "title": "High-Throughput Gains Hold Within Single-Metal & Binary Alloy Scope",
+      "takeaways": [
+        { "lead": "Verified recall", "text": "94.52% top-50 recall across 1,240 held-out slabs (Table 1)." },
+        { "lead": "Compute efficiency", "text": "3.2 ms per inference enables rapid active-learning loops." }
+      ],
+      "limitations": [
+        { "lead": "Chemical scope", "text": "Trained only on single-metal and binary alloys; ternary oxides untested." },
+        { "lead": "Implicit solvation", "text": "Vacuum DFT labels omit explicit electrolyte double-layer effects." }
+      ],
+      "evidence": [
+        {
+          "label": "Sec. 5",
+          "section": "5. Limitations & Conclusion",
+          "page": 5,
+          "quote_or_value": "Binary alloy training scope; vacuum PBE labels",
+          "unit": null,
+          "condition": "Reported in Sec. 5",
+          "asset_kind": "other",
+          "attribution": "this_paper"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "To close, I want to pair our validated speedup with two explicit boundaries reviewers should keep in mind.",
+        "talking_points": [
+          "Be upfront that oxide surfaces with strong magnetic states require retraining.",
+          "Outline explicit solvation transfer learning as the next milestone."
+        ],
+        "conditions_and_qa": [
+          "Expected Q&A: how many new DFT points are needed for ternary transfer? Roughly 300–500 per Sec. 5."
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,186 @@
+{
+  "note": "ILLUSTRATIVE MINIMAL EXAMPLE ONLY (non-official synthetic placeholder; not a formal test case answer).",
+  "mode": "create",
+  "paper_title": "Adaptive Sparse Routing for Low-Latency Edge Transformers",
+  "source_pdf": "/input/example_paper.pdf",
+  "language": "en",
+  "audience": "Conference specialists (ML systems)",
+  "duration_minutes": 5,
+  "constraints": {
+    "min_slides": 4,
+    "max_slides": 6,
+    "target_slides": 5
+  },
+  "slides": [
+    {
+      "slide_id": "S01",
+      "narrative_role": "title",
+      "layout": "title",
+      "title": "Adaptive Sparse Routing Cuts Edge Transformer Latency by 2.3x",
+      "subtitle": "5-Minute Conference Spotlight",
+      "authors": "A. Researcher, B. Collaborator",
+      "venue": "Illustrative Academic Seminar (Example)",
+      "evidence": [
+        {
+          "source_type": "section",
+          "section": "Title & Abstract",
+          "page": 1,
+          "quote_or_value": "2.3x lower median inference latency on Jetson Orin Nano"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "Good morning everyone. Today I will summarize how adaptive token routing solves latency bottlenecks on edge GPUs.",
+        "talking_points": [
+          "Highlight the core tension: dense attention wastes compute on background tokens.",
+          "Preview our headline result: 2.3x speedup with only 0.2 percentage point accuracy trade-off."
+        ],
+        "conditions_and_qa": "Benchmark measured at batch=1, FP16, sequence length 512 (p. 4)."
+      }
+    },
+    {
+      "slide_id": "S02",
+      "narrative_role": "motivation",
+      "layout": "two_column",
+      "title": "Dense Self-Attention Wastes >60% FLOPs on Low-Salience Tokens",
+      "claim": "Prior uniform pruning degrades accuracy, while dense attention exceeds 25 ms edge latency budgets.",
+      "columns": [
+        {
+          "heading": "Prior Work Bottleneck (Ref. [4], p. 2)",
+          "bullets": [
+            { "lead": "Fixed-Ratio Pruning", "text": "Drops informative boundary tokens on cluttered scenes, losing 3.1% top-1 accuracy." },
+            { "lead": "Static Quantization", "text": "Reduces memory footprint but leaves quadratic attention cost intact." }
+          ]
+        },
+        {
+          "heading": "Our Core Hypothesis (Sec. 2, p. 2)",
+          "bullets": [
+            { "lead": "Input-Adaptive Sparsity", "text": "Allocate full attention only to high-entropy tokens predicted per layer." },
+            { "lead": "Hardware-Aligned Blocks", "text": "Group routed tokens into contiguous 32-element tiles to avoid scatter overhead." }
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "source_type": "section",
+          "section": "Sec. 1-2",
+          "page": 2,
+          "quote_or_value": "Uniform pruning loses 3.1% top-1 accuracy",
+          "unit": "%",
+          "attribution": "prior_work"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "Why do existing edge compression methods still struggle on live video frames?",
+        "talking_points": [
+          "Contrast the left column (prior uniform approaches) with our hardware-aligned routing intuition on the right.",
+          "Explain why naive unstructured sparsity fails to speed up real GPU kernels."
+        ],
+        "conditions_and_qa": "If asked about tile size sensitivity, mention Table 3 (p. 6) comparing 16, 32, and 64-element blocks."
+      }
+    },
+    {
+      "slide_id": "S03",
+      "narrative_role": "method_overview",
+      "layout": "method_flow",
+      "title": "Three-Stage Tile-Aligned Router Preserves Dense Tensor Core Utilization",
+      "claim": "A lightweight 2-layer gate scores tokens, packs 32-token tiles, and merges residual features.",
+      "steps": [
+        { "title": "Salience Gate", "detail": "Linear scorer estimates per-token entropy in <0.15 ms (Eq. 1, p. 3)." },
+        { "title": "Tile Packing", "detail": "Top-k tokens aligned to 32-element blocks for coalesced GEMM (Fig. 1, p. 3)." },
+        { "title": "Residual Merge", "detail": "Unrouted tokens bypass attention via identity residual path." }
+      ],
+      "takeaway": "Key design difference: routing operates at hardware tile granularity rather than irregular single tokens.",
+      "evidence": [
+        {
+          "source_type": "figure",
+          "label": "Fig. 1",
+          "section": "Sec. 3.1",
+          "page": 3,
+          "quote_or_value": "Schematic pipeline of salience gate (<0.15 ms) and 32-element tile packing",
+          "unit": "ms",
+          "attribution": "this_paper"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "Let's look at how the three-stage router runs inside each transformer block.",
+        "talking_points": [
+          "Note that this diagram is a schematic overview (Fig. 1), not an empirical timing plot.",
+          "Emphasize the residual bypass: unrouted tokens are never discarded, avoiding information collapse."
+        ],
+        "conditions_and_qa": "Gate overhead <0.15 ms is measured per layer at d_model=768 (Sec. 3.1, p. 3)."
+      }
+    },
+    {
+      "slide_id": "S04",
+      "narrative_role": "main_result",
+      "layout": "table",
+      "title": "Tile-Aligned Routing Achieves 2.3x Speedup Within 0.2% of Dense Accuracy",
+      "claim": "On ImageNet-1k (batch=1, FP16), our method reaches 81.4% top-1 at 11.2 ms vs 25.8 ms dense.",
+      "table": {
+        "headers": ["Method", "Top-1 Acc (%)", "Latency (ms)", "Speedup", "Peak Mem (GB)"],
+        "rows": [
+          ["Dense ViT-B (Baseline)", "81.6%", "25.8 ms", "1.0x", "2.4 GB"],
+          ["Uniform Token Prune [4]", "78.5%", "13.9 ms", "1.9x", "1.9 GB"],
+          ["Tile-Router (Ours)", "81.4%", "11.2 ms", "2.3x", "1.7 GB"]
+        ],
+        "highlight_rows": [2]
+      },
+      "bullets": [
+        { "lead": "Controlled Setting", "text": "Selected rows from Table 1 (p. 5); Jetson Orin Nano, FP16, batch=1, n=5 runs." },
+        { "lead": "Accuracy-Latency Frontier", "text": "+2.9% higher top-1 than uniform pruning while 2.7 ms faster." }
+      ],
+      "evidence": [
+        {
+          "source_type": "table",
+          "label": "Table 1",
+          "section": "Sec. 4.2",
+          "page": 5,
+          "quote_or_value": "81.4% top-1, 11.2 ms latency, 2.3x speedup, 1.7 GB peak memory",
+          "unit": "%, ms, GB",
+          "condition": "ImageNet-1k, Jetson Orin Nano, FP16, batch=1, n=5 runs",
+          "attribution": "this_paper"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "Does hardware-aligned routing pay off on real silicon? Here is the main benchmark from Table 1.",
+        "talking_points": [
+          "Point to the highlighted bottom row first: 11.2 ms cuts latency by more than half versus dense ViT-B.",
+          "Explain that uniform pruning saves FLOPs on paper but loses 3.1 percentage points in accuracy."
+        ],
+        "conditions_and_qa": "Variance across n=5 runs is +/-0.1 ms; full 8-baseline comparison is in Table 1 (p. 5)."
+      }
+    },
+    {
+      "slide_id": "S05",
+      "narrative_role": "limitations",
+      "layout": "takeaways_limitations",
+      "title": "Takeaways and Operational Boundaries of Tile-Aligned Routing",
+      "claim": "Routing delivers verified 2.3x edge speedup under batch=1 vision workloads, with known limits on ultra-short sequences.",
+      "takeaways": [
+        { "lead": "Verified Gain", "text": "2.3x median speedup (25.8 ms -> 11.2 ms) at 81.4% top-1 (Table 1, p. 5)." },
+        { "lead": "Hardware Co-Design", "text": "32-token tile packing eliminates irregular scatter bottlenecks." }
+      ],
+      "limitations": [
+        { "lead": "Short-Sequence Overhead", "text": "For <128 tokens, gate overhead offsets savings (<1.1x speedup, Sec. 5, p. 7)." },
+        { "lead": "Training Cost", "text": "Requires 15-epoch routing fine-tuning; zero-shot transfer untested (Sec. 5, p. 7)." }
+      ],
+      "evidence": [
+        {
+          "source_type": "limitation",
+          "section": "Sec. 5 (Limitations)",
+          "page": 7,
+          "quote_or_value": "<1.1x speedup below 128 tokens; 15-epoch routing fine-tuning required",
+          "attribution": "this_paper"
+        }
+      ],
+      "speaker_notes": {
+        "opening_transition": "To wrap up, let me pair our main verified results with two clear deployment boundaries.",
+        "talking_points": [
+          "Be transparent about sequence length: below 128 tokens, stick to dense kernels.",
+          "Invite questions on extending tile routing to autoregressive decoding."
+        ],
+        "conditions_and_qa": "Fine-tuning takes 3.2 GPU-hours on 4x A100 (Appendix B, p. 9)."
+      }
+    }
+  ]
+}

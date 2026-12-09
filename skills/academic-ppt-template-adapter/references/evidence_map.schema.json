@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Page-Level Evidence Map Schema",
+  "description": "Schema for evidence_map.json emitted by adapt_deck_to_template.py and audited by verify_and_render.py.",
+  "type": "object",
+  "required": ["schema_version", "mode", "template_path", "slides"],
+  "properties": {
+    "schema_version": { "type": "string" },
+    "mode": { "type": "string", "enum": ["migrate", "build"] },
+    "template_path": { "type": "string" },
+    "source_deck_path": { "type": ["string", "null"] },
+    "source_pdf": { "type": ["string", "null"] },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slide_number", "title", "archetype", "target_layout_name", "evidence_items"],
+        "properties": {
+          "slide_number": { "type": "integer", "minimum": 1 },
+          "source_slide_number": { "type": ["integer", "null"] },
+          "title": { "type": "string" },
+          "archetype": { "type": "string" },
+          "target_layout_name": { "type": "string" },
+          "evidence_items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["label"],
+              "properties": {
+                "label": { "type": "string" },
+                "section": { "type": "string" },
+                "page": { "type": ["integer", "string"] },
+                "quote_or_value": { "type": "string" },
+                "unit": { "type": "string" },
+                "condition": { "type": "string" },
+                "attribution": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

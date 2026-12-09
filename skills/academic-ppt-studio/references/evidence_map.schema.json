@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://academic-ppt-studio.local/schemas/evidence_map.schema.json",
+  "title": "Page-Level Academic Evidence Map",
+  "description": "Machine-verifiable mapping linking every presentation slide back to source paper sections, figures, tables, equations, pages, exact values/units, and attributions.",
+  "type": "object",
+  "required": ["generated_at", "slide_count", "slides"],
+  "properties": {
+    "generated_at": { "type": "string" },
+    "deck_title": { "type": ["string", "null"] },
+    "source_pdf": { "type": ["string", "null"] },
+    "source_materials": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "audience": { "type": ["string", "null"] },
+    "duration_minutes": { "type": ["number", "null"] },
+    "slide_count": { "type": "integer", "minimum": 1 },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slide_number", "narrative_role", "title", "evidence_items"],
+        "properties": {
+          "slide_number": { "type": "integer", "minimum": 1 },
+          "slide_id": { "type": ["integer", "null"] },
+          "narrative_role": { "type": "string" },
+          "title": { "type": "string" },
+          "claim": { "type": ["string", "null"] },
+          "has_speaker_notes": { "type": "boolean" },
+          "evidence_items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": { "type": "string" },
+                "section": { "type": "string" },
+                "page": { "type": ["integer", "null"], "minimum": 1 },
+                "quote_or_value": { "type": "string" },
+                "unit": { "type": ["string", "null"] },
+                "condition": { "type": ["string", "null"] },
+                "asset_kind": { "type": "string" },
+                "attribution": {
+                  "type": "string",
+                  "enum": ["this_paper", "prior_work", "adapted_from_prior_work"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

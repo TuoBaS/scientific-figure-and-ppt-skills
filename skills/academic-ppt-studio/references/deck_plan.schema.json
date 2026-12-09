@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://academic-ppt-studio.local/schemas/deck_plan.schema.json",
+  "title": "Academic PPT Studio Deck Plan (Create & Surgical Edit Modes)",
+  "description": "Declarative intermediate representation driving deck_engine.py for both from-scratch academic slide creation and non-destructive surgical editing.",
+  "type": "object",
+  "required": ["mode", "deck_title"],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["create", "edit"],
+      "description": "'create' builds a new deck from template/blank; 'edit' applies surgical edit_operations to an existing starting_deck.pptx."
+    },
+    "deck_title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_pdf": {
+      "type": ["string", "null"]
+    },
+    "source_materials": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "audience": {
+      "type": "string",
+      "description": "Target audience e.g. group_meeting, advisor, peer_reviewer, thesis_defense, grant_panel."
+    },
+    "language": {
+      "type": "string",
+      "description": "Primary presentation language e.g. 'en', 'zh', 'bilingual'."
+    },
+    "duration_minutes": {
+      "type": ["number", "null"],
+      "minimum": 1
+    },
+    "theme": {
+      "type": "object",
+      "properties": {
+        "primary": { "type": "string" },
+        "accent": { "type": "string" },
+        "bg": { "type": "string" },
+        "text": { "type": "string" },
+        "title_font": { "type": "string" },
+        "body_font": { "type": "string" }
+      }
+    },
+    "slides": {
+      "type": "array",
+      "description": "Complete slide specifications (required in 'create' mode; synchronized metadata/evidence map in 'edit' mode).",
+      "items": { "$ref": "#/$defs/slideSpec" }
+    },
+    "edit_operations": {
+      "type": "array",
+      "description": "Ordered surgical non-destructive operations applied to starting_deck.pptx in 'edit' mode.",
+      "items": { "$ref": "#/$defs/editOperation" }
+    }
+  },
+  "$defs": {
+    "bulletItem": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "lead": { "type": "string" },
+            "text": { "type": "string" }
+          },
+          "required": ["text"]
+        }
+      ]
+    },
+    "evidenceItem": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "section": { "type": "string" },
+        "page": { "type": ["integer", "null"], "minimum": 1 },
+        "quote_or_value": { "type": "string" },
+        "unit": { "type": ["string", "null"] },
+        "condition": { "type": ["string", "null"] },
+        "asset_kind": {
+          "type": "string",
+          "enum": [
+            "experimental_plot",
+            "schematic_diagram",
+            "table_image",
+            "equation_image",
+            "microscopy_or_photo",
+            "mixed_schematic_and_data",
+            "native_chart",
+            "other"
+          ]
+        },
+        "attribution": {
+          "type": "string",
+          "enum": ["this_paper", "prior_work", "adapted_from_prior_work"],
+          "default": "this_paper"
+        }
+      }
+    },
+    "speakerNotes": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "opening_transition": { "type": "string" },
+            "talking_points": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "conditions_and_qa": {
+              "oneOf": [
+                { "type": "string" },
+                { "type": "array", "items": { "type": "string" } }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "figureSpec": {
+      "type": "object",
+      "properties": {
+        "asset_id": { "type": "string" },
+        "image_path": { "type": "string" },
+        "label": { "type": "string" },
+        "caption": { "type": "string" },
+        "asset_kind": { "type": "string" },
+        "attribution": { "type": "string" },
+        "redraw_policy": {
+          "type": "string",
+          "enum": ["quote_original_only", "redraw_native_chart", "redraw_native_table"]
+        }
+      }
+    },
+    "chartSpec": {
+      "type": "object",
+      "description": "Native editable OOXML chart spec; MUST bind to verified data_source_id or data_source_ref.",
+      "properties": {
+        "chart_type": {
+          "type": "string",
+          "enum": ["column_clustered", "bar_clustered", "line_markers", "line"]
+        },
+        "title": { "type": "string" },
+        "data_source_id": { "type": "string" },
+        "data_source_ref": { "type": "string" },
+        "category_column": { "type": "string" },
+        "value_columns": { "type": "array", "items": { "type": "string" } },
+        "categories": { "type": "array", "items": { "type": "string" } },
+        "series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "values"],
+            "properties": {
+              "name": { "type": "string" },
+              "values": { "type": "array", "items": { "type": "number" } }
+            }
+          }
+        },
+        "y_axis_label": { "type": "string" },
+        "caption": { "type": "string" },
+        "show_legend": { "type": "boolean" },
+        "show_data_labels": { "type": "boolean" }
+      }
+    },
+    "slideSpec": {
+      "type": "object",
+      "required": ["title"],
+      "properties": {
+        "slide_number": { "type": "integer", "minimum": 1 },
+        "narrative_role": {
+          "type": "string",
+          "enum": [
+            "title",
+            "motivation_gap",
+            "research_question",
+            "method_overview",
+            "method_detail",
+            "experimental_setup",
+            "main_results",
+            "ablation_analysis",
+            "case_study",
+            "limitations_future",
+            "conclusion_takeaways",
+            "backup_qa",
+            "content"
+          ]
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "title",
+            "bullets",
+            "two_column",
+            "figure_right",
+            "figure_left",
+            "two_figures",
+            "figure_top",
+            "table",
+            "chart_with_takeaways",
+            "method_flow",
+            "takeaways_limitations"
+          ]
+        },
+        "title": { "type": "string" },
+        "claim": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "authors": { "type": "string" },
+        "affiliation": { "type": "string" },
+        "date_or_venue": { "type": "string" },
+        "venue_or_tag": { "type": "string" },
+        "bullets": { "type": "array", "items": { "$ref": "#/$defs/bulletItem" } },
+        "left_column": {
+          "type": "object",
+          "properties": {
+            "heading": { "type": "string" },
+            "bullets": { "type": "array", "items": { "$ref": "#/$defs/bulletItem" } }
+          }
+        },
+        "right_column": {
+          "type": "object",
+          "properties": {
+            "heading": { "type": "string" },
+            "bullets": { "type": "array", "items": { "$ref": "#/$defs/bulletItem" } }
+          }
+        },
+        "figure": { "$ref": "#/$defs/figureSpec" },
+        "figures": { "type": "array", "items": { "$ref": "#/$defs/figureSpec" } },
+        "chart": { "$ref": "#/$defs/chartSpec" },
+        "table": {
+          "type": "object",
+          "properties": {
+            "data_source_id": { "type": "string" },
+            "headers": { "type": "array", "items": { "type": "string" } },
+            "rows": {
+              "type": "array",
+              "items": { "type": "array", "items": { "type": "string" } }
+            },
+            "highlight_rows": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string" },
+              "detail": { "type": "string" }
+            }
+          }
+        },
+        "takeaways": { "type": "array", "items": { "$ref": "#/$defs/bulletItem" } },
+        "limitations": { "type": "array", "items": { "$ref": "#/$defs/bulletItem" } },
+        "takeaway": { "type": "string" },
+        "provenance_footer": { "type": "string" },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidenceItem" } },
+        "speaker_notes": { "$ref": "#/$defs/speakerNotes" }
+      }
+    },
+    "editOperation": {
+      "type": "object",
+      "required": ["op", "reason"],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "update_title",
+            "update_shape_text",
+            "update_slide_text",
+            "compress_or_rewrite_slide",
+            "find_replace_text",
+            "update_table_cell",
+            "replace_table",
+            "update_chart_data",
+            "insert_native_chart",
+            "replace_or_add_figure",
+            "update_notes",
+            "add_or_update_provenance_footer",
+            "fix_layout_defects",
+            "insert_slide",
+            "delete_slide",
+            "reorder_slides"
+          ]
+        },
+        "slide": { "type": ["integer", "null"], "minimum": 1 },
+        "insert_at": { "type": ["integer", "null"], "minimum": 1 },
+        "shape_id": { "type": ["integer", "null"] },
+        "shape_name": { "type": ["string", "null"] },
+        "placeholder_idx": { "type": ["integer", "null"] },
+        "match_text": { "type": ["string", "null"] },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
