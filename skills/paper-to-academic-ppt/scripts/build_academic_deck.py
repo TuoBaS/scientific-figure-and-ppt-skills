@@ -1340,12 +1340,17 @@ def _render_native_chart(
             for r in p.runs:
                 _set_run_font(r, body_font, 12.0, bold=True, color_hex=palette["text"])
 
-    series_colors = [palette["primary"], palette["accent"], "#64748B", "#D97706"]
+    # Crisp Nature / Okabe-Ito colorblind-safe publication palette (never default flat MS Office blue)
+    series_colors = ["#1B365D", "#0F766E", "#D97706", "#2563EB", "#7C3AED", "#DC2626"]
     for idx, ser in enumerate(chart.series):
         col_hex = series_colors[idx % len(series_colors)]
         try:
             ser.format.fill.solid()
             ser.format.fill.fore_color.rgb = _rgb(col_hex)
+        except Exception:
+            pass
+        try:
+            ser.format.line.color.rgb = _rgb(col_hex)
         except Exception:
             pass
         try:

@@ -877,7 +877,23 @@ def audit_deck(
                     f"Speaker notes repeat on-slide text instead of adding transitions/cues (notes_in_slide={overlap['notes_in_slide_ratio']}, jaccard={overlap['jaccard']}).",
                 )
         elif not is_title_slide:
-            add_issue("error", "speaker_notes", s_idx, "missing_speaker_notes", "Content slide has no speaker notes.")
+            # In edit mode, do not hard-block untouched baseline slides that originally lacked speaker notes
+            is_edit_mode = bool(manifest and str(manifest.get("mode") or "").lower() == "edit")
+            touched_slides = {
+                int(r["slide_number"])
+                for r in (manifest.get("change_records") or [])
+                if isinstance(r, dict) and r.get("slide_number") is not None
+            } if is_edit_mode else set()
+            if is_edit_mode and s_idx not in touched_slides:
+                add_issue(
+                    "warning",
+                    "speaker_notes",
+                    s_idx,
+                    "missing_speaker_notes_untouched_baseline",
+                    "Untouched baseline slide has no original speaker notes (non-blocking in edit mode).",
+                )
+            else:
+                add_issue("error", "speaker_notes", s_idx, "missing_speaker_notes", "Content slide has no speaker notes.")
 
         slides_audit.append(
             {

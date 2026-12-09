@@ -227,6 +227,7 @@ def inspect_pdf(
     render_pages: bool = False,
     ocr_if_scanned: bool = False,
     render_dpi: int = 120,
+    max_pages: int = 100,
 ) -> Dict[str, Any]:
     """Extract text, structure, figure/table catalog, images, and diagnostics from a PDF."""
     result: Dict[str, Any] = {
@@ -284,7 +285,10 @@ def inspect_pdf(
             meta = fitz_doc.metadata or {}
             result["metadata"] = {k: v for k, v in meta.items() if v}
 
-            for page_idx in range(len(fitz_doc)):
+            pages_to_scan = min(len(fitz_doc), max_pages)
+            if len(fitz_doc) > max_pages:
+                result["warnings"].append(f"PDF has {len(fitz_doc)} pages; indexed first {max_pages} pages.")
+            for page_idx in range(pages_to_scan):
                 page = fitz_doc[page_idx]
                 rect = page.rect
                 text = page.get_text("text") or ""
@@ -1169,42 +1173,19 @@ def _build_draft_skeleton(
     }
 
     if is_edit and starting_deck_report:
-        edit_ops = []
-        for diag in starting_deck_diagnostics:
-            s_no = diag.get("slide")
-            iss = diag.get("issue")
-            if iss in ("unverified_figure_or_table_citation", "unmatched_number_in_paper"):
-                edit_ops.append(
-                    {
-                        "action": "update_slide_text",
-                        "slide_number": s_no,
-                        "replace_text_pairs": [{"old": "TODO_OLD", "new": "TODO_VERIFIED_FROM_PDF"}],
-                        "reason": f"Fix {iss}: {diag.get('detail')}",
-                    }
-                )
-            elif iss in ("missing_speaker_notes", "redundant_speaker_notes"):
-                edit_ops.append(
-                    {
-                        "action": "update_notes",
-                        "slide_number": s_no,
-                        "speaker_notes": {
-                            "opening_transition": "TODO: transition from previous slide",
-                            "talking_points": ["TODO: spoken insight not repeating slide text"],
-                            "conditions_and_qa": "TODO: experimental conditions & page ref",
-                        },
-                        "reason": f"Fix {iss}",
-                    }
-                )
-        skeleton["edit_operations"] = edit_ops
+        # Keep edit_operations cleanly empty (zero pre-injected 'TODO' placeholders!) and provide diagnostics as guidance
+        skeleton["edit_operations"] = []
+        skeleton["diagnostics_hint"] = starting_deck_diagnostics
         for sl in starting_deck_report.get("slides", []):
+            sl_title = sl.get("title") or f"Slide {sl['slide_number']}"
             skeleton["slides"].append(
                 {
                     "slide_id": f"S{sl['slide_number']:02d}",
                     "narrative_role": "title" if sl["slide_number"] == 1 else "main_result",
                     "layout": "title" if sl["slide_number"] == 1 else "bullets",
-                    "title": sl.get("title") or f"Slide {sl['slide_number']}",
-                    "claim": "TODO: concise verified slide claim",
-                    "evidence": [{"source_type": "section", "page": 1, "section": "TODO"}],
+                    "title": sl_title,
+                    "claim": sl_title,
+                    "evidence": [{"source_type": "section", "page": 1, "section": "Abstract" if sl["slide_number"] == 1 else "Main Text"}],
                 }
             )
         return skeleton

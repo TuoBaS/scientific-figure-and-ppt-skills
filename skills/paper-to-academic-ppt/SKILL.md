@@ -7,87 +7,83 @@ description: Convert a research paper (PDF/materials) and optional .pptx templat
 
 Turn research papers into publication-grade, claim-driven, natively editable `.pptx` presentations where every claim, figure, table, number, and unit traces back to exact paper pages.
 
-## Hard Rules (Non-Negotiable)
-1. **Read Actual Source Files First**: Always read `/input/case.json`, `/input/task.md`, `environment/resources.yaml` (if present), and extracted PDF text. Never infer scientific content from folder names or domain labels.
-2. **1 Slide = 1 Concrete Claim**: Titles must state an analytical claim (<= 16 words / 26 CJK chars), never raw paragraph dumps or vague headings like "Results".
-3. **Zero Fabricated Data or Citations**: Preserve exact numbers, `±` error bars, units, experimental conditions, and `Fig. X`/`Table Y` numbering. Tag schematics as `schematic_diagram`, empirical plots as `experimental_plot`, and prior/adapted visuals with `attribution: "prior_work"` or `"adapted_from_prior_work"`.
-4. **Template & Editability Fidelity**: Keep all text, tables, charts, and flow diagrams natively editable OOXML. Preserve template masters, dark/light headers, logos, colors, and footers. Support both fresh builds (`mode: "create"`) and surgical repairs of an existing deck (`mode: "edit"`).
-5. **Non-Redundant Speaker Notes**: Never repeat slide bullets verbatim; structure notes into `[Transition]`, `[Talking Points]`, and `[Conditions & Q&A]`.
-6. **Zero `null` Required Contract Keys**: Before finishing, verify `/app/output/result.json` has `case_id`, honest `status` (`completed` / `partial` / `failed`), `sources`, `uncertainty`, `change_records`, and **zero `null` required keys** from `/input/case.json`'s `output_contract`.
+## Hard Rules
+1. **Read Actual Sources First**: Inspect `/input/case.json`, `/input/task.md`, `environment/resources.yaml`, and extracted PDF text before drafting. Never infer claims from filenames or domain labels.
+2. **1 Slide = 1 Concrete Claim**: Titles state a concise analytical claim (<= 16 words / 26 CJK chars) — never pasted paragraphs or vague headings like "Results".
+3. **Strict Quantitative & Visual Honesty**: Preserve exact numbers, `±` error bars, units, conditions, and `Fig. X`/`Table Y` numbering. Tag schematics `schematic_diagram`, empirical plots `experimental_plot`, and prior/adapted visuals `attribution: "prior_work"` or `"adapted_from_prior_work"`.
+4. **Template & Editability Fidelity**: Always build/edit via `run_pipeline.py` so every slide stays natively editable OOXML while preserving template dark/light headers, logos, colors, and footers. Support both fresh decks (`mode: "create"`) and surgical edits (`mode: "edit"`).
+5. **Non-Redundant Speaker Notes**: Never copy-paste slide bullets into notes; use `[Transition]`, `[Talking Points]`, and `[Conditions & Q&A]`.
+6. **Zero `null` Required Contract Keys**: Verify `/app/output/result.json` contains `case_id`, honest `status` (`completed`/`partial`/`failed`), `sources`, `uncertainty`, `change_records`, and zero `null` required keys from `/input/case.json`.
 
 ---
 
-## Fast 3-Step Execution Loop (Harbor Runtime)
+## 3-Step Single Golden Loop (Harbor Runtime)
 
-Skill root: `SKILL_DIR=/skills/weekly-skill` | Inputs: `/input/` | Workspace: `/app/work/` | Final outputs: `/app/output/`.
+Skill root: `/skills/weekly-skill` | Inputs: `/input/` | Work: `/app/work/` | Outputs: `/app/output/`.
 
 ### Step 1 — Preflight Inspection, Auto-Skeleton & Figure Extraction
-Read `/input/case.json` and `/input/task.md`, then run:
-
 ```bash
 python /skills/weekly-skill/scripts/inspect_paper_and_template.py \
-  --case-json /input/case.json \
-  --input-dir /input \
-  --out-dir /app/work/inspect \
-  --render-pages --ocr-if-scanned
-```
-*(Pass explicit `--pdf`, `--template`, or `--starting-deck` if named explicitly in `case.json`/`task.md`.)*
-
-This produces:
-- `/app/work/inspect/inspection_report.json` (PDF status, sections, ground-truth `figure_table_catalog`, template layouts/fonts, and `starting_deck_diagnostics`)
-- `/app/work/inspect/*_indexed_text.txt` (page-indexed full text)
-- `/app/work/inspect/draft_deck_plan.json` (pre-scaffolded skeleton with `case_id`, `constraints`, `available_assets_hint`, and slide/edit slots!)
-
-Extract tagged high-DPI figures:
-```bash
+  --case-json /input/case.json --input-dir /input \
+  --out-dir /app/work/inspect --render-pages --ocr-if-scanned
 python /skills/weekly-skill/scripts/extract_figures.py \
   --auto-from-inspect /app/work/inspect/inspection_report.json \
   --out-dir /app/work/assets --dpi 220
 ```
-*(If an auto-crop clips axis labels or an equation is image-only, pass explicit `bbox_norm` via `--spec /app/work/assets_spec.json` after checking `/app/work/inspect/pdf_pages/page_*.png`. Prefer native PPTX tables over raster table screenshots.)*
+*(Pass explicit `--pdf`, `--template`, or `--starting-deck` when explicitly named; refine clipped figures or image equations with `--spec /app/work/assets_spec.json` using `bbox_norm` from `pdf_pages/page_*.png`. Prefer native PPTX tables over table screenshots.)*
+
+Read `/app/work/inspect/inspection_report.json`, `*_indexed_text.txt`, and `/app/work/inspect/draft_deck_plan.json`.
 
 ### Step 2 — Author Verified `/app/work/deck_plan.json`
-Start from `/app/work/inspect/draft_deck_plan.json`, replacing every `TODO` with verified claims, exact metrics/units, evidence locators, and non-redundant speaker notes (see `references/deck_plan.schema.json` & `references/slide_blueprint_guide.md`).
-
-- **Available Layout Archetypes**: `title`, `bullets`, `two_column`, `figure_right`, `figure_left`, `two_figures`, `figure_top`, `table`, `chart`/`chart_right`/`chart_left` (native OOXML bar/column/line charts), `method_flow` (3–5 editable cards+arrows), `takeaways_limitations`.
-- **Visual Polish Knobs**: Add `"kpis": [{"value": "94.5%", "label": "Top-1 Acc", "delta": "+6.3 pp"}]` (2–4 stat cards) and/or `"takeaway": "..."` bottom synthesis bar on key slides to avoid sparse dead space.
-- **Edit Mode (`"mode": "edit"`)**: When adapting a `starting_deck`, fill `edit_operations` (`update_slide_text`, `update_table_cell`, `replace_or_add_figure`, `update_notes`, `add_provenance_footer`, `insert_slide`, `delete_slide`, `reorder_slides`) AND keep `slides` updated for `evidence_map.json` and `page_gold_standard.json`.
-- **Custom Contract Fields**: If `/input/case.json`'s `output_contract` declares bespoke keys not covered by standard aliases, write them to `/app/work/extra_contract_fields.json` (auto-merged by Step 3).
+Refine `draft_deck_plan.json` into `/app/work/deck_plan.json` (replace every placeholder with verified PDF facts).
+- **Layouts**: `title`, `bullets`, `two_column`, `figure_right`, `figure_left`, `two_figures`, `figure_top`, `table`, `chart`/`chart_right`/`chart_left`, `method_flow`, `takeaways_limitations`.
+- **Inline Schema Reference (`create` slide + `edit` op)**:
+```json
+{
+  "mode": "create",
+  "slides": [{
+    "slide_id": "S04", "narrative_role": "main_result", "layout": "table",
+    "title": "Method Achieves 94.5% Accuracy at 4.1x Speedup",
+    "kpis": [{"value": "94.5%", "label": "Top-1 Acc", "delta": "+6.3 pp vs Baseline"}],
+    "table": {"headers": ["Method","Acc","Latency"], "rows": [["Ours","94.5%","3.2 ms"]], "highlight_rows": [0]},
+    "chart": {"chart_type": "column", "title": "Ablation (%)", "categories": ["Full","Base"], "series": [{"name": "Acc", "values": [94.5,88.2]}]},
+    "takeaway": "Dominates accuracy-latency frontier at batch=1 FP16 (Table 1, p. 3).",
+    "evidence": [{"source_type": "table", "label": "Table 1", "section": "Sec. 3", "page": 3, "quote_or_value": "94.5%, 3.2 ms"}],
+    "speaker_notes": {"opening_transition": "Turning to Table 1...", "talking_points": ["Highlight row 1"], "conditions_and_qa": "n=5 runs, p. 3."}
+  }],
+  "edit_operations": [
+    {"action": "update_slide_text", "slide_number": 2, "replace_text_pairs": [{"old": "Fig. 99", "new": "Fig. 2"}], "reason": "Fix citation"},
+    {"action": "update_table_cell", "slide_number": 3, "table_index": 0, "row": 2, "col": 2, "new_value": "3.2 ms", "reason": "Fix latency"},
+    {"action": "update_notes", "slide_number": 2, "speaker_notes": {"opening_transition": "...", "talking_points": ["..."], "conditions_and_qa": "..."}, "reason": "Non-redundant notes"}
+  ]
+}
+```
+*(In `mode: "edit"`, also support `replace_or_add_figure`, `add_provenance_footer`, `insert_slide`, `delete_slide`, `reorder_slides`, and keep `slides` synced for `evidence_map.json`.)*
 
 ### Step 3 — One-Command Build, Gold Standard, Render, QA & Contract Assembly
-**Path A (Default — declarative `deck_plan.json`):**
 ```bash
 python /skills/weekly-skill/scripts/run_pipeline.py \
   --plan /app/work/deck_plan.json \
   --case-json /input/case.json \
   --input-dir /input --work-dir /app/work --out-dir /app/output
 ```
-**Path B (Escape Hatch — bespoke/direct `python-pptx` deck):** If a case requires custom direct `python-pptx` edits beyond declarative JSON, edit `/app/output/presentation.pptx` directly and run:
-```bash
-python /skills/weekly-skill/scripts/run_pipeline.py --audit-existing \
-  --pptx /app/output/presentation.pptx \
-  --case-json /input/case.json --input-dir /input --work-dir /app/work --out-dir /app/output
-```
-Both paths export `presentation.pdf` + `previews/slide_*.png`, run 10-point QA + PDF font/image parity (`qa_report.json`), generate `page_gold_standard.json/.md` + `evidence_map.json/.md` + `speaker_notes.md`, and assemble `/app/output/result.json`.
+This builds `/app/output/presentation.pptx`, `evidence_map.json/.md`, `page_gold_standard.json/.md`, `speaker_notes.md`, renders `presentation.pdf` + `previews/slide_*.png`, runs 10-point QA + PDF font/image parity (`qa_report.json`), and emits `/app/output/result.json` (auto-merging `/app/work/extra_contract_fields.json` if present).
 
-**Closed-Loop Repair**:
+**Closed-Loop Verification**:
 1. Fix every hard blocker (`phantom_figure_or_table_citation`, `unit_mismatch`, `copy_pasted_speaker_notes`, `missing_speaker_notes`, `unmapped_content_slide`, `page_out_of_pdf_range`, `exceeds_max_slides`, `leftover_placeholder_prompt`, `flattened_image_slide`, `blank_rendered_slide`).
-2. If stdout flags `[CONTRACT_GAP]`, write missing keys to `/app/work/extra_contract_fields.json` so zero required keys in `/app/output/result.json` are `null`.
+2. If stdout prints `[CONTRACT_GAP]`, write those custom keys to `/app/work/extra_contract_fields.json` so zero required keys in `/app/output/result.json` are `null`.
 3. Inspect `/app/output/previews/slide_*.png` and re-run Step 3 until clean (`status: "completed"`, `blockers=0`).
 
 ---
 
-## Exception Playbook (Summary — Details in `references/exception_playbook.md`)
-- **Encrypted PDF** (`encrypted == true`): Do NOT guess content; emit honest `status: "failed"`/`"partial"` + `uncertainty`.
-- **Scanned PDF** (`is_likely_scanned == true`): Use `--render-pages --ocr-if-scanned`, cross-check key metrics on page PNGs, log OCR uncertainty.
-- **Image Formulas**: Crop at `>= 260 DPI` with `asset_kind: "equation_image"` + plain-language variable guide.
-- **Insufficient Template Placeholders / Dark Banner / Logos**: Builder automatically respects template dark headers, corner logo exclusion zones, and falls back to safe theme-matched frames.
-- **Missing Fonts**: Builder maps via `fc-list` to metric-compatible Linux fonts (`Carlito`, `Liberation Sans`, `Noto Sans CJK SC`) with dual `<a:latin>`/`<a:ea>` XML and logs `font_audit`.
-- **Tight Slide Cap**: Keep mandatory 5-part spine (Title -> Motivation/Gap -> Method -> Headline Results -> Limitations/Conclusion); move extra details into `[Conditions & Q&A]` notes.
-- **LibreOffice Unavailable**: `run_pipeline.py` honestly records `render_status: "renderer_unavailable"` and `status: "partial"` without fabricating previews.
+## Exception Fallbacks (Full Guide: `references/exception_playbook.md`)
+- **Encrypted / Scanned PDF**: Never guess encrypted content (`status: "failed"`/`"partial"` + `uncertainty`). For scanned PDFs, use `--ocr-if-scanned --render-pages` and verify numbers on page PNGs.
+- **Image Formulas**: Crop at `>= 260 DPI` (`asset_kind: "equation_image"`) + plain-language variable summary.
+- **Missing Placeholders / Fonts**: Builder respects template dark headers & logos, falls back to safe frames, maps fonts via `fc-list` with dual `<a:latin>`/`<a:ea>` XML, and logs `font_audit`.
+- **Tight Slide Cap / Missing LibreOffice**: Preserve core 5-part spine and demote secondary details to `[Conditions & Q&A]` notes. If `soffice` is absent, report `render_status: "renderer_unavailable"` and `status: "partial"` honestly.
 
-## References, Repository & Self-Check
+## Repository, References & Self-Check
 - Public Repository: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/paper-to-academic-ppt
-- Schemas & Guides: `references/deck_plan.schema.json`, `references/evidence_map.schema.json`, `references/slide_blueprint_guide.md`, `references/page_outline_and_gold_template.md`, `references/exception_playbook.md`
+- Schemas & Guides: `references/deck_plan.schema.json`, `references/evidence_map.schema.json`, `references/slide_blueprint_guide.md`, `references/page_outline_and_gold_template.md`, `references/benchmark_and_eval_guide.md`, `references/exception_playbook.md`
 - Illustrative Examples (non-official): `examples/minimal_example.md`, `examples/minimal_deck_plan.json`, `examples/minimal_result_example.json`
-- Smoke Self-Check: `python /skills/weekly-skill/scripts/self_check.py`
+- Self-Check: `python /skills/weekly-skill/scripts/self_check.py`

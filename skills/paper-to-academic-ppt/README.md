@@ -33,11 +33,12 @@ submission/
 │   ├── run_pipeline.py                  # One-command runner: build -> gold standard -> render -> QA -> result.json
 │   └── self_check.py                    # Zero-fixture standalone health & smoke-build verification script
 ├── references/
-│   ├── deck_plan.schema.json            # JSON Schema for declarative deck_plan.json (create & edit modes)
-│   ├── evidence_map.schema.json         # JSON Schema for page-level evidence_map.json
-│   ├── slide_blueprint_guide.md         # Narrative blueprints by talk duration (5/12/25 min) & audience type
+│   ├── deck_plan.schema.json             # JSON Schema for declarative deck_plan.json (create & edit modes)
+│   ├── evidence_map.schema.json          # JSON Schema for page-level evidence_map.json
+│   ├── slide_blueprint_guide.md          # Narrative blueprints by talk duration (5/12/25 min) & audience type
 │   ├── page_outline_and_gold_template.md # Reusable page-level outline, evidence table & gold-standard checklist templates
-│   └── exception_playbook.md            # Edge-case recovery procedures (encrypted/scanned PDF, missing fonts, etc.)
+│   ├── benchmark_and_eval_guide.md       # 5-scenario reusable benchmark suite, 8-gate rubric & capability boundaries
+│   └── exception_playbook.md             # Edge-case recovery procedures (encrypted/scanned PDF, missing fonts, etc.)
 └── examples/
     ├── minimal_example.md               # Illustrative end-to-end CLI walkthrough
     ├── minimal_deck_plan.json           # Illustrative minimal deck_plan.json
@@ -82,16 +83,9 @@ python scripts/extract_figures.py \
   --auto-from-inspect ./work/inspect/inspection_report.json \
   --out-dir ./work/assets --dpi 220
 
-# 3a. Path A (declarative deck_plan.json -> build, render, QA, gold standard & result.json):
+# 3. Refine ./work/inspect/draft_deck_plan.json -> ./work/deck_plan.json and run the 1-command pipeline:
 python scripts/run_pipeline.py \
   --plan ./work/deck_plan.json \
-  --case-json /path/to/case.json \
-  --work-dir ./work \
-  --out-dir ./output
-
-# 3b. Path B (audit/render/package a custom or direct python-pptx deck):
-python scripts/run_pipeline.py --audit-existing \
-  --pptx ./output/presentation.pptx \
   --case-json /path/to/case.json \
   --work-dir ./work \
   --out-dir ./output
