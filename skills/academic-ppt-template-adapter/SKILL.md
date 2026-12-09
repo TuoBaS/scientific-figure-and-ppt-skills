@@ -1,30 +1,31 @@
 ---
 name: academic-ppt-template-adapter
-description: Adapt existing academic presentations (.pptx) or research papers (PDF/materials) into strict institutional or conference .pptx templates with true slide-master/layout inheritance, 4:3 <-> 16:9 reflow, logo/header/footer exclusion-zone avoidance, WCAG-checked theme color and CJK+Latin paired typography (<a:latin> + <a:ea>), aspect-ratio-locked figure/table/chart adaptation, whole-deck batch consistency, page-level evidence & gold-standard mapping, LibreOffice PDF/PNG export parity auditing, and Harbor result.json contract validation.
+description: Adapt existing academic presentations (.pptx) or research papers (PDF/materials) into strict institutional or conference .pptx templates with true slide-master/layout inheritance, 4:3 <-> 16:9 reflow, logo/header/footer exclusion-zone avoidance, WCAG-checked theme color and CJK+Latin paired typography (<a:latin> + <a:ea>), KPI callout strips, aspect-ratio-locked figure/table/chart adaptation, Path B surgical --audit-existing support, page-level evidence & gold-standard mapping, LibreOffice PDF/PNG export parity auditing, and Harbor result.json contract validation.
 ---
 
 # Academic PPT Template & Format Adapter
 
-Migrate existing `.pptx` decks (`mode: "migrate"`) or compile research papers (`mode: "build"`) onto a real target `.pptx` template with verifiable master inheritance, zero branding occlusion, 100% factual preservation, and rendered PDF/PNG export parity.
+- **Public Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/academic-ppt-template-adapter
+
+Adapt existing `.pptx` decks (`mode: "migrate"`), compile papers (`mode: "build"`), or audit bespoke surgical OOXML edits (`--audit-existing`) onto a real target `.pptx` template with verifiable master inheritance, zero branding occlusion, 100% factual fidelity, and rendered PDF/PNG export parity.
 
 ## Hard Rules (Non-Negotiable)
 1. **Read Real Files First**: Inspect `/input/case.json`, `/input/task.md`, `environment/resources.yaml`, actual template/source `.pptx`, and extracted PDF text. Never fabricate numbers, citations, or previews.
 2. **True Master Inheritance**: Build strictly from `template.pptx` (demo slides removed; masters/layouts/logos/theme preserved). Never resize an old deck and call it adapted.
-3. **Zero Branding Occlusion & Whole-Deck Consistency**: Respect detected corner logos, header banners, sidebars, and footer bars on EVERY slide `2..N`. Remove unused placeholders so `"Click to add text"` never survives.
-4. **100% Content, Quantitative & Citation Fidelity**: Preserve all slides (unless explicitly consolidated), table cells, figures, native charts, numeric+unit claims, citations, and speaker notes. Distinguish `[Schematic]` vs `[Experimental Data]` and `[Prior Work]` vs `this_paper`.
-5. **Readable Dual-Slot Typography & Contrast**: Always write both `<a:latin>` and `<a:ea>` font slots via `fc-list` metric-compatible resolution. Enforce readable floors (`body >= 12.5 pt`, `table >= 9.5 pt`) and WCAG contrast (`>= 4.5:1` body, `>= 4.2:1` headers).
-6. **Zero `null` Required Contract Fields**: Inspect every required field declared in `/input/case.json`'s `output_contract` and verify zero `[CONTRACT_GAP]` warnings before finishing.
-7. **Honest Early Checkpoint**: Run `run_pipeline.py` early (within turns 4–6) to save a valid `/app/output/result.json`, then iterate until `hard_error_count == 0` and visuals are clean.
+3. **Zero Branding Occlusion & Whole-Deck Consistency**: Respect detected corner logos, header banners, sidebars, and footer bars on EVERY slide `2..N`. Clean all unused placeholders so `"Click to add text"` never appears.
+4. **100% Content, Quantitative & Citation Fidelity**: Preserve slides, table cells, figures, native charts, numeric+unit claims (equivalent units like `degC`/`°C`, `ug/mL`/`μg/mL`, `mA/cm2`/`mA/cm²` & exact derived deltas/ratios supported), citations, and speaker notes.
+5. **Dual-Slot Typography & Contrast**: Set both `<a:latin>` and `<a:ea>` font slots via `fc-list` metric-compatible resolution. Enforce readable floors (`body >= 12.5 pt`, `table >= 9.5 pt`) and WCAG contrast (`>= 4.5:1` body, `>= 4.2:1` headers).
+6. **Zero `null` Required Contract Fields**: Verify zero `[CONTRACT_GAP]` warnings and zero `null` required keys in `/app/output/result.json`.
+7. **Honest Early Checkpoint**: Save a valid `/app/output/result.json` early (turns 4–6), then refine until `hard_error_count == 0` and visual PNGs are crisp.
 
 ---
 
-## Fast 4-Step Execution Protocol (Harbor Runtime)
+## Fast Execution Protocol (Path A Standard & Path B Surgical)
 
-Assume `SKILL_DIR=/skills/weekly-skill`, inputs at `/input/`, scratch at `/app/work/`, deliverables at `/app/output/`. Always invoke Python with `python -B`.
+Assume `SKILL_DIR=/skills/weekly-skill`, inputs at `/input/`, scratch at `/app/work/`, deliverables at `/app/output/`. Always run Python with `python -B`.
 
 ### Step 1 — Preflight Forensics + Draft Plan Skeleton (1 command)
-Read `/input/case.json` and `/input/task.md` first (confirm `case_id`, exact `output_contract` fields/filenames, slide-count/time caps), then run:
-
+Read `/input/case.json` and `/input/task.md` first, then run:
 ```bash
 python -B /skills/weekly-skill/scripts/inspect_sources_and_template.py \
   --case-json /input/case.json \
@@ -35,23 +36,19 @@ python -B /skills/weekly-skill/scripts/inspect_sources_and_template.py \
 ```
 *(Pass explicit `--template`, `--source-deck`, or `--pdf` when paths are named in `case.json`/`task.md`.)*
 
-Check `/app/work/inspect/inspection_report.json`:
-- `recommended_mode` (`migrate` vs `build`), `template` (`aspect_label`, `header_tone`, `master_branding_zones`, `insufficient_placeholders`, `font_compatibility`).
-- `source_deck` (`ratio_delta`, `adaptation_gaps`, preservation baselines) and/or `papers[]` (`status`, `encrypted`, `is_likely_scanned`, `figure_table_catalog`, `*_indexed_text.txt`).
+Check `/app/work/inspect/inspection_report.json`: `recommended_mode`, `template` (`aspect_label`, `header_tone`, `master_branding_zones`, `font_compatibility`), `source_deck` (`ratio_delta`, `adaptation_gaps`), and `papers[]` (`figure_table_catalog`, `*_indexed_text.txt`).
 
-### Step 2 — Extract PDF Figures (if Paper Provided) & Refine `/app/work/adaptation_plan.json`
-1. If a readable paper PDF exists, extract tagged figures/equations:
-   ```bash
-   python -B /skills/weekly-skill/scripts/extract_figures.py \
-     --auto-from-inspect /app/work/inspect/inspection_report.json \
-     --out-dir /app/work/assets --dpi 220
-   ```
-   *(For multi-panel figures or image equations, pass `--spec /app/work/assets_spec.json` with verified `bbox_norm` at `--dpi 260`.)*
-2. Edit the emitted `/app/work/adaptation_plan.json` (tolerant shorthand supported: plain string bullets/notes/evidence, `layout`/`points`/`notes` aliases, etc.; schema in `references/adaptation_plan.schema.json`):
-   - **`migrate` mode**: Keep baseline migration lossless; use `slide_overrides` (keyed by `source_slide_number`) only where needed to tighten dense text, switch archetype (`two_column`, `figure_right`, `figure_top`), attach paper `evidence`, or upgrade speaker notes.
-   - **`build` mode**: Replace all `TODO:` placeholders in `slides[]` with verified claim titles, crisp bullets/tables/figures/flows, non-redundant speaker notes, and exact paper `evidence` locators.
+### Step 2 — Extract PDF Figures (if Paper Provided) & Choose Execution Path
+If a readable paper PDF exists, extract tagged figures/equations:
+```bash
+python -B /skills/weekly-skill/scripts/extract_figures.py \
+  --auto-from-inspect /app/work/inspect/inspection_report.json \
+  --out-dir /app/work/assets --dpi 220
+```
+*(For multi-panel figures or image equations, pass `--spec /app/work/assets_spec.json` with verified `bbox_norm` at `--dpi 260`.)*
 
-### Step 3 — One-Command Compile, Render, 12-Point QA & Gold Standard
+#### Path A — Standard Declarative Migration / Build (Recommended Default)
+Refine `/app/work/adaptation_plan.json` (tolerant shorthand supported: plain string bullets/notes/evidence/kpis, `layout`/`points`/`notes`/`metrics` aliases; add optional `kpis` callout strips and `takeaway` banners styled automatically from the target template's `clrScheme`), then run 1 command:
 ```bash
 python -B /skills/weekly-skill/scripts/run_pipeline.py \
   --case-json /input/case.json \
@@ -61,34 +58,37 @@ python -B /skills/weekly-skill/scripts/run_pipeline.py \
   --out-dir /app/output \
   --pptx-name presentation.pptx
 ```
-*(Match `--pptx-name` to `case.json` if a specific filename is requested; pass `--min-slides`, `--max-slides`, `--duration-minutes`, and `--extra-result-fields /app/work/extra_fields.json` for any custom `output_contract` keys.)*
 
-This produces in `/app/output/`: `presentation.pptx`, `presentation.pdf`, `previews/slide_*.png`, `migration_map.json`, `evidence_map.json/.md`, `page_gold_standard.json/.md`, `speaker_notes.md`, `qa_report.json`, and `result.json`.
+#### Path B — Surgical OOXML Escape Hatch (`--audit-existing`)
+When a case requires bespoke direct `python-pptx`/OOXML surgery (e.g., complex SmartArt, custom multi-chart slides, unusual master XML), perform surgical edits directly on `/app/output/presentation.pptx`, then run our full 12-point conformance + PDF export parity QA + `migration_map` + `page_gold_standard` + Harbor `result.json` pipeline:
+```bash
+python -B /skills/weekly-skill/scripts/run_pipeline.py \
+  --audit-existing \
+  --pptx /app/output/presentation.pptx \
+  --template /input/<template.pptx> \
+  --source-pptx /input/<orig.pptx> \
+  --case-json /input/case.json \
+  --inspect-report /app/work/inspect/inspection_report.json \
+  --work-dir /app/work \
+  --out-dir /app/output
+```
+*(In both Path A and Path B, pass `--min-slides`, `--max-slides`, `--duration-minutes`, and `--extra-result-fields /app/work/extra_fields.json` for any custom `output_contract` keys.)*
 
-### Step 4 — Closed-Loop Fix & Final Contract Self-Check
-1. Inspect stdout and `/app/output/qa_report.json` (plus `/app/output/previews/slide_*.png` if image viewing is enabled):
+### Step 3 — Closed-Loop Visual Fix & Final Contract Self-Check
+1. Review stdout, `/app/output/qa_report.json`, and `/app/output/previews/slide_*.png`:
    - Fix every **hard blocker** (`hard_error_count > 0`): `logo_or_branding_occlusion`, `header_footer_collision`, `dropped_*`, `phantom_figure_or_table_citation`, `unverified_number_or_unit`, `image_aspect_distorted`, `leftover_placeholder_prompt`, `low_text_contrast`, `exported_pdf_image_missing`, `shape_out_of_bounds`.
-   - If stdout printed any `[CONTRACT_GAP]`, populate the missing custom keys in `/app/work/extra_fields.json` and re-run Step 3 with `--extra-result-fields /app/work/extra_fields.json`.
-2. Run final deliverable verification before finishing:
+   - Resolve any `[CONTRACT_GAP]` by passing custom keys via `--extra-result-fields`.
+2. Run standalone final verification before finishing:
    ```bash
    python -B /skills/weekly-skill/scripts/self_check.py \
      --output-dir /app/output --case-json /input/case.json
    ```
-   Confirm exit code `0`, zero `null` required keys in `/app/output/result.json`, and honest `status` (`"completed"` when `render_status == "ok"` and `hard_error_count == 0`; `"partial"` only for missing renderer or unresolvable hard blockers).
+   Confirm exit code `0`, zero `null` required fields in `/app/output/result.json`, and honest `status` (`"completed"` when `render_status == "ok"` and `hard_error_count == 0`).
 
 ---
 
-## Exception Fallbacks (Quick Reference)
-Full playbooks in `references/template_migration_playbook.md` and `references/exception_playbook.md`:
-- **Blank-only template** (`insufficient_placeholders: true`): Keep master/logos; engine places obstacle-free safe frames automatically.
-- **Dark header / dark canvas**: Engine auto-selects WCAG-safe light ink; template's own 7.5–9 pt footers are never penalized.
-- **Encrypted PDF / corrupted `.pptx`**: Do NOT guess content; report honest `status: "failed"` or `"partial"` with exact error in `uncertainty`.
-- **Scanned PDF** (`is_likely_scanned: true`): Use `--ocr-if-scanned --render-pages`; verify numbers against rendered pages and note OCR limits in `uncertainty`.
-- **LibreOffice unavailable**: Deliver full verified `.pptx` + gold standard + QA; `verify_and_render.py` honestly emits `status: "partial"`.
-
-## Supporting Resources
-- `references/adaptation_plan.schema.json` & `references/evidence_map.schema.json` — Strict JSON Schemas.
-- `references/template_migration_playbook.md` — `4:3<->16:9`, dark/light theme, CJK+Latin, exclusion zones, batch consistency.
-- `references/template_gold_standard_template.md` — Reusable page-level gold standard criteria & tolerances.
-- `references/exception_playbook.md` — Detailed edge-case recovery steps.
-- `examples/minimal_example.md`, `minimal_adaptation_plan.json`, `minimal_result_example.json` — Illustrative walkthroughs.
+## Exception Fallbacks & Supporting Resources
+- **Blank-only template** (`insufficient_placeholders: true`): Master/logos preserved; obstacle-free safe frames placed automatically.
+- **Dark header/canvas & 7.5–9 pt template footers**: Auto WCAG contrast; benign template footers/rules never downgrade `status`.
+- **Encrypted PDF / corrupted `.pptx` / missing LibreOffice**: Never fabricate data or previews; emit honest `failed`/`partial` + `uncertainty`.
+- **References**: `references/adaptation_plan.schema.json`, `references/evidence_map.schema.json`, `references/template_migration_playbook.md`, `references/template_gold_standard_template.md`, `references/exception_playbook.md`, `examples/`.

@@ -752,9 +752,21 @@ def count_words_mixed(text: str) -> int:
     return latin_words + int(round(cjk_chars * 0.65))
 
 
+PLACEHOLDER_TODO_RE = re.compile(r"(?:^|[^A-Za-z])(?:TODO|TBD|FIXME)(?:[^A-Za-z]|$)")
+
+
 def is_placeholder_junk(text: str) -> bool:
-    t = re.sub(r"\s+", " ", (text or "").strip()).lower()
-    return any(junk in t for junk in PLACEHOLDER_JUNK_STRINGS)
+    """Detect unfinished template prompt strings without false-triggering words like 'ectodomain'."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    t = re.sub(r"\s+", " ", raw).lower()
+    if any(junk in t for junk in PLACEHOLDER_JUNK_STRINGS):
+        return True
+    # Strict word-boundary check for explicit uppercase TODO/TBD/FIXME markers (never matches 'ectodomain')
+    if PLACEHOLDER_TODO_RE.search(raw):
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -882,25 +894,155 @@ def extract_citations(text: str) -> List[Dict[str, str]]:
 NUMERIC_UNIT_RE = re.compile(
     r"(?<![A-Za-z0-9_])([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
     r"(%|‰|°C|℃|Å|×|"
-    r"(?:TFLOPs|GFLOPs|FLOPs|mmol|µmol|min|bps|THz|GHz|MHz|kHz|meV|keV|MeV|GeV|"
-    r"kPa|MPa|GPa|bar|atm|rpm|ms|µs|us|ns|ps|fs|hr|Hz|mV|kV|mA|µA|uA|nA|"
-    r"mW|kW|MW|GW|mJ|kJ|MJ|eV|nm|µm|um|mm|cm|km|pm|mg|kg|µg|ug|mol|mM|µM|nM|"
-    r"Pa|dB|GB|MB|KB|TB|pp|s|h|V|A|W|J|m|g|M|K|x)(?![A-Za-z0-9_]))",
+    r"(?:(?:mA|mW|µA|μA|uA|kW|W)/cm[²2]|(?:meV|eV)/atom|"
+    r"(?:µg|μg|ug|mg|ng|g)/(?:mL|ml|L|dL|uL|µL|μL)|"
+    r"deg\s*C|percent|pct|fold|TFLOPs|GFLOPs|FLOPs|mmol|µmol|μmol|umol|"
+    r"min|bps|THz|GHz|MHz|kHz|meV|keV|MeV|GeV|kPa|MPa|GPa|bar|atm|rpm|"
+    r"ms|µs|μs|us|ns|ps|fs|hrs|hr|sec|Hz|mV|kV|mA|µA|μA|uA|nA|"
+    r"mW|kW|MW|GW|mJ|kJ|MJ|eV|nm|µm|μm|um|mm|cm|km|pm|mg|kg|µg|μg|ug|"
+    r"mol|mM|µM|μM|uM|nM|ppm|ppb|kDa|Mbp|kb|bp|Pa|dB|GB|MB|KB|TB|pp|"
+    r"s|h|V|A|W|J|m|g|M|K|x)(?![A-Za-z0-9_/]))",
     flags=re.UNICODE,
 )
 
+UNIT_EQUIVALENCE_MAP: Dict[str, str] = {
+    "%": "%",
+    "percent": "%",
+    "pct": "%",
+    "pp": "%",
+    "°c": "degC",
+    "℃": "degC",
+    "degc": "degC",
+    "deg c": "degC",
+    "x": "x",
+    "×": "x",
+    "fold": "x",
+    "µg/ml": "ug/mL",
+    "μg/ml": "ug/mL",
+    "ug/ml": "ug/mL",
+    "mg/ml": "mg/mL",
+    "ng/ml": "ng/mL",
+    "ma/cm²": "mA/cm2",
+    "ma/cm2": "mA/cm2",
+    "mw/cm²": "mW/cm2",
+    "mw/cm2": "mW/cm2",
+    "µa/cm²": "uA/cm2",
+    "μa/cm²": "uA/cm2",
+    "ua/cm2": "uA/cm2",
+    "µs": "us",
+    "μs": "us",
+    "us": "us",
+    "µm": "um",
+    "μm": "um",
+    "um": "um",
+    "µg": "ug",
+    "μg": "ug",
+    "ug": "ug",
+    "µa": "uA",
+    "μa": "uA",
+    "ua": "uA",
+    "µm_conc": "uM",
+    "µmol": "umol",
+    "μmol": "umol",
+    "umol": "umol",
+    "hr": "h",
+    "hrs": "h",
+    "h": "h",
+    "sec": "s",
+    "s": "s",
+}
+
+
+def canonicalize_unit(unit: str) -> str:
+    """Normalize equivalent scientific units (e.g. ug/mL == μg/mL, degC == °C, percent == %)."""
+    u = re.sub(r"\s+", " ", (unit or "").strip())
+    # Preserve case distinction between M (molar) vs m (meter) and mM vs mm, uM vs um
+    if u in ("M", "m", "mM", "mm", "nM", "nm"):
+        return u
+    if u in ("µM", "μM", "uM"):
+        return "uM"
+    if u in ("µm", "μm", "um"):
+        return "um"
+    low = u.lower()
+    if low in UNIT_EQUIVALENCE_MAP:
+        return UNIT_EQUIVALENCE_MAP[low]
+    return u
+
+
+def is_arithmetically_derived_claim(
+    value_str: str,
+    unit: str,
+    source_vals_by_canon_unit: Dict[str, List[float]],
+    all_source_vals: Sequence[float],
+) -> bool:
+    """Return True if value_str is an exact/rounded delta, ratio, or % change derived from source numbers."""
+    try:
+        v = abs(float(value_str))
+    except Exception:
+        return False
+    if v <= 1e-9:
+        return True
+    cu = canonicalize_unit(unit)
+    same_unit = source_vals_by_canon_unit.get(cu, [])
+    # Tolerance accounts for 1-decimal scientific rounding (e.g., 2.317 -> 2.3)
+    tol = max(0.06, v * 0.015)
+
+    # 1. Exact/rounded difference |a - b| within same canonical unit
+    for i in range(len(same_unit)):
+        a = same_unit[i]
+        for j in range(i + 1, len(same_unit)):
+            b = same_unit[j]
+            if abs(abs(a - b) - v) <= tol:
+                return True
+
+    # 2. Ratio a/b or b/a for fold / x multipliers
+    if cu == "x":
+        pool = list(all_source_vals)[:120]
+        for i in range(len(pool)):
+            a = abs(pool[i])
+            if a <= 1e-9:
+                continue
+            for j in range(len(pool)):
+                if i == j:
+                    continue
+                b = abs(pool[j])
+                if b <= 1e-9:
+                    continue
+                if abs((a / b) - v) <= max(0.06, v * 0.02):
+                    return True
+
+    # 3. Relative percentage change |(a - b) / b| * 100 for % claims
+    if cu == "%":
+        for vals in source_vals_by_canon_unit.values():
+            sub = vals[:60]
+            for i in range(len(sub)):
+                a = abs(sub[i])
+                if a <= 1e-9:
+                    continue
+                for j in range(len(sub)):
+                    if i == j:
+                        continue
+                    b = abs(sub[j])
+                    if b <= 1e-9:
+                        continue
+                    rel_pct = abs(a - b) / b * 100.0
+                    if abs(rel_pct - v) <= max(0.15, v * 0.015):
+                        return True
+    return False
+
 
 def extract_numeric_claims(text: str) -> List[Dict[str, str]]:
-    """Extract numeric values paired with physical/metric units."""
+    """Extract numeric values paired with physical/metric units and canonical unit key."""
     claims: List[Dict[str, str]] = []
     seen = set()
     for m in NUMERIC_UNIT_RE.finditer(text or ""):
         num_raw = m.group(1).replace(",", "")
         unit = m.group(2)
-        key = (num_raw, unit)
+        canon_u = canonicalize_unit(unit)
+        key = (num_raw, canon_u)
         if key not in seen:
             seen.add(key)
-            claims.append({"value": num_raw, "unit": unit, "raw": m.group(0).strip()})
+            claims.append({"value": num_raw, "unit": unit, "canon_unit": canon_u, "raw": m.group(0).strip()})
     return claims
 
 

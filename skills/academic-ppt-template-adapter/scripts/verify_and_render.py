@@ -37,6 +37,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from common_utils import (
     EMU_PER_IN,
     canonical_font_key,
+    canonicalize_unit,
     contrast_ratio,
     count_words_mixed,
     detect_cli_tools,
@@ -49,6 +50,7 @@ from common_utils import (
     extract_theme_from_master,
     get_run_fonts,
     import_pymupdf,
+    is_arithmetically_derived_claim,
     is_placeholder_junk,
     load_json,
     normalize_pdf_font_name,
@@ -443,6 +445,8 @@ def _load_paper_ground_truth(inspect_path: Optional[Path]) -> Dict[str, Any]:
         "catalog_bases": set(),
         "inline_bases": set(),
         "paper_numbers_by_unit": {},
+        "paper_vals_by_canon_unit": {},
+        "all_paper_vals": [],
         "paper_text": "",
     }
     if not inspect_path or not inspect_path.exists():
@@ -467,7 +471,14 @@ def _load_paper_ground_truth(inspect_path: Optional[Path]) -> Dict[str, Any]:
     for c in extract_citations(full_txt):
         gt["inline_bases"].add(c["base"])
     for nc in extract_numeric_claims(full_txt):
-        gt["paper_numbers_by_unit"].setdefault(nc["value"], set()).add(nc["unit"])
+        cu = nc.get("canon_unit") or canonicalize_unit(nc["unit"])
+        gt["paper_numbers_by_unit"].setdefault(nc["value"], set()).add(cu)
+        try:
+            fv = float(nc["value"])
+            gt["paper_vals_by_canon_unit"].setdefault(cu, []).append(fv)
+            gt["all_paper_vals"].append(fv)
+        except Exception:
+            pass
     return gt
 
 
@@ -484,8 +495,8 @@ def _is_benign_chrome_shape(ph_type: str, box: Optional[Tuple[float, float, floa
     # Narrow top running-header metadata strip (not main title)
     if t <= 0.35 and h <= 0.35 and len(raw_txt) <= 80:
         return True
-    # Thin decorative rule/accent bar
-    if min(w, h) <= 0.08:
+    # Thin decorative rule/accent bar (KPI top stripe, takeaway left stripe, hairline dividers)
+    if min(w, h) <= 0.09:
         return True
     return False
 
@@ -879,20 +890,30 @@ def audit_deck(
 
         slide_nums = extract_numeric_claims(full_slide_txt)
         for nc in slide_nums:
-            out_numbers_by_unit.setdefault(nc["value"], set()).add(nc["unit"])
+            cu = nc.get("canon_unit") or canonicalize_unit(nc["unit"])
+            abs_val = nc["value"].lstrip("+-")
+            out_numbers_by_unit.setdefault(nc["value"], set()).add(cu)
+            out_numbers_by_unit.setdefault(abs_val, set()).add(cu)
             if paper_gt["available"]:
                 nums_checked += 1
-                paper_units = paper_gt["paper_numbers_by_unit"].get(nc["value"])
-                if paper_units and nc["unit"] in paper_units:
+                paper_units = paper_gt["paper_numbers_by_unit"].get(nc["value"]) or paper_gt["paper_numbers_by_unit"].get(abs_val)
+                if paper_units and cu in paper_units:
                     nums_verified += 1
-                elif paper_units and nc["unit"] not in paper_units:
+                elif is_arithmetically_derived_claim(
+                    nc["value"],
+                    nc["unit"],
+                    paper_gt["paper_vals_by_canon_unit"],
+                    paper_gt["all_paper_vals"],
+                ):
+                    nums_verified += 1
+                elif paper_units and cu not in paper_units:
                     add_err(
                         s_idx,
                         "unverified_number_or_unit",
-                        f"Numeric claim '{nc['raw']}' has mismatched unit (paper uses {sorted(paper_units)} for {nc['value']}).",
+                        f"Numeric claim '{nc['raw']}' has mismatched unit '{cu}' (paper uses {sorted(paper_units)} for {nc['value']}).",
                     )
                 else:
-                    if re.search(rf"(?<![0-9.]){re.escape(nc['value'])}(?![0-9.])", paper_gt["paper_text"]):
+                    if re.search(rf"(?<![0-9.]){re.escape(abs_val)}(?![0-9.])", paper_gt["paper_text"]):
                         nums_verified += 1
                     else:
                         add_warn(s_idx, "unverified_number_or_unit", f"Numeric claim '{nc['raw']}' not verbatim in source paper text.")
@@ -973,9 +994,10 @@ def audit_deck(
         src_nums = source_info.get("numeric_claims_catalog", [])
         dropped_nums = []
         for sn in src_nums:
-            val, unit = sn["value"], sn["unit"]
+            val = sn["value"]
+            cu = sn.get("canon_unit") or canonicalize_unit(sn["unit"])
             nums_checked += 1
-            if unit in out_numbers_by_unit.get(val, set()):
+            if cu in out_numbers_by_unit.get(val, set()) or cu in out_numbers_by_unit.get(val.lstrip("+-"), set()):
                 nums_verified += 1
             else:
                 dropped_nums.append(sn["raw"])

@@ -1325,6 +1325,94 @@ def _place_method_flow(
     return {"placed": True, "step_count": n}
 
 
+def _place_kpi_callout_strip(
+    slide: Any,
+    kpis: Sequence[Dict[str, Any]],
+    box: Tuple[float, float, float, float],
+    policy: Dict[str, Any],
+) -> int:
+    """Render 2-4 template-themed KPI callout cards along the top of safe_content_box."""
+    from pptx.dml.color import RGBColor  # type: ignore
+    from pptx.enum.shapes import MSO_SHAPE  # type: ignore
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN  # type: ignore
+    from pptx.util import Inches, Pt  # type: ignore
+
+    items = [k for k in kpis if isinstance(k, dict) and (k.get("value") or k.get("label"))][:4]
+    if not items:
+        return 0
+    bx, by, bw, bh = box
+    n = len(items)
+    gap = 0.20
+    cw = (bw - gap * (n - 1)) / n
+    colors = policy["colors"]
+    accents = [colors["primary"], colors["accent1"], colors["accent2"], colors["accent3"]]
+
+    for idx, kpi in enumerate(items):
+        cx = bx + idx * (cw + gap)
+        accent = accents[idx % len(accents)]
+        card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx), Inches(by), Inches(cw), Inches(bh))
+        try:
+            card.adjustments[0] = 0.06
+        except Exception:
+            pass
+        card.fill.solid()
+        card.fill.fore_color.rgb = RGBColor(*colors["card_bg"])
+        card.line.color.rgb = RGBColor(*colors["card_border"])
+        card.line.width = Pt(1.0)
+
+        # Sleek 0.06 in top accent bar matching target template clrScheme
+        bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(cx + 0.06), Inches(by + 0.02), Inches(max(0.4, cw - 0.12)), Inches(0.06))
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = RGBColor(*accent)
+        bar.line.fill.background()
+
+        tf = card.text_frame
+        tf.clear()
+        tf.word_wrap = True
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        try:
+            tf.margin_left = int(0.14 * EMU_PER_IN)
+            tf.margin_right = int(0.12 * EMU_PER_IN)
+            tf.margin_top = int(0.12 * EMU_PER_IN)
+            tf.margin_bottom = int(0.06 * EMU_PER_IN)
+        except Exception:
+            pass
+
+        val_txt = str(kpi.get("value", "")).strip()
+        lbl_txt = str(kpi.get("label", "")).strip()
+        delta_txt = str(kpi.get("delta", "")).strip()
+
+        val_rgb = accent if contrast_ratio(accent, colors["card_bg"]) >= 3.5 else colors["body"]
+        val_pt = 21.0 if len(val_txt) <= 10 else (18.0 if len(val_txt) <= 16 else 15.5)
+
+        p0 = tf.paragraphs[0]
+        p0.alignment = PP_ALIGN.LEFT
+        p0.space_after = Pt(2.0)
+        r0 = p0.add_run()
+        r0.text = val_txt or lbl_txt
+        _style_run(r0, policy, size_pt=val_pt, rgb=val_rgb, bold=True, is_title=True)
+
+        if lbl_txt and val_txt:
+            p1 = tf.add_paragraph()
+            p1.alignment = PP_ALIGN.LEFT
+            p1.space_after = Pt(1.0)
+            r1 = p1.add_run()
+            r1.text = lbl_txt
+            _style_run(r1, policy, size_pt=11.0, rgb=colors["muted"], bold=False)
+
+        if delta_txt:
+            p2 = tf.add_paragraph()
+            p2.alignment = PP_ALIGN.LEFT
+            r2 = p2.add_run()
+            r2.text = delta_txt
+            d_rgb = colors["semantic_positive_green"] if delta_txt.startswith(("+", "↑")) else colors["accent_ink"]
+            if contrast_ratio(d_rgb, colors["card_bg"]) < 3.5:
+                d_rgb = colors["body"]
+            _style_run(r2, policy, size_pt=10.5, rgb=d_rgb, bold=True)
+
+    return n
+
+
 def _place_takeaway_strip(
     slide: Any,
     takeaway: str,
@@ -1333,32 +1421,49 @@ def _place_takeaway_strip(
 ) -> None:
     from pptx.dml.color import RGBColor  # type: ignore
     from pptx.enum.shapes import MSO_SHAPE  # type: ignore
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN  # type: ignore
     from pptx.util import Inches, Pt  # type: ignore
 
     bx, by, bw, bh = box
     colors = policy["colors"]
     strip = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(bx), Inches(by), Inches(bw), Inches(bh))
     try:
-        strip.adjustments[0] = 0.12
+        strip.adjustments[0] = 0.08
     except Exception:
         pass
     strip.fill.solid()
     strip.fill.fore_color.rgb = RGBColor(*colors["card_bg"])
-    strip.line.color.rgb = RGBColor(*colors["accent1"])
-    strip.line.width = Pt(1.2)
+    strip.line.color.rgb = RGBColor(*colors["card_border"])
+    strip.line.width = Pt(1.0)
+
+    # Crisp 0.07 in left accent stripe matching target template theme
+    stripe = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(bx + 0.02), Inches(by + 0.06), Inches(0.07), Inches(max(0.24, bh - 0.12)))
+    stripe.fill.solid()
+    stripe.fill.fore_color.rgb = RGBColor(*colors["accent1"])
+    stripe.line.fill.background()
+
+    tf = strip.text_frame
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
     _write_paragraphs_to_tf(
-        strip.text_frame,
+        tf,
         [{"text": takeaway, "bold": True, "no_bullet": True}],
-        bw,
+        bw - 0.24,
         bh,
         policy,
         preferred_pt=13.5,
         min_pt=11.0,
-        default_rgb=colors["body"],
+        default_rgb=choose_accessible_text_color(colors["card_bg"], preferred_dark=colors["body"], preferred_light=(255, 255, 255), min_ratio=4.5),
         bullet_prefix=False,
         line_spacing=1.12,
         space_after_pt=0.0,
     )
+    try:
+        tf.margin_left = int(0.20 * EMU_PER_IN)
+        tf.margin_right = int(0.14 * EMU_PER_IN)
+        for p in tf.paragraphs:
+            p.alignment = PP_ALIGN.LEFT
+    except Exception:
+        pass
 
 
 def _format_speaker_notes(notes_obj: Any) -> str:
@@ -1535,6 +1640,23 @@ def _norm_slide_dict(raw: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 norm_cols.append({"bullets": _norm_bullets_input(col)})
         d["columns"] = norm_cols
+    # KPI / Metrics callout shorthand normalization
+    raw_kpis = d.get("kpis") or d.get("metrics") or d.get("highlights")
+    if isinstance(raw_kpis, list) and raw_kpis:
+        norm_kpis = []
+        for item in raw_kpis:
+            if isinstance(item, str) and item.strip():
+                parts = [p.strip() for p in re.split(r"\s*[|｜]\s*", item.strip())]
+                norm_kpis.append({"value": parts[0], "label": parts[1] if len(parts) > 1 else "", "delta": parts[2] if len(parts) > 2 else ""})
+            elif isinstance(item, dict):
+                norm_kpis.append(
+                    {
+                        "value": str(item.get("value") or item.get("metric") or item.get("number") or ""),
+                        "label": str(item.get("label") or item.get("name") or item.get("title") or ""),
+                        "delta": str(item.get("delta") or item.get("change") or item.get("note") or ""),
+                    }
+                )
+        d["kpis"] = [k for k in norm_kpis if k["value"] or k["label"]]
     return d
 
 
@@ -1630,6 +1752,14 @@ def _render_one_slide(
         pad=0.10,
     )
     sl, st, sw, sh = safe_box
+
+    # Reserve optional top KPI callout strip (strictly inside obstacle-free safe box)
+    kpis_list = slide_spec.get("kpis") or []
+    if kpis_list and archetype not in ("title", "section") and sh >= 2.6:
+        kpi_h = 1.04
+        _place_kpi_callout_strip(slide, kpis_list, (sl, st, sw, kpi_h), policy)
+        st = round(st + kpi_h + 0.16, 3)
+        sh = round(max(1.4, sh - kpi_h - 0.16), 3)
 
     # Reserve optional bottom takeaway strip
     takeaway_txt = (slide_spec.get("takeaway") or "").strip()
@@ -1991,6 +2121,8 @@ def _merge_ir_with_plan(
                 spec["images"] = ov["figures"]
             if "flow_steps" in ov:
                 spec["flow_steps"] = ov["flow_steps"]
+            if "kpis" in ov:
+                spec["kpis"] = ov["kpis"]
             if "takeaway" in ov:
                 spec["takeaway"] = ov["takeaway"]
             if "speaker_notes" in ov:
@@ -2052,6 +2184,7 @@ def _plan_slide_to_spec(ps: Dict[str, Any]) -> Dict[str, Any]:
         "images": images,
         "charts": ps.get("charts", []),
         "flow_steps": ps.get("flow_steps"),
+        "kpis": ps.get("kpis"),
         "takeaway": ps.get("takeaway"),
         "speaker_notes": ps.get("speaker_notes"),
         "footer_text": ps.get("footer_text"),

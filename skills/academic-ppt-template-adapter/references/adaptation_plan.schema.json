@@ -52,9 +52,30 @@
           "table": { "$ref": "#/$defs/table" },
           "figures": { "type": "array", "items": { "$ref": "#/$defs/figure" } },
           "flow_steps": { "$ref": "#/$defs/flow_steps" },
+          "kpis": { "$ref": "#/$defs/kpis" },
           "takeaway": { "type": "string" },
           "footer_text": { "type": ["string", "null"] },
-          "speaker_notes": { "$ref": "#/$defs/speaker_notes" },
+          "kpis": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "type": "string" },
+              "label": { "type": "string" },
+              "delta": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "speaker_notes": { "$ref": "#/$defs/speaker_notes" },
           "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence_item" } }
         },
         "additionalProperties": false
@@ -186,6 +207,26 @@
         "additionalProperties": false
       }
     },
+    "kpis": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "type": "string" },
+              "label": { "type": "string" },
+              "delta": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
     "speaker_notes": {
       "oneOf": [
         { "type": "string" },
@@ -237,9 +278,30 @@
         "figure": { "$ref": "#/$defs/figure" },
         "figures": { "type": "array", "items": { "$ref": "#/$defs/figure" } },
         "flow_steps": { "$ref": "#/$defs/flow_steps" },
+        "kpis": { "$ref": "#/$defs/kpis" },
         "takeaway": { "type": "string" },
         "footer_text": { "type": ["string", "null"] },
-        "speaker_notes": { "$ref": "#/$defs/speaker_notes" },
+        "kpis": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["value"],
+            "properties": {
+              "value": { "type": "string" },
+              "label": { "type": "string" },
+              "delta": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "speaker_notes": { "$ref": "#/$defs/speaker_notes" },
         "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence_item" } }
       },
       "additionalProperties": false
