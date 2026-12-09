@@ -57,19 +57,31 @@ def _get_viewbox(root: ET.Element) -> Tuple[float, float, float, float]:
     return (0.0, 0.0, w, h)
 
 
+def _canonical_xml(elem: ET.Element) -> str:
+    """Return canonicalized XML string so attribute reordering never looks like a mutation."""
+    raw = ET.tostring(elem, encoding="unicode")
+    try:
+        return ET.canonicalize(raw, strip_text=True)
+    except Exception:
+        return re.sub(r"\s+", " ", raw).strip()
+
+
 def _collect_snapshot(root: ET.Element) -> Dict[str, Any]:
     ids: Dict[str, str] = {}
+    canonical_by_id: Dict[str, str] = {}
     words = 0
     for elem in root.iter():
         eid = elem.attrib.get("id")
         if eid:
             ids[eid] = _local(elem.tag)
+            canonical_by_id[eid] = _canonical_xml(elem)
         if _local(elem.tag) == "text":
             txt = "".join(elem.itertext()).strip()
             words += count_editorial_words(txt)
     vx, vy, vw, vh = _get_viewbox(root)
     return {
         "ids": ids,
+        "canonical_by_id": canonical_by_id,
         "word_count": words,
         "viewBox": f"{vx:g} {vy:g} {vw:g} {vh:g}",
         "width": vw,
@@ -391,6 +403,10 @@ def apply_surgical_edits(source_svg: Path, edit_plan: Dict[str, Any]) -> Dict[st
     orig_ids = set(before["ids"].keys())
     after_ids = set(after["ids"].keys())
     preserved_ids = sorted(orig_ids & after_ids)
+    untouched_ids = sorted(
+        eid for eid in preserved_ids
+        if before["canonical_by_id"].get(eid) == after["canonical_by_id"].get(eid)
+    )
     preservation_ratio = round(len(preserved_ids) / max(1, len(orig_ids)), 4)
 
     svg_str = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
@@ -402,6 +418,7 @@ def apply_surgical_edits(source_svg: Path, edit_plan: Dict[str, Any]) -> Dict[st
         "word_count_after": after["word_count"],
         "original_id_count": len(orig_ids),
         "preserved_id_count": len(preserved_ids),
+        "canonical_untouched_id_count": len(untouched_ids),
         "preservation_ratio": preservation_ratio,
         "modified_ids": sorted(set(modified_ids)),
         "added_ids": sorted(set(added_ids)),

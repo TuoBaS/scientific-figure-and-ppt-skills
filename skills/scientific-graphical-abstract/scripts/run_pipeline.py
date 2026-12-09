@@ -19,11 +19,20 @@ from ga_common import count_editorial_words, normalize_spec, read_json, write_js
 from render_and_audit import audit_graphical_abstract, write_gold_standard_files  # noqa: E402
 
 
+def _canonical_xml(elem: ET.Element) -> str:
+    raw = ET.tostring(elem, encoding="unicode")
+    try:
+        return ET.canonicalize(raw, strip_text=True)
+    except Exception:
+        return re.sub(r"\s+", " ", raw).strip()
+
+
 def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
-    """Extract element IDs, serialized text content, word count, title, and viewBox for structural diffing."""
+    """Extract element IDs, canonical XML, serialized text content, word count, title, and viewBox."""
     tree = ET.parse(str(svg_path))
     root = tree.getroot()
     ids: Dict[str, str] = {}
+    canonical_by_id: Dict[str, str] = {}
     id_texts: Dict[str, str] = {}
     prov_elements: List[Dict[str, Any]] = []
     title = ""
@@ -36,6 +45,7 @@ def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
         eid = elem.attrib.get("id", "")
         if eid:
             ids[eid] = tag
+            canonical_by_id[eid] = _canonical_xml(elem)
         if tag == "text":
             txt = re.sub(r"\s+", " ", "".join(elem.itertext())).strip()
             if txt:
@@ -60,6 +70,7 @@ def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
         "title": title,
         "viewBox": vb,
         "ids": ids,
+        "canonical_by_id": canonical_by_id,
         "id_texts": id_texts,
         "word_count": words,
         "elements": prov_elements,
@@ -79,6 +90,10 @@ def compute_structural_svg_diff(starting_svg: Path, final_svg: Path) -> Tuple[Di
     modified = sorted(
         eid for eid in preserved
         if eid in before["id_texts"] and eid in after["id_texts"] and before["id_texts"][eid] != after["id_texts"][eid]
+    )
+    untouched = sorted(
+        eid for eid in preserved
+        if before["canonical_by_id"].get(eid) == after["canonical_by_id"].get(eid)
     )
     ratio = round(len(preserved) / max(1, len(orig_ids)), 4)
 
@@ -108,6 +123,7 @@ def compute_structural_svg_diff(starting_svg: Path, final_svg: Path) -> Tuple[Di
         "word_count_after": after["word_count"],
         "original_id_count": len(orig_ids),
         "preserved_id_count": len(preserved),
+        "canonical_untouched_id_count": len(untouched),
         "preservation_ratio": ratio,
         "modified_ids": modified,
         "added_ids": added,
@@ -350,12 +366,23 @@ def main() -> int:
         case_data = read_json(Path(args.case_json))
 
     extra_fields: Dict[str, Any] = {}
+    auto_extra_path = work_dir / "extra_contract_fields.json"
+    if auto_extra_path.is_file():
+        try:
+            loaded_auto = read_json(auto_extra_path)
+            if isinstance(loaded_auto, dict):
+                extra_fields.update(loaded_auto)
+        except Exception as exc:
+            print(f"[WARN] Could not load {auto_extra_path}: {exc}")
     if args.extra_result_fields:
         ef_arg = args.extra_result_fields.strip()
+        cli_extra = None
         if ef_arg.startswith("{"):
-            extra_fields = json.loads(ef_arg)
+            cli_extra = json.loads(ef_arg)
         elif Path(ef_arg).exists():
-            extra_fields = read_json(Path(ef_arg))
+            cli_extra = read_json(Path(ef_arg))
+        if isinstance(cli_extra, dict):
+            extra_fields.update(cli_extra)
 
     requested_mode = "audit-existing" if (args.audit_existing or args.mode == "audit-existing" or (args.svg and not args.spec)) else args.mode
 
@@ -472,7 +499,14 @@ def main() -> int:
         spec_for_audit = None
     else:
         mode = "create"
-        build_res = build_graphical_abstract(spec_raw)
+        search_dirs: List[Path] = []
+        if args.source_dir:
+            search_dirs.append(Path(args.source_dir))
+        if args.spec:
+            search_dirs.append(Path(args.spec).parent)
+        if args.case_json:
+            search_dirs.append(Path(args.case_json).parent)
+        build_res = build_graphical_abstract(spec_raw, search_dirs=search_dirs)
         write_text_lf(out_svg, build_res["svg"])
         write_json(manifest_path, build_res["manifest"])
         provenance_map = build_res["provenance_map"]
@@ -489,6 +523,10 @@ def main() -> int:
         manifest_for_audit = manifest_path
         spec_for_audit = Path(args.spec)
 
+    explicit_preset_flag = bool(
+        (args.preset and str(args.preset).lower() != "custom")
+        or (spec_raw.get("journal_preset") and str(spec_raw.get("journal_preset")).lower() != "custom")
+    )
     audit = audit_graphical_abstract(
         svg_path=out_svg,
         out_pdf=out_pdf,
@@ -501,6 +539,8 @@ def main() -> int:
         source_corpus_path=Path(args.source_corpus) if args.source_corpus else None,
         source_dir=Path(args.source_dir) if args.source_dir else None,
         disable_renderers=args.disable_renderers,
+        audit_mode=mode,
+        explicit_preset_requested=explicit_preset_flag,
     )
     write_json(audit_path, audit)
     write_gold_standard_files(audit, provenance_map, svg_diff, gold_json_path, gold_md_path)

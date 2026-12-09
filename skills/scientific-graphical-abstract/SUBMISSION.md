@@ -23,15 +23,15 @@ Graphical Abstract（图形摘要）是论文投稿、期刊目录（TOC）、�
 本作品采用 **纯 Python 标准库核心 + 五级渐进式渲染 + 双轨交付 + 校准硬门禁** 的轻量化架构（17 个 UTF-8 文本文件，零 NumPy/matplotlib ABI 脆弱依赖），专为 Harbor 与真实科研投稿流程设计：
 
 1. **三步低摩擦 Harbor 闭环（适配 64 请求 / 900 秒预算）**
-   - **Step 1（`inspect_case.py --emit-skeleton`）**：直接读取真实输入文件（PDF、CSV/TSV 原始表、已有 `.svg` 图层与字体、`/input/case.json` 契约），自动识别新建或源保留修改模式、探测期刊尺寸与宿主渲染器/中文字体，并输出严格绑定源数据的 `draft_ga_spec.json` 骨架。
+   - **Step 1（`inspect_case.py --emit-skeleton`）**：直接读取真实输入文件（最高 100 页全量索引 PDF 并落盘 `<stem>_indexed_text.txt`、CSV/TSV 原始表、已有 `.svg` 图层与字体、`/input/case.json` 契约），自动识别新建或源保留修改模式、探测期刊尺寸与宿主渲染器/中文字体，并输出干净无占位符污染的 `draft_ga_spec.json` 骨架。
    - **Step 2（双轨创作 — Path A 结构化引擎 + Path B 定制逃生舱）**：
-     - **Path A1（结构化新建 `build_ga_svg.py` + `motif_library.py`）**：宽容解析常见 LLM JSON 简写；内置 9 套主流期刊预设（`elsevier_wide/tall`、`acs_toc`、`nature_banner/wide`、`cell_square`、`rsc_toc`、`wiley_toc`、`grant_overview` + `custom`）、5 套色觉安全且灰度可区分配色、19 类跨学科矢量科学图元（含细胞膜受体通道、激活 `->` / 抑制 `-|` T 形通路、催化表面与氧空位、电极、微流控与神经网络等）及 5 类 100% 绑定源数据的迷你图，输出九大语义 `<g>` 图层与全部活字 `<text>`。
-     - **Path A2（源保留手术式编辑 `edit_ga_svg.py`）**：原位解析既有 `.svg` 并保留全部未触及图层与 ID，支持 `replace_text`、`trim_text`、`remove_elements`、`recolor_palette`、`resize_canvas/adapt_journal`、`translate_layer`、`inject_badge/scale_bar/legend` 等声明式原子操作，自动记录 `change_records.json` 与 `svg_diff.json`（含图层保留率 `preservation_ratio`）。
-     - **Path B（定制 SVG 审校导出逃生舱 `run_pipeline.py --mode audit-existing`）**：当案例需要复杂多器官生物机制或高度定制矢量插画时，Agent 可直接手绘或定制修改 SVG，再一键接入全套五级 PDF/PNG 导出、TOC 缩略图与灰度打印仿真、可选 `--starting-svg` 结构化差异比对、QA 审校、金标准报告与零 `null` `result.json` 装配，兼顾“高稳定性”与“无限表达自由度”。
-   - **Step 3（五级渲染 + TOC/灰度双仿真 + 校准 QA `render_and_audit.py`）**：
+     - **Path A1（结构化新建 `build_ga_svg.py` + `motif_library.py`）**：宽容解析常见 LLM JSON 简写；内置 9 套主流期刊预设、5 套色觉安全且灰度可区分配色、19 类跨学科矢量科学图元及 5 类迷你图（支持直接绑定源 CSV/TSV 文件自动聚合 `mean_sd`/`mean_sem` 并记录行级溯源），输出九大语义 `<g>` 图层与全部活字 `<text>`。
+     - **Path A2（源保留手术式编辑 `edit_ga_svg.py`）**：原位解析既有 `.svg` 并基于 Canonical XML 比对保留全部未触及图层与 ID，支持 `replace_text`、`trim_text`、`remove_elements`、`recolor_palette`、`resize_canvas/adapt_journal`、`translate_layer`、`inject_badge/scale_bar/legend` 等声明式原子操作，自动记录 `change_records.json` 与 `svg_diff.json`。
+     - **Path B（定制 SVG 审校导出逃生舱 `run_pipeline.py --mode audit-existing`）**：当案例需要复杂多器官生物机制或高度定制矢量插画时，Agent 可直接手绘或定制修改 SVG，再一键接入全套五级 PDF/PNG 导出、TOC 缩略图与灰度打印仿真、可选 `--starting-svg` Canonical XML 差异比对、自动合并 `/app/work/extra_contract_fields.json`、QA 审校、金标准报告与零 `null` `result.json` 装配。
+   - **Step 3（五级渲染 + TOC/灰度双仿真 + 零误杀校准 QA `render_and_audit.py`）**：
      - **五级渲染链**：`rsvg-convert` → `inkscape` → `cairosvg` → Headless Chromium/Chrome/Edge → `pymupdf` → 诚实 `renderer_unavailable` 降级（绝不伪造导出的二进制文件）。
      - **TOC 缩略图 & 灰度打印双仿真**：同步输出 300 DPI PNG、矢量 PDF、按目标期刊 TOC 实际网页宽度缩放的 `*_toc_thumb.png` 与 `*_grayscale.png`。
-     - **防误杀校准 QA**：支持多级 `<g transform="translate/scale/matrix">` 坐标链与多行 `<tspan>` 精确测量；支持科学等价单位归一化（`ug/mL`=`μg/mL`、`degC`=`°C`、`fold`=`x` 等）与合法派生倍率/百分比差值校验，同时严格拦截真伪造数字与跨量纲单位错误（如 `94.5 mV` 误写自 `94.5%`）；使用严格词边界 `\b(TODO|TBD|FIXME)\b` 避免误杀 `ectodomain` 等生物学术语；仅在真实硬缺陷时触发 `status="partial"`，确保零 `null` `output_contract` 字段交付。
+     - **零误杀校准 QA**：支持多级 `<g transform="translate/scale/matrix">` 坐标链、多行 `<tspan>` 测量、旋转文字豁免以及 `<rect>/<circle>/<ellipse>/<polygon>` 形状背景对比度识别；硬门禁精准聚焦真正致命缺陷（SVG 损坏、无活字、未替换占位符 `UNREPLACED_PLACEHOLDER`、物理量纲冲突 `PHYSICAL_UNIT_MISMATCH`、显式预设超 30% 画幅违约、极端 350+ 词正文墙、<=3.5 px 极小字号、破坏性编辑、渲染缺失），而派生均值/计数、风格/对比度提示与适度密集生物图注均作为高价值建议告警，彻底杜绝自毁型 `status="partial"`。
 
 ### 基础 Agent vs 加载本 Skill 能力对照
 

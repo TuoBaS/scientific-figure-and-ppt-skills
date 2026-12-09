@@ -169,6 +169,11 @@
               "row_labels": {"type": "array", "items": {"type": "string"}},
               "col_labels": {"type": "array", "items": {"type": "string"}},
               "significance": {"type": "string"},
+              "data_file": {"type": "string", "description": "Optional CSV/TSV path for direct replicate auto-aggregation."},
+              "x_col": {"type": "string"},
+              "y_col": {"type": "string"},
+              "group_col": {"type": "string"},
+              "aggregate": {"type": "string", "enum": ["mean_sd", "mean_sem", "none"], "default": "mean_sd"},
               "provenance": {"type": "string"}
             }
           },

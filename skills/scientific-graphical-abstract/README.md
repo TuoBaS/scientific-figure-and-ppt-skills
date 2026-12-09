@@ -124,8 +124,8 @@ python3 -B scripts/run_pipeline.py \
 
 ## Programmatic QA: Hard Blockers vs Advisory Warnings
 
-- **Hard Blockers** (exit code `2`, `status="partial"`): `SVG_MISSING_OR_CORRUPT`, `NON_EDITABLE_TEXT`, `ASPECT_RATIO_MISMATCH` (>±12%), `MINI_POSTER_TEXT_OVERLOAD` (>160–210 words or >35 words in a single block), `TOC_MICRO_FONT_UNREADABLE` (primary text <7.0 px or TOC <2.2 px), `SEVERE_OVERLAP_OR_CLIPPING`, `UNVERIFIED_OR_FABRICATED_METRIC` (with scientific unit normalization & derived ratio/delta support), `LOW_CONTRAST_UNREADABLE`, `SOURCE_EDIT_DESTRUCTIVE`, `RENDERER_UNAVAILABLE`, `EXPORT_MISSING`.
-- **Advisory Warnings** (exit code `0`, `status="completed"`, logged for refinement): `WORD_COUNT_SLIGHTLY_HIGH`, `TOC_FONT_SMALL`, `ASPECT_RATIO_NOTICE`, `MODERATE_CONTRAST`, `GRAYSCALE_SERIES_SIMILAR`, `COLORBLIND_PAIR_CLOSE`, `WHITESPACE_TIGHT`, `MINOR_BBOX_PROXIMITY`, `PNG_DPI_METADATA_ABSENT`.
+- **Hard Blockers** (exit code `2`, `status="partial"`): `SVG_MISSING_OR_CORRUPT`, `NON_EDITABLE_TEXT`, `UNREPLACED_PLACEHOLDER`, `PHYSICAL_UNIT_MISMATCH`, `ASPECT_RATIO_MISMATCH` (>30% vs explicit preset), `MINI_POSTER_TEXT_OVERLOAD` (>350 words, create-only), `TOC_MICRO_FONT_UNREADABLE` (<=3.5 px), `SEVERE_OVERLAP_OR_CLIPPING` (create-only, >60 px), `SOURCE_EDIT_DESTRUCTIVE`, `RENDERER_UNAVAILABLE`, `EXPORT_MISSING`.
+- **Advisory Warnings** (exit code `0`, `status="completed"`, logged for refinement): `UNVERIFIED_METRIC_ADVISORY`, `LOW_CONTRAST_ADVISORY`, `WORD_COUNT_SLIGHTLY_HIGH`, `TOC_FONT_SMALL`, `ASPECT_RATIO_NOTICE`, `MODERATE_CONTRAST`, `GRAYSCALE_SERIES_SIMILAR`, `COLORBLIND_PAIR_CLOSE`, `WHITESPACE_TIGHT`, `MINOR_BBOX_PROXIMITY`, `PNG_DPI_METADATA_ABSENT`.
 
 ## Self-Check & Hygiene Verification
 

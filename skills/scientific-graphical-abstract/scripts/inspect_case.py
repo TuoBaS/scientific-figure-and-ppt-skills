@@ -22,7 +22,9 @@ from ga_common import (  # noqa: E402
     load_journal_specs,
     read_json,
     resolve_journal_spec,
+    slugify,
     write_json,
+    write_text_lf,
 )
 
 
@@ -98,8 +100,8 @@ def detect_available_renderers() -> Dict[str, Any]:
     }
 
 
-def extract_pdf_text(pdf_path: Path, max_pages: int = 20) -> Dict[str, Any]:
-    """Extract text from PDF with graceful fallback and honest error reporting."""
+def extract_pdf_text(pdf_path: Path, max_pages: int = 100) -> Dict[str, Any]:
+    """Extract text from up to 100 PDF pages with graceful fallback and honest error reporting."""
     info: Dict[str, Any] = {
         "file": pdf_path.name,
         "path": str(pdf_path),
@@ -128,7 +130,7 @@ def extract_pdf_text(pdf_path: Path, max_pages: int = 20) -> Dict[str, Any]:
             info["page_count"] = len(doc)
             pages = []
             for i in range(min(len(doc), max_pages)):
-                pages.append(f"--- Page {i + 1} ---\n" + doc[i].get_text("text"))
+                pages.append(f"=== Page {i + 1} / {len(doc)} ===\n" + doc[i].get_text("text"))
             doc.close()
             text = "\n".join(pages).strip()
             info["method"] = mod_name
@@ -154,7 +156,7 @@ def extract_pdf_text(pdf_path: Path, max_pages: int = 20) -> Dict[str, Any]:
         info["page_count"] = len(reader.pages)
         pages = []
         for i, page in enumerate(reader.pages[:max_pages]):
-            pages.append(f"--- Page {i + 1} ---\n" + (page.extract_text() or ""))
+            pages.append(f"=== Page {i + 1} / {len(reader.pages)} ===\n" + (page.extract_text() or ""))
         text = "\n".join(pages).strip()
         info["method"] = "pypdf"
         info["full_text"] = text
@@ -456,19 +458,11 @@ def build_draft_skeleton(summary: Dict[str, Any]) -> Dict[str, Any]:
             "edit_plan": {
                 "source_svg": src_svg,
                 "target_preset": preset,
-                "operations": [
-                    {
-                        "op": "replace_text",
-                        "target_id": svgs[0]["text_elements"][0]["id"] if svgs[0].get("text_elements") else "",
-                        "old_text": svgs[0]["text_elements"][0]["text"] if svgs[0].get("text_elements") else "",
-                        "new_text": "[REPLACE_WITH_VERIFIED_TEXT]",
-                        "reason": "Refine label per source material and task requirements",
-                        "provenance": "case_source",
-                    }
-                ],
+                "operations": [],
             },
+            "available_layer_ids": [ly["id"] for ly in svgs[0].get("layers", [])[:30]],
             "sources": [{"id": "S0", "file": svgs[0]["file"], "location": "source_svg", "claim": "Existing editable vector source", "verified": True}],
-            "uncertainty": ["Review and replace draft edit_plan operations with exact requested surgical edits."],
+            "uncertainty": ["Add targeted surgical operations to edit_plan.operations based on task requirements."],
         }
 
     lang = "zh" if summary.get("contains_cjk") else "en"
@@ -525,7 +519,12 @@ def build_draft_skeleton(summary: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def inspect_case(input_dir: Path, case_json_path: Optional[Path], task_md_path: Optional[Path]) -> Dict[str, Any]:
+def inspect_case(
+    input_dir: Path,
+    case_json_path: Optional[Path],
+    task_md_path: Optional[Path],
+    work_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     case_path = case_json_path or (input_dir / "case.json")
     task_path = task_md_path or (input_dir / "task.md")
 
@@ -561,8 +560,15 @@ def inspect_case(input_dir: Path, case_json_path: Optional[Path], task_md_path: 
             if p.resolve() == case_path.resolve() or p.resolve() == task_path.resolve():
                 continue
             if ext == ".pdf":
-                pdf_info = extract_pdf_text(p)
-                pdf_files.append({k: v for k, v in pdf_info.items() if k != "full_text"})
+                pdf_info = extract_pdf_text(p, max_pages=100)
+                indexed_path = None
+                if work_dir and pdf_info.get("full_text"):
+                    indexed_path = work_dir / f"{slugify(p.stem, 'pdf')}_indexed_text.txt"
+                    write_text_lf(indexed_path, pdf_info["full_text"] + "\n")
+                rec = {k: v for k, v in pdf_info.items() if k != "full_text"}
+                if indexed_path:
+                    rec["indexed_text_file"] = str(indexed_path)
+                pdf_files.append(rec)
                 if pdf_info.get("full_text"):
                     all_extracted_text.append(pdf_info["full_text"])
                 warnings.extend([f"{p.name}: {w}" for w in pdf_info.get("warnings", [])])
@@ -595,8 +601,15 @@ def inspect_case(input_dir: Path, case_json_path: Optional[Path], task_md_path: 
                 if cand.suffix.lower() == ".svg":
                     svg_files.append(inspect_svg_file(cand))
                 elif cand.suffix.lower() == ".pdf":
-                    pi = extract_pdf_text(cand)
-                    pdf_files.append({kk: vv for kk, vv in pi.items() if kk != "full_text"})
+                    pi = extract_pdf_text(cand, max_pages=100)
+                    indexed_path = None
+                    if work_dir and pi.get("full_text"):
+                        indexed_path = work_dir / f"{slugify(cand.stem, 'pdf')}_indexed_text.txt"
+                        write_text_lf(indexed_path, pi["full_text"] + "\n")
+                    rec = {kk: vv for kk, vv in pi.items() if kk != "full_text"}
+                    if indexed_path:
+                        rec["indexed_text_file"] = str(indexed_path)
+                    pdf_files.append(rec)
                     if pi.get("full_text"):
                         all_extracted_text.append(pi["full_text"])
                 elif cand.suffix.lower() in (".csv", ".tsv"):
@@ -667,12 +680,15 @@ def main() -> int:
     parser.add_argument("--emit-skeleton", default=None, help="Optional path to emit a source-grounded draft_ga_spec.json.")
     args = parser.parse_args()
 
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     summary = inspect_case(
         Path(args.input_dir),
         Path(args.case_json) if args.case_json else None,
         Path(args.task_md) if args.task_md else None,
+        work_dir=out_path.parent,
     )
-    write_json(Path(args.out), summary)
+    write_json(out_path, summary)
     if args.emit_skeleton:
         skeleton = build_draft_skeleton(summary)
         write_json(Path(args.emit_skeleton), skeleton)

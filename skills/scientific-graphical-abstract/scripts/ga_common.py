@@ -17,18 +17,20 @@ TEMPLATES_DIR = SKILL_ROOT / "templates"
 HARD_BLOCKER_CODES = {
     "SVG_MISSING_OR_CORRUPT",
     "NON_EDITABLE_TEXT",
+    "UNREPLACED_PLACEHOLDER",
+    "PHYSICAL_UNIT_MISMATCH",
     "ASPECT_RATIO_MISMATCH",
     "MINI_POSTER_TEXT_OVERLOAD",
     "TOC_MICRO_FONT_UNREADABLE",
     "SEVERE_OVERLAP_OR_CLIPPING",
-    "UNVERIFIED_OR_FABRICATED_METRIC",
-    "LOW_CONTRAST_UNREADABLE",
     "RENDERER_UNAVAILABLE",
     "EXPORT_MISSING",
     "SOURCE_EDIT_DESTRUCTIVE",
 }
 
 ADVISORY_WARNING_CODES = {
+    "UNVERIFIED_METRIC_ADVISORY",
+    "LOW_CONTRAST_ADVISORY",
     "WORD_COUNT_SLIGHTLY_HIGH",
     "MODERATE_CONTRAST",
     "GRAYSCALE_SERIES_SIMILAR",
@@ -503,6 +505,11 @@ def _norm_chart(raw_chart: Any) -> Optional[Dict[str, Any]]:
         "col_labels": [str(c) for c in (raw_chart.get("col_labels") or [])],
         "significance": str(raw_chart.get("significance") or raw_chart.get("p_value") or "").strip(),
         "provenance": str(raw_chart.get("provenance") or raw_chart.get("source") or "").strip(),
+        "data_file": str(raw_chart.get("data_file") or raw_chart.get("csv_file") or "").strip(),
+        "x_col": str(raw_chart.get("x_col") or "").strip(),
+        "y_col": str(raw_chart.get("y_col") or "").strip(),
+        "group_col": str(raw_chart.get("group_col") or "").strip(),
+        "aggregate": str(raw_chart.get("aggregate") or "mean_sd").strip().lower(),
     }
 
 

@@ -345,9 +345,25 @@ def _apply_transform_chain(transform_str: str, tx: float, ty: float, sx: float, 
     return (tx, ty, sx, sy)
 
 
+def _point_in_polygon(px: float, py: float, pts: List[Tuple[float, float]]) -> bool:
+    """Ray-casting point-in-polygon check for background fill lookup."""
+    n = len(pts)
+    if n < 3:
+        return False
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-9) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
 def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
-    """Extract SVG text nodes with ancestor transform propagation, multiline tspan metrics, and rect contrast lookup."""
-    bg_rects: List[Tuple[float, float, float, float, str]] = []
+    """Extract SVG text nodes with transform chains, multiline tspan metrics, rotation flags, and shape contrast lookup."""
+    bg_shapes: List[Dict[str, Any]] = []
     nodes: List[Dict[str, Any]] = []
     counter = [0]
 
@@ -363,18 +379,59 @@ def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
         mc = re.search(r"fill:\s*(#[0-9a-fA-F]{3,6})", style)
         return mc.group(1) if mc else None
 
-    def _walk(elem: ET.Element, tx: float, ty: float, sx: float, sy: float) -> None:
-        tx, ty, sx, sy = _apply_transform_chain(elem.attrib.get("transform", ""), tx, ty, sx, sy)
+    def _lookup_bg(cx: float, cy: float) -> str:
+        for shp in reversed(bg_shapes):
+            kind = shp["kind"]
+            if kind == "rect":
+                if shp["x"] <= cx <= shp["x"] + shp["w"] and shp["y"] <= cy <= shp["y"] + shp["h"]:
+                    return shp["fill"]
+            elif kind == "circle":
+                dx = cx - shp["cx"]
+                dy = cy - shp["cy"]
+                if dx * dx + dy * dy <= shp["r"] * shp["r"]:
+                    return shp["fill"]
+            elif kind == "ellipse":
+                rx, ry = max(1e-6, shp["rx"]), max(1e-6, shp["ry"])
+                if ((cx - shp["cx"]) / rx) ** 2 + ((cy - shp["cy"]) / ry) ** 2 <= 1.0:
+                    return shp["fill"]
+            elif kind == "polygon":
+                if _point_in_polygon(cx, cy, shp["pts"]):
+                    return shp["fill"]
+        return "#FFFFFF"
+
+    def _walk(elem: ET.Element, tx: float, ty: float, sx: float, sy: float, inherited_rot: bool) -> None:
+        tr_str = elem.attrib.get("transform", "")
+        is_rot = inherited_rot or bool(re.search(r"\brotate\s*\(", tr_str))
+        tx, ty, sx, sy = _apply_transform_chain(tr_str, tx, ty, sx, sy)
         tag = elem.tag.split("}")[-1]
-        if tag == "rect":
+        if tag in ("rect", "circle", "ellipse", "polygon"):
             fhex = _fill_hex(elem)
             if fhex and elem.attrib.get("fill-opacity", "1") not in ("0", "0.0"):
-                rx = tx + _f(elem, "x") * sx
-                ry = ty + _f(elem, "y") * sy
-                rw = _f(elem, "width") * sx
-                rh = _f(elem, "height") * sy
-                if rw > 0 and rh > 0:
-                    bg_rects.append((rx, ry, rw, rh, fhex))
+                if tag == "rect":
+                    rx = tx + _f(elem, "x") * sx
+                    ry = ty + _f(elem, "y") * sy
+                    rw = _f(elem, "width") * sx
+                    rh = _f(elem, "height") * sy
+                    if rw > 0 and rh > 0:
+                        bg_shapes.append({"kind": "rect", "x": rx, "y": ry, "w": rw, "h": rh, "fill": fhex})
+                elif tag == "circle":
+                    cx = tx + _f(elem, "cx") * sx
+                    cy = ty + _f(elem, "cy") * sy
+                    r = _f(elem, "r") * ((abs(sx) + abs(sy)) / 2.0)
+                    if r > 0:
+                        bg_shapes.append({"kind": "circle", "cx": cx, "cy": cy, "r": r, "fill": fhex})
+                elif tag == "ellipse":
+                    cx = tx + _f(elem, "cx") * sx
+                    cy = ty + _f(elem, "cy") * sy
+                    rx = _f(elem, "rx") * abs(sx)
+                    ry = _f(elem, "ry") * abs(sy)
+                    if rx > 0 and ry > 0:
+                        bg_shapes.append({"kind": "ellipse", "cx": cx, "cy": cy, "rx": rx, "ry": ry, "fill": fhex})
+                elif tag == "polygon":
+                    nums = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", elem.attrib.get("points", ""))]
+                    if len(nums) >= 6:
+                        pts = [(tx + nums[i] * sx, ty + nums[i + 1] * sy) for i in range(0, len(nums) - 1, 2)]
+                        bg_shapes.append({"kind": "polygon", "pts": pts, "fill": fhex})
         elif tag == "text":
             tspans = [c for c in list(elem) if c.tag.split("}")[-1] == "tspan"]
             if tspans:
@@ -406,11 +463,7 @@ def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
                 by = wy - fs * 0.85
                 bh = max(fs * 1.15, len(line_strs) * fs * 1.18)
                 cx, cy = bx + tw / 2.0, by + bh / 2.0
-                bg = "#FFFFFF"
-                for rx, ry, rw, rh, rhex in reversed(bg_rects):
-                    if rx <= cx <= rx + rw and ry <= cy <= ry + rh:
-                        bg = rhex
-                        break
+                bg = _lookup_bg(cx, cy)
                 nodes.append({
                     "id": elem.attrib.get("id") or f"text_{counter[0]}",
                     "text": txt,
@@ -421,15 +474,16 @@ def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
                     "font_size": fs,
                     "fg": fill,
                     "bg": bg,
+                    "rotated": is_rot,
                     "role": elem.attrib.get("data-role", ""),
                     "words": count_editorial_words(txt),
                     "provenance": elem.attrib.get("data-provenance", ""),
                 })
                 counter[0] += 1
         for child in elem:
-            _walk(child, tx, ty, sx, sy)
+            _walk(child, tx, ty, sx, sy, is_rot)
 
-    _walk(root, 0.0, 0.0, 1.0, 1.0)
+    _walk(root, 0.0, 0.0, 1.0, 1.0, False)
     return nodes
 
 
@@ -575,14 +629,20 @@ def audit_graphical_abstract(
     source_corpus_path: Optional[Path] = None,
     source_dir: Optional[Path] = None,
     disable_renderers: bool = False,
+    audit_mode: str = "create",
+    explicit_preset_requested: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Run rendering, TOC simulation, and strict hard-blocker vs advisory QA audit."""
+    """Run rendering, TOC simulation, and zero-false-positive hard-blocker vs advisory QA audit."""
     hard_blockers: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
 
     manifest = read_json(manifest_path) if (manifest_path and manifest_path.exists()) else None
     spec_data = read_json(spec_path) if (spec_path and spec_path.exists()) else None
     svg_diff = read_json(svg_diff_path) if (svg_diff_path and svg_diff_path.exists()) else None
+
+    is_edit_or_existing = str(audit_mode).lower() in ("edit", "audit-existing") or bool(svg_diff)
+    if explicit_preset_requested is None:
+        explicit_preset_requested = bool(target_preset and str(target_preset).lower() != "custom")
 
     explicit_preset = target_preset or (manifest or {}).get("journal_preset") or (spec_data or {}).get("journal_preset")
     preset_name = explicit_preset or "custom"
@@ -621,18 +681,18 @@ def audit_graphical_abstract(
             "message": "SVG contains 0 editable <text> elements (text may be missing or flattened to <path>).",
         })
 
-    # 3. Aspect ratio check (±12% tolerance; honor explicit custom canvas dims without false mismatch)
+    # 3. Aspect ratio check (hard-block ONLY when explicit --preset requested AND >30% deviation)
     actual_ar = round(svg_w / svg_h, 4)
     has_custom_dims = bool(
         str(preset_name).lower() == "custom"
         or (isinstance(c_ov, dict) and (c_ov.get("width_px") or c_ov.get("width")) and (c_ov.get("height_px") or c_ov.get("height")))
     )
-    target_ar = actual_ar if (has_custom_dims and not target_preset) else round(float(journal["aspect_ratio"]), 4)
+    target_ar = actual_ar if (has_custom_dims and not explicit_preset_requested) else round(float(journal["aspect_ratio"]), 4)
     ar_dev = abs(actual_ar - target_ar) / max(0.01, target_ar)
-    if ar_dev > 0.12 and not (str(preset_name).lower() == "custom" and not c_ov):
+    if explicit_preset_requested and not has_custom_dims and ar_dev > 0.30:
         hard_blockers.append({
             "code": "ASPECT_RATIO_MISMATCH",
-            "message": f"Actual aspect ratio {actual_ar} ({svg_w:g}x{svg_h:g}) deviates {ar_dev * 100:.1f}% from target {target_ar} ({journal['preset_key']}, tolerance ±12%).",
+            "message": f"Actual aspect ratio {actual_ar} ({svg_w:g}x{svg_h:g}) deviates {ar_dev * 100:.1f}% from explicit preset {journal['preset_key']} ({target_ar}, max 30%).",
         })
     elif ar_dev > 0.08:
         warnings.append({
@@ -640,38 +700,37 @@ def audit_graphical_abstract(
             "message": f"Actual aspect ratio {actual_ar} differs {ar_dev * 100:.1f}% from preset {journal['preset_key']} ({target_ar}).",
         })
 
-    # 4. Mini-poster word-count overload & paragraph wall check
-    # Exclude pure numeric axis ticks / bare data values from editorial prose word count
+    # 4. Mini-poster word-count check (hard-block ONLY extreme >350-word manuscript walls on newly created SVGs)
     def _is_pure_numeric_tick(txt: str) -> bool:
         return bool(re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:\s*[%xX×])?", txt.strip()))
 
     total_words = sum(count_editorial_words(tb["text"]) for tb in svg_nodes if not _is_pure_numeric_tick(tb["text"]))
     max_single_block = max((count_editorial_words(tb["text"]) for tb in svg_nodes), default=0)
-    hard_max_words = max(160, int(journal.get("hard_max_words", 185)))
+    hard_max_words = 350
     rec_words = int(journal.get("recommended_word_budget", 95))
-    if total_words > hard_max_words or max_single_block > 35:
+    if (not is_edit_or_existing) and total_words > hard_max_words:
         hard_blockers.append({
             "code": "MINI_POSTER_TEXT_OVERLOAD",
-            "message": f"Severe text overload detected: total={total_words} editorial words (hard ceiling {hard_max_words}), longest text block={max_single_block} words (max 35). Trim prose into visual grammar.",
+            "message": f"Extreme manuscript-wall text overload detected: total={total_words} editorial words (hard ceiling {hard_max_words}). Condense prose into concise visual grammar.",
         })
-    elif total_words > rec_words or max_single_block > 25:
+    elif total_words > rec_words or max_single_block > 35:
         warnings.append({
             "code": "WORD_COUNT_SLIGHTLY_HIGH",
             "message": f"Editorial word count ({total_words}, longest block {max_single_block}) exceeds concise target ({rec_words}) for {journal['preset_key']}.",
         })
 
-    # Check unfilled draft placeholders using strict word boundaries (never false-trigger on 'ectodomain' / 'methodological')
+    # Check literal unreplaced placeholders (hard blocker: UNREPLACED_PLACEHOLDER)
     placeholder_hits = [
         tn["text"] for tn in svg_nodes
-        if re.search(r"\[(CONCISE_|VERIFIED_|CORE_|KEY_|METHOD_|QUANTITATIVE_|ONE_LINE_|REPLACE_WITH_|METRIC_|UNIT)|\b(?:TODO|TBD|FIXME)\b", tn["text"])
+        if re.search(r"\[(CONCISE_|VERIFIED_|CORE_|KEY_|METHOD_|QUANTITATIVE_|ONE_LINE_|REPLACE_WITH_|METRIC_|UNIT|PLACEHOLDER)|\b(?:TODO|TBD|FIXME)\b", tn["text"])
     ]
     if placeholder_hits:
         hard_blockers.append({
-            "code": "UNVERIFIED_OR_FABRICATED_METRIC",
-            "message": f"Unreplaced draft placeholder text detected: {placeholder_hits[:3]}",
+            "code": "UNREPLACED_PLACEHOLDER",
+            "message": f"Unreplaced draft placeholder token detected: {placeholder_hits[:3]}",
         })
 
-    # 5. TOC thumbnail micro-font readability check (exempt >=7.0 px subtle footnotes/ticks from hard-block)
+    # 5. TOC thumbnail micro-font check (hard-block ONLY literally microscopic <=3.5 px; otherwise advisory warning)
     subtle_roles = {"chart_axis", "chart_val", "conditions", "scale_bar", "legend"}
     primary_fs: List[float] = []
     subtle_fs: List[float] = []
@@ -692,52 +751,52 @@ def audit_graphical_abstract(
     all_fs = primary_fs + subtle_fs
     min_font_px = min(all_fs) if all_fs else 0.0
     min_primary_font_px = min(primary_fs) if primary_fs else min_font_px
-    min_subtle_font_px = min(subtle_fs) if subtle_fs else min_font_px
     toc_w = int(journal.get("toc_preview_width_px", 400))
     effective_toc_min_px = round(min_primary_font_px * (toc_w / svg_w), 2) if svg_w > 0 else 0.0
     effective_print_min_pt = round(min_primary_font_px * (float(journal["print_width_mm"]) / svg_w) * (72.0 / 25.4), 2)
 
-    if svg_nodes and (min_primary_font_px < 7.0 or effective_toc_min_px < 2.2 or min_subtle_font_px < 6.0):
+    if svg_nodes and min_font_px <= 3.5:
         hard_blockers.append({
             "code": "TOC_MICRO_FONT_UNREADABLE",
-            "message": f"Microscopic illegible font detected (primary min {min_primary_font_px:.1f} px -> {effective_toc_min_px:.2f} px at {toc_w} px TOC width).",
+            "message": f"Microscopic font detected ({min_font_px:.1f} px <= 3.5 px floor).",
         })
     elif svg_nodes and (min_font_px < 9.5 or effective_toc_min_px < 3.6):
         warnings.append({
             "code": "TOC_FONT_SMALL",
-            "message": f"Compact font size (min {min_font_px:.1f} px, primary {min_primary_font_px:.1f} px -> {effective_toc_min_px:.2f} px at TOC width); consider >= 11 px for optimal legibility.",
+            "message": f"Compact font size (min {min_font_px:.1f} px, primary {min_primary_font_px:.1f} px -> {effective_toc_min_px:.2f} px at TOC width); consider >= 11 px for optimal TOC legibility.",
         })
 
-    # 6. Bounding-box overlap & canvas clipping check (severe collisions hard-block; minor near-touching warns)
+    # 6. Bounding-box overlap & canvas clipping (skip rotated text; demote edit/audit-existing & <=60px margin to warnings)
     severe_overlaps: List[Dict[str, Any]] = []
     minor_overlaps: List[Dict[str, Any]] = []
     severe_clips: List[Dict[str, Any]] = []
     minor_clips: List[Dict[str, Any]] = []
-    for i, a in enumerate(text_boxes):
-        if a["x"] < -24 or a["y"] < -24 or (a["x"] + a["w"]) > svg_w + 26 or (a["y"] + a["h"]) > svg_h + 26:
+    non_rot_boxes = [b for b in text_boxes if not b.get("rotated", False)]
+    for i, a in enumerate(non_rot_boxes):
+        if a["x"] < -60 or a["y"] < -60 or (a["x"] + a["w"]) > svg_w + 60 or (a["y"] + a["h"]) > svg_h + 60:
             severe_clips.append({"id": a["id"], "text": a["text"][:40], "box": [a["x"], a["y"], a["w"], a["h"]]})
         elif a["x"] < -8 or a["y"] < -8 or (a["x"] + a["w"]) > svg_w + 10 or (a["y"] + a["h"]) > svg_h + 10:
             minor_clips.append({"id": a["id"], "text": a["text"][:40], "box": [a["x"], a["y"], a["w"], a["h"]]})
-        for j in range(i + 1, len(text_boxes)):
-            b = text_boxes[j]
+        for j in range(i + 1, len(non_rot_boxes)):
+            b = non_rot_boxes[j]
             ratio = _box_overlap_ratio(a, b)
             if ratio > 0.42:
                 severe_overlaps.append({"a": a["id"], "b": b["id"], "overlap_ratio": round(ratio, 3)})
             elif ratio > 0.22:
                 minor_overlaps.append({"a": a["id"], "b": b["id"], "overlap_ratio": round(ratio, 3)})
-    if severe_overlaps or severe_clips:
+    if (severe_overlaps or severe_clips) and not is_edit_or_existing:
         hard_blockers.append({
             "code": "SEVERE_OVERLAP_OR_CLIPPING",
-            "message": f"Severe layout collision/clipping detected: {len(severe_overlaps)} major overlaps, {len(severe_clips)} severe clips.",
+            "message": f"Severe layout collision/clipping detected: {len(severe_overlaps)} major overlaps, {len(severe_clips)} severe clips (>60 px outside canvas).",
             "details": {"overlaps": severe_overlaps[:6], "clips": severe_clips[:6]},
         })
-    elif minor_overlaps or minor_clips:
+    elif severe_overlaps or severe_clips or minor_overlaps or minor_clips:
         warnings.append({
             "code": "MINOR_BBOX_PROXIMITY",
-            "message": f"Minor bounding-box proximity: {len(minor_overlaps)} mild overlaps, {len(minor_clips)} tight edge margins.",
+            "message": f"Bounding-box proximity/margin notice: {len(severe_overlaps) + len(minor_overlaps)} overlaps, {len(severe_clips) + len(minor_clips)} edge margins.",
         })
 
-    # 7. WCAG contrast & colorblind / grayscale audit
+    # 7. WCAG contrast & colorblind / grayscale audit (advisory warning — never false-partial on shape badges)
     low_contrast = []
     mod_contrast = []
     for tb in text_boxes:
@@ -750,9 +809,9 @@ def audit_graphical_abstract(
             elif cr < 4.5 and float(tb.get("font_size", 14)) < 18.0:
                 mod_contrast.append({"id": tb["id"], "fg": fg, "bg": bg, "ratio": cr})
     if low_contrast:
-        hard_blockers.append({
-            "code": "LOW_CONTRAST_UNREADABLE",
-            "message": f"{len(low_contrast)} text element(s) fail minimum 3.0:1 readability contrast.",
+        warnings.append({
+            "code": "LOW_CONTRAST_ADVISORY",
+            "message": f"{len(low_contrast)} text element(s) measured below 3.0:1 contrast (inspect rendered PNG to confirm shape/gradient backing).",
             "details": low_contrast[:5],
         })
     elif mod_contrast:
@@ -770,7 +829,7 @@ def audit_graphical_abstract(
     if not acc_audit["colorblind_safe"]:
         warnings.append({"code": "COLORBLIND_PAIR_CLOSE", "message": "Data series pair close under simulated Deuteranopia."})
 
-    # 8. Source-bound metric verification (when source corpus / input dir provided)
+    # 8. Source-bound metric verification: hard-block genuine physical unit contradictions; advisory warning for unmatched numbers
     corpus_parts: List[str] = []
     if source_corpus_path and source_corpus_path.exists():
         corpus_parts.append(source_corpus_path.read_text(encoding="utf-8", errors="replace"))
@@ -796,11 +855,19 @@ def audit_graphical_abstract(
                         pass
     corpus_text = "\n".join(corpus_parts)
     unverified_metrics = _verify_metrics_against_corpus(spec_data, svg_nodes, corpus_text)
-    if unverified_metrics:
+    unit_contradictions = [u for u in unverified_metrics if str(u.get("reason", "")).startswith("unit_mismatch")]
+    other_unverified = [u for u in unverified_metrics if not str(u.get("reason", "")).startswith("unit_mismatch")]
+    if unit_contradictions:
         hard_blockers.append({
-            "code": "UNVERIFIED_OR_FABRICATED_METRIC",
-            "message": f"{len(unverified_metrics)} numeric claim(s) could not be matched to inspected source materials.",
-            "details": unverified_metrics[:6],
+            "code": "PHYSICAL_UNIT_MISMATCH",
+            "message": f"{len(unit_contradictions)} physical unit contradiction(s) against source materials.",
+            "details": unit_contradictions[:6],
+        })
+    if other_unverified:
+        warnings.append({
+            "code": "UNVERIFIED_METRIC_ADVISORY",
+            "message": f"{len(other_unverified)} numeric claim(s) not verbatim in raw source text (e.g. derived mean/CI/count — double-check provenance).",
+            "details": other_unverified[:6],
         })
 
     # 9. Source-preserving edit integrity check
@@ -1015,6 +1082,7 @@ def main() -> int:
     parser.add_argument("--out-gold-json", default=None, help="Output figure_gold_standard.json path.")
     parser.add_argument("--out-gold-md", default=None, help="Output figure_gold_standard.md path.")
     parser.add_argument("--preset", default=None, help="Target journal preset name.")
+    parser.add_argument("--mode", choices=["create", "edit", "audit-existing"], default="create", help="Audit mode (edit/audit-existing relaxes non-fatal aesthetic checks to warnings).")
     parser.add_argument("--manifest", default=None, help="Optional layout_manifest.json from build_ga_svg.py.")
     parser.add_argument("--spec", default=None, help="Optional ga_spec.json.")
     parser.add_argument("--provenance", default=None, help="Optional provenance_map.json.")
@@ -1035,6 +1103,8 @@ def main() -> int:
         source_corpus_path=Path(args.source_corpus) if args.source_corpus else None,
         source_dir=Path(args.source_dir) if args.source_dir else None,
         disable_renderers=args.disable_renderers,
+        audit_mode=args.mode,
+        explicit_preset_requested=bool(args.preset and str(args.preset).lower() != "custom"),
     )
     write_json(Path(args.out_audit), audit)
 

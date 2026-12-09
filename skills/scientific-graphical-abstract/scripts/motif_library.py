@@ -682,7 +682,7 @@ def render_mini_chart(
             for vi, v in enumerate(vals):
                 e = errs[vi] if vi < len(errs) else 0.0
                 max_v = max(max_v, v + e)
-        ymax = max_v * 1.22 if max_v > 0 else 1.0
+        ymax = max_v * 1.28 if max_v > 0 else 1.0
 
         # Gridlines & axes
         for gi in range(3):
@@ -738,33 +738,47 @@ def render_mini_chart(
                 top_y = by
                 if err > 0:
                     eh = (err / ymax) * ph
-                    et = max(py + 2, by - eh)
+                    et = max(py + 14.0, by - eh)
                     eb = min(py + ph, by + eh)
+                    cap_half = min(4.5, max(3.0, bar_w * 0.22))
                     parts.append(
-                        f'<line x1="{bx + bar_w / 2:.1f}" y1="{et:.1f}" x2="{bx + bar_w / 2:.1f}" y2="{eb:.1f}" stroke="{txt_dark}" stroke-width="1.3"/>'
-                        f'<line x1="{bx + bar_w / 2 - 4:.1f}" y1="{et:.1f}" x2="{bx + bar_w / 2 + 4:.1f}" y2="{et:.1f}" stroke="{txt_dark}" stroke-width="1.3"/>'
+                        f'<line x1="{bx + bar_w / 2:.1f}" y1="{et:.1f}" x2="{bx + bar_w / 2:.1f}" y2="{eb:.1f}" stroke="{txt_dark}" stroke-width="1.35"/>'
+                        f'<line x1="{bx + bar_w / 2 - cap_half:.1f}" y1="{et:.1f}" x2="{bx + bar_w / 2 + cap_half:.1f}" y2="{et:.1f}" stroke="{txt_dark}" stroke-width="1.35"/>'
+                        f'<line x1="{bx + bar_w / 2 - cap_half:.1f}" y1="{eb:.1f}" x2="{bx + bar_w / 2 + cap_half:.1f}" y2="{eb:.1f}" stroke="{txt_dark}" stroke-width="1.2"/>'
                     )
                     top_y = et
 
                 v_lbl = f"{val:.1f}" if val < 100 and val % 1 != 0 else f"{val:.0f}"
-                parts.append(_plain_text(bx + bar_w / 2, max(py + 10, top_y - 4), v_lbl, fs_tick, font_stack, txt_dark, "#FFFFFF", "middle", f"{gid}_v_{ci}_{si}", "chart_val", s.get("provenance") or provenance, text_boxes, bold=True))
+                lbl_gap = 9.0 if err > 0 else 7.0
+                lbl_y = max(py + 11.0, top_y - lbl_gap)
+                parts.append(_plain_text(bx + bar_w / 2, lbl_y, v_lbl, fs_tick, font_stack, txt_dark, "#FFFFFF", "middle", f"{gid}_v_{ci}_{si}", "chart_val", s.get("provenance") or provenance, text_boxes, bold=True))
 
             cat_txt = categories[ci] if ci < len(categories) else ""
             parts.append(_plain_text(px + (ci + 0.5) * group_w, py + ph + 15, cat_txt, fs_tick, font_stack, txt_muted, "#FFFFFF", "middle", f"{gid}_cat_{ci}", "chart_axis", provenance, text_boxes, max_w=group_w - 2))
 
     parts.append("</g>")
-    prov_entries.append({
+    prov_entry: Dict[str, Any] = {
         "element_id": gid,
         "kind": "mini_chart",
         "chart_type": ctype,
         "title": title_str,
         "unit": unit,
         "series_summary": [
-            {"name": s.get("name"), "values": s.get("values"), "points": s.get("points"), "provenance": s.get("provenance") or provenance}
+            {
+                "name": s.get("name"),
+                "values": s.get("values"),
+                "errors": s.get("errors"),
+                "n_per_point": s.get("n_per_point"),
+                "points": s.get("points"),
+                "provenance": s.get("provenance") or provenance,
+            }
             for s in series
         ],
         "provenance": provenance or "source_data",
-    })
+    }
+    if chart.get("csv_provenance"):
+        prov_entry["csv_provenance"] = chart["csv_provenance"]
+    prov_entries.append(prov_entry)
     return {
         "svg": "\n".join(parts),
         "text_boxes": text_boxes,

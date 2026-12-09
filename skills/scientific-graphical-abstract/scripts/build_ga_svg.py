@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -153,9 +155,170 @@ def _svg_defs(pal: Dict[str, Any]) -> str:
   </defs>"""
 
 
-def build_graphical_abstract(spec_raw: Dict[str, Any]) -> Dict[str, Any]:
+def _resolve_data_file(data_file: str, search_dirs: Optional[List[Path]] = None) -> Optional[Path]:
+    raw = Path(data_file)
+    if raw.is_file():
+        return raw
+    for d in (search_dirs or []):
+        cand = Path(d) / data_file
+        if cand.is_file():
+            return cand
+    inp = Path("/input") / data_file
+    return inp if inp.is_file() else None
+
+
+def resolve_csv_mini_chart(chart: Dict[str, Any], search_dirs: Optional[List[Path]] = None) -> Dict[str, Any]:
+    """Bind a mini_chart directly to a real CSV/TSV file with optional mean_sd/mean_sem/none replicate aggregation."""
+    data_file = str(chart.get("data_file") or "").strip()
+    if not data_file:
+        return chart
+    path = _resolve_data_file(data_file, search_dirs)
+    if path is None:
+        return chart
+
+    delim = "\t" if path.suffix.lower() == ".tsv" else ","
+    raw_text = path.read_text(encoding="utf-8-sig", errors="replace")
+    lines = [ln for ln in raw_text.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return chart
+
+    reader = csv.DictReader(lines, delimiter=delim)
+    headers = [h.strip() for h in (reader.fieldnames or []) if h]
+    x_col = str(chart.get("x_col") or (headers[0] if headers else "")).strip()
+    y_col = str(chart.get("y_col") or (headers[1] if len(headers) > 1 else "")).strip()
+    group_col = str(chart.get("group_col") or "").strip()
+    agg = str(chart.get("aggregate") or "mean_sd").strip().lower()
+    if not x_col or not y_col or x_col not in headers or y_col not in headers:
+        return chart
+
+    # Preserve encounter order for x categories and series groups
+    x_order: List[str] = []
+    group_order: List[str] = []
+    buckets: Dict[Tuple[str, str], List[Tuple[int, float]]] = {}
+    scatter_pts: Dict[str, List[Tuple[int, float, float]]] = {}
+
+    for row_idx, row in enumerate(reader, start=2):
+        xv = str(row.get(x_col, "")).strip()
+        yv_raw = str(row.get(y_col, "")).strip()
+        if not xv or not yv_raw:
+            continue
+        try:
+            yv = float(yv_raw)
+        except ValueError:
+            continue
+        gv = str(row.get(group_col, "")).strip() if (group_col and group_col in headers) else y_col
+        if xv not in x_order:
+            x_order.append(xv)
+        if gv not in group_order:
+            group_order.append(gv)
+        buckets.setdefault((gv, xv), []).append((row_idx, yv))
+        if chart.get("type") == "scatter":
+            try:
+                scatter_pts.setdefault(gv, []).append((row_idx, float(xv), yv))
+            except ValueError:
+                pass
+
+    if not x_order or not group_order:
+        return chart
+
+    resolved = dict(chart)
+    if chart.get("type") == "scatter" and agg == "none" and scatter_pts:
+        series_list = []
+        row_map = {}
+        for gv in group_order:
+            pts_rec = scatter_pts.get(gv, [])
+            series_list.append({
+                "name": gv,
+                "values": [],
+                "errors": [],
+                "points": [[x, y] for _, x, y in pts_rec],
+                "n_per_point": [1] * len(pts_rec),
+                "color": "",
+                "provenance": f"{path.name} ({x_col}, {y_col})",
+            })
+            row_map[gv] = [r for r, _, _ in pts_rec]
+        resolved["series"] = series_list
+        resolved["csv_provenance"] = {
+            "file": path.name,
+            "x_col": x_col,
+            "y_col": y_col,
+            "group_col": group_col or None,
+            "aggregate": agg,
+            "rows_by_group": row_map,
+        }
+        return resolved
+
+    series_list: List[Dict[str, Any]] = []
+    row_provenance: List[Dict[str, Any]] = []
+    for gv in group_order:
+        vals: List[float] = []
+        errs: List[float] = []
+        ns: List[int] = []
+        for xv in x_order:
+            items = buckets.get((gv, xv), [])
+            if not items:
+                vals.append(0.0)
+                errs.append(0.0)
+                ns.append(0)
+                continue
+            row_nums = [r for r, _ in items]
+            ys = [v for _, v in items]
+            n = len(ys)
+            if agg == "none" or n == 1:
+                mean_v = ys[0] if agg == "none" else sum(ys) / n
+                err_v = 0.0
+            else:
+                mean_v = sum(ys) / n
+                var = sum((v - mean_v) ** 2 for v in ys) / (n - 1) if n > 1 else 0.0
+                sd = math.sqrt(var)
+                err_v = sd / math.sqrt(n) if agg == "mean_sem" else sd
+            vals.append(round(mean_v, 3))
+            errs.append(round(err_v, 3))
+            ns.append(n)
+            row_provenance.append({
+                "group": gv,
+                "category": xv,
+                "n": n,
+                "mean": round(mean_v, 3),
+                "error": round(err_v, 3),
+                "error_type": agg,
+                "csv_rows": row_nums,
+            })
+        series_list.append({
+            "name": gv,
+            "values": vals,
+            "errors": errs if any(e > 0 for e in errs) else [],
+            "n_per_point": ns,
+            "points": [],
+            "color": "",
+            "provenance": f"{path.name} ({y_col}, {agg})",
+        })
+
+    resolved["categories"] = x_order
+    resolved["series"] = series_list
+    if len(series_list) > 1 and resolved.get("type") == "bar":
+        resolved["type"] = "grouped_bar"
+    if not resolved.get("provenance"):
+        resolved["provenance"] = f"{path.name} ({x_col} vs {y_col}, {agg})"
+    resolved["csv_provenance"] = {
+        "file": path.name,
+        "x_col": x_col,
+        "y_col": y_col,
+        "group_col": group_col or None,
+        "aggregate": agg,
+        "points": row_provenance,
+    }
+    return resolved
+
+
+def build_graphical_abstract(spec_raw: Dict[str, Any], search_dirs: Optional[List[Path]] = None) -> Dict[str, Any]:
     """Generate layered editable SVG, provenance_map, and layout_manifest from normalized ga_spec."""
     spec = normalize_spec(spec_raw)
+    # Resolve any CSV/TSV-bound mini_charts directly from source data files before layout
+    for panel in spec.get("panels", []):
+        mc = panel.get("mini_chart")
+        if isinstance(mc, dict) and mc.get("data_file"):
+            panel["mini_chart"] = resolve_csv_mini_chart(mc, search_dirs=search_dirs)
     journal = spec["resolved_journal"]
     pal = resolve_palette(spec["palette"])
 
@@ -687,10 +850,15 @@ def main() -> int:
     parser.add_argument("--out-svg", required=True, help="Output SVG path.")
     parser.add_argument("--out-manifest", default=None, help="Output layout_manifest.json path.")
     parser.add_argument("--out-provenance", default=None, help="Output provenance_map.json path.")
+    parser.add_argument("--source-dir", default=None, help="Optional input source directory for CSV-bound mini_charts.")
     args = parser.parse_args()
 
-    spec_raw = read_json(Path(args.spec))
-    res = build_graphical_abstract(spec_raw)
+    spec_path = Path(args.spec)
+    spec_raw = read_json(spec_path)
+    sdirs = [spec_path.parent]
+    if args.source_dir:
+        sdirs.insert(0, Path(args.source_dir))
+    res = build_graphical_abstract(spec_raw, search_dirs=sdirs)
 
     out_svg = Path(args.out_svg)
     write_text_lf(out_svg, res["svg"])
