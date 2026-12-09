@@ -31,8 +31,8 @@
   - **模板深度兼容**：自动识别单位/会议模板的深色页眉横幅（自动切换白字并跳过冗余分割线）、角标 Logo 避让区、母版/版式页脚避让区与主题色系，清除未使用的空白占位符。
   - **出版级视觉层级**：内置 11 类学术版式原型（封面、要点主张、双栏对比、左图右文/右图左文带左侧锚定卡片、双图并列、宽图上下、原生可编辑表格、原生数据绑定 OOXML 柱状/条形/折线图、原生可编辑方法流程图、结论与局限对照），支持章节眉标（Eyebrow）、双色细分割线、2–4 张关键指标 KPI 卡片条以及底部左侧彩条结论横幅。
   - **双语排版与可读性保障**：显式写入 `<a:latin>` + `<a:ea>` 双槽字体 XML，配合 `fc-list` 度量兼容替换与 CJK/Latin 字符宽度建模，保护正文 `>= 13 pt`、表格 `>= 10.5 pt` 可读性下限并锁定图片纵横比。
-- `scripts/render_and_audit.py` & `scripts/run_pipeline.py`：一键串联编译、页级金标准生成（`page_gold_standard.json/.md`）、隔离 profile 无头 LibreOffice PDF 导出 + `pdftoppm`/PyMuPDF 逐页 PNG 渲染、**10 项质检 + PDF 内嵌字体与图片一致性核查**以及 `/app/output/result.json` 契约装配。
-  - 严格区分**硬性阻断缺陷（Hard Blockers）**与非阻断风格提示（Warnings/Info），豁免模板 8pt 机构页脚/装饰元素/衍生差值指标，避免误判 `"status": "partial"`。
+- `scripts/render_and_audit.py` & `scripts/run_pipeline.py`：一键串联编译、页级金标准生成（`page_gold_standard.json/.md`）、隔离 profile 无头 LibreOffice PDF 导出 + `pdftoppm`/PyMuPDF 逐页 PNG 渲染、**10 项质检 + PDF 内嵌字体与图片一致性核查**以及 `/app/output/result.json` 契约装配；同时提供 **Path B（`--audit-existing`）逃生通道**，支持对直接用 `python-pptx` 精修的定制演示文稿执行完整渲染、质检、金标准与契约封装。
+  - 严格区分**硬性阻断缺陷（Hard Blockers）**与非阻断提示（Warnings/Info）：豁免机构模板 8pt 页脚与装饰元素；占位符检测采用严格词边界（不误伤 `ectodomain`、`methodological` 等科技术语）；支持等价科学单位归一化（如 `ug/mL == μg/mL`、`degC == °C`、`percent == %`）与可算术核验的衍生差值/倍率（如 `+6.3 pp`、`4.1x`），同时严格拦截真实量级错误（如 `3.2 s` vs `3.2 ms`）。
   - 内置 40+ `output_contract` 语义别名映射，支持 `--extra-result-fields` 合并自定义字段，并在缺失必填键时打印 `[CONTRACT_GAP]` 明确提示。
 - `scripts/self_check.py`、`references/` 与 `examples/`：提供零外部夹具一键自检脚本、`deck_plan.schema.json`、`evidence_map.schema.json`、可复用的《页级大纲、证据映射与金标准模板》、叙事蓝图指南、异常恢复手册及标明为示例的最小可运行范例。
 
@@ -64,3 +64,4 @@
 - **Test 3（缺陷注入与边界异常套件）**：100% 精准拦截 `phantom_figure_or_table_citation`、`unit_mismatch`（`3.2 s` vs `3.2 ms`）、`copy_pasted_speaker_notes`、`page_out_of_pdf_range`、`exceeds_max_slides` 与溢出告警；仅含空白版式的极简模板、加密/损坏/纯扫描 PDF、中文 CJK 学术汇报均 0 Blocker 通过。
 - **Test 4（大学深色页眉 + 角标 Logo + 8pt 机构页脚模板 + 宽容简写 + 自定义契约）**：正确识别深色页眉自动反白标题并避让角标 Logo，8pt 机构页脚未触发误判，准确告警 `[CONTRACT_GAP]` 并在注入 `extra_contract_fields.json` 后清零，最终输出 `status="completed"`、0 Blocker。
 - **Test 5（独立 `scripts/self_check.py`）**：零外部夹具一键自检通过。
+- **Test 6（Path B `--audit-existing` + 科学术语/等价单位/衍生差值精密回归）**：直接用 `python-pptx` 编辑含 `ectodomain` / `cytodomain` / `methodological`、等价单位（`degC` vs `°C`、`ug/mL` vs `μg/mL`、`percent` vs `%`）与衍生差值（`+6.3 pp`）的定制演示文稿，经 `--audit-existing` 完整产出 PDF/PNG 预览、`page_gold_standard.json/.md`、`evidence_map.json`、`qa_report.json` 与零 `null` 的 `result.json`（`status="completed"`，0 Blocker，0 误报），同时对真实 `TODO` 占位词与 `3.2 s vs 3.2 ms` 量级错位保持 100% 精准拦截。

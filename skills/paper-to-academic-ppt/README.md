@@ -2,7 +2,7 @@
 
 **Author**: 咕咕嘎嘎  
 **Challenge**: Bohrium Playground — 论文转学术 PPT（学术汇报：组织页面，也保留证据映射）  
-**Public GitHub Link**: *(Pending publication — add repository/directory URL to root `GITHUB_URL.txt` before final submission)*
+**Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/paper-to-academic-ppt
 
 ---
 
@@ -82,9 +82,16 @@ python scripts/extract_figures.py \
   --auto-from-inspect ./work/inspect/inspection_report.json \
   --out-dir ./work/assets --dpi 220
 
-# 3. Edit ./work/inspect/draft_deck_plan.json -> ./work/deck_plan.json, then run the 1-command pipeline:
+# 3a. Path A (declarative deck_plan.json -> build, render, QA, gold standard & result.json):
 python scripts/run_pipeline.py \
   --plan ./work/deck_plan.json \
+  --case-json /path/to/case.json \
+  --work-dir ./work \
+  --out-dir ./output
+
+# 3b. Path B (audit/render/package a custom or direct python-pptx deck):
+python scripts/run_pipeline.py --audit-existing \
+  --pptx ./output/presentation.pptx \
   --case-json /path/to/case.json \
   --work-dir ./work \
   --out-dir ./output

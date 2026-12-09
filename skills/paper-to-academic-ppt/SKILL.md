@@ -55,21 +55,25 @@ Start from `/app/work/inspect/draft_deck_plan.json`, replacing every `TODO` with
 - **Custom Contract Fields**: If `/input/case.json`'s `output_contract` declares bespoke keys not covered by standard aliases, write them to `/app/work/extra_contract_fields.json` (auto-merged by Step 3).
 
 ### Step 3 — One-Command Build, Gold Standard, Render, QA & Contract Assembly
+**Path A (Default — declarative `deck_plan.json`):**
 ```bash
 python /skills/weekly-skill/scripts/run_pipeline.py \
   --plan /app/work/deck_plan.json \
   --case-json /input/case.json \
-  --input-dir /input \
-  --work-dir /app/work \
-  --out-dir /app/output
+  --input-dir /input --work-dir /app/work --out-dir /app/output
 ```
-This single command builds `/app/output/presentation.pptx`, `evidence_map.json/.md`, `page_gold_standard.json/.md`, `speaker_notes.md`, exports `presentation.pdf` + `previews/slide_*.png` (isolated headless LibreOffice + `pdftoppm`/PyMuPDF), runs 10-point QA (`qa_report.json`), and assembles `/app/output/result.json`.
+**Path B (Escape Hatch — bespoke/direct `python-pptx` deck):** If a case requires custom direct `python-pptx` edits beyond declarative JSON, edit `/app/output/presentation.pptx` directly and run:
+```bash
+python /skills/weekly-skill/scripts/run_pipeline.py --audit-existing \
+  --pptx /app/output/presentation.pptx \
+  --case-json /input/case.json --input-dir /input --work-dir /app/work --out-dir /app/output
+```
+Both paths export `presentation.pdf` + `previews/slide_*.png`, run 10-point QA + PDF font/image parity (`qa_report.json`), generate `page_gold_standard.json/.md` + `evidence_map.json/.md` + `speaker_notes.md`, and assemble `/app/output/result.json`.
 
-**Closed-Loop Verification & Repair**:
-1. Check stdout for `blockers=0` and any `[CONTRACT_GAP] Unmapped output_contract keys`.
-2. Fix EVERY hard blocker (`phantom_figure_or_table_citation`, `unit_mismatch`, `copy_pasted_speaker_notes`, `missing_speaker_notes`, `unmapped_content_slide`, `page_out_of_pdf_range`, `exceeds_max_slides`, `leftover_placeholder_prompt`, `flattened_image_slide`, `blank_rendered_slide`).
-3. If `[CONTRACT_GAP]` lists any required key, populate `/app/work/extra_contract_fields.json` so zero required keys in `/app/output/result.json` are `null`.
-4. Visually check `/app/output/previews/slide_*.png` (if image viewing is available), fix any tight boxes or clipped crops, and re-run Step 3 until clean (`status: "completed"` when rendered cleanly with `blockers == 0`).
+**Closed-Loop Repair**:
+1. Fix every hard blocker (`phantom_figure_or_table_citation`, `unit_mismatch`, `copy_pasted_speaker_notes`, `missing_speaker_notes`, `unmapped_content_slide`, `page_out_of_pdf_range`, `exceeds_max_slides`, `leftover_placeholder_prompt`, `flattened_image_slide`, `blank_rendered_slide`).
+2. If stdout flags `[CONTRACT_GAP]`, write missing keys to `/app/work/extra_contract_fields.json` so zero required keys in `/app/output/result.json` are `null`.
+3. Inspect `/app/output/previews/slide_*.png` and re-run Step 3 until clean (`status: "completed"`, `blockers=0`).
 
 ---
 
@@ -82,8 +86,8 @@ This single command builds `/app/output/presentation.pptx`, `evidence_map.json/.
 - **Tight Slide Cap**: Keep mandatory 5-part spine (Title -> Motivation/Gap -> Method -> Headline Results -> Limitations/Conclusion); move extra details into `[Conditions & Q&A]` notes.
 - **LibreOffice Unavailable**: `run_pipeline.py` honestly records `render_status: "renderer_unavailable"` and `status: "partial"` without fabricating previews.
 
-## References & Self-Check
-- Schemas: `references/deck_plan.schema.json`, `references/evidence_map.schema.json`
-- Guides & Templates: `references/slide_blueprint_guide.md`, `references/page_outline_and_gold_template.md`, `references/exception_playbook.md`
+## References, Repository & Self-Check
+- Public Repository: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/paper-to-academic-ppt
+- Schemas & Guides: `references/deck_plan.schema.json`, `references/evidence_map.schema.json`, `references/slide_blueprint_guide.md`, `references/page_outline_and_gold_template.md`, `references/exception_playbook.md`
 - Illustrative Examples (non-official): `examples/minimal_example.md`, `examples/minimal_deck_plan.json`, `examples/minimal_result_example.json`
 - Smoke Self-Check: `python /skills/weekly-skill/scripts/self_check.py`

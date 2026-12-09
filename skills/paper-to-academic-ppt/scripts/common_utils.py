@@ -602,10 +602,11 @@ def extract_citations(text: str) -> List[Dict[str, str]]:
 # Numeric + optional scientific unit regex (longest units first, symbol-safe boundary)
 _UNIT_ALT = (
     r"mA/cm²|mA/cm2|mA\s*cm⁻²|mA\s*cm-2|mV/dec|kcal/mol|kJ/mol|W/mK|mAh/g|"
-    r"TFLOPs|GFLOPs|FLOPs|params|days|fold|mmol|μmol|umol|hrs|min|fps|FPS|"
+    r"μg/mL|µg/mL|ug/mL|mg/mL|ng/mL|μg/L|µg/L|ug/L|percent|deg\s*C|degC|hours|hour|secs|mins|"
+    r"TFLOPs|GFLOPs|FLOPs|params|days|fold|mmol|μmol|µmol|umol|hrs|min|sec|pct|fps|FPS|"
     r"kPa|MPa|GPa|Pa|Torr|bar|atm|meV|keV|MeV|GeV|eV|GHz|MHz|kHz|Hz|bps|pp|"
-    r"ms|μs|us|ns|ps|fs|nm|μm|um|mm|cm|km|mg|kg|μg|ug|ng|mol|mM|μM|uM|"
-    r"kJ|MJ|mW|kW|mV|μV|uV|mA|ohm|KB|MB|GB|TB|S/cm|F/g|°C|℃|%|Å|Ω|×|倍|"
+    r"ms|μs|µs|us|ns|ps|fs|nm|μm|µm|um|mm|cm|km|mg|kg|μg|µg|ug|ng|mol|mM|μM|µM|uM|"
+    r"kJ|MJ|mW|kW|mV|μV|µV|uV|mA|ohm|KB|MB|GB|TB|S/cm|F/g|°C|℃|%|Å|Ω|×|倍|"
     r"hr|d|h|s|m|g|M|K|J|W|V|A|x"
 )
 
@@ -614,10 +615,88 @@ NUMERIC_METRIC_PATTERN = re.compile(
     r"(?P<sign>[+\-−–])?"
     r"(?P<num>\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
     r"(?:\s*[×xX]\s*10\^?\{?(?P<pow10>[+\-−]?\d+)\}?|(?P<exp>[eE][+\-]?\d+))?"
-    r"(?:\s*(?:±|\+/-)\s*(?P<err>\d+(?:\.\d+)?))?"
+    r"(?:\s*(?:±|\+/-|\+-)\s*(?P<err>\d+(?:\.\d+)?))?"
     r"(?:\s*(?P<unit>" + _UNIT_ALT + r")(?![A-Za-z_]))?",
     re.UNICODE,
 )
+
+# Canonical equivalent unit groups (case-preserving for SI prefixes like mM vs mm, ms vs s)
+_UNIT_SYNONYM_GROUPS: List[Tuple[str, Tuple[str, ...]]] = [
+    ("ug/mL", ("ug/mL", "μg/mL", "µg/mL", "ug/ml", "μg/ml", "µg/ml")),
+    ("mg/mL", ("mg/mL", "mg/ml")),
+    ("ng/mL", ("ng/mL", "ng/ml")),
+    ("ug/L", ("ug/L", "μg/L", "µg/L", "ug/l", "μg/l", "µg/l")),
+    ("uM", ("uM", "μM", "µM")),
+    ("um", ("um", "μm", "µm")),
+    ("ug", ("ug", "μg", "µg")),
+    ("us", ("us", "μs", "µs")),
+    ("uV", ("uV", "μV", "µV")),
+    ("umol", ("umol", "μmol", "µmol")),
+    ("°C", ("°C", "℃", "degC", "deg C", "degc")),
+    ("x", ("x", "×", "fold", "倍")),
+    ("%", ("%", "percent", "pct")),
+    ("mA/cm2", ("mA/cm2", "mA/cm²", "mA cm-2", "mA cm⁻²", "mAcm-2", "mAcm⁻²")),
+    ("s", ("s", "sec", "secs")),
+    ("h", ("h", "hr", "hrs", "hour", "hours")),
+    ("min", ("min", "mins")),
+]
+
+_UNIT_CANON_LOOKUP: Dict[str, str] = {}
+_UNIT_ALIASES_LOOKUP: Dict[str, List[str]] = {}
+for _canon, _variants in _UNIT_SYNONYM_GROUPS:
+    _UNIT_ALIASES_LOOKUP[_canon] = list(_variants)
+    for _v in _variants:
+        _UNIT_CANON_LOOKUP[_v] = _canon
+        _UNIT_CANON_LOOKUP[_v.replace(" ", "")] = _canon
+
+
+def normalize_unit(unit: str) -> str:
+    """Map equivalent scientific unit spellings to a canonical unit while preserving SI prefix scale."""
+    u = re.sub(r"\s+", " ", (unit or "").strip())
+    if not u:
+        return ""
+    # Replace micro sign variants consistently
+    if u in _UNIT_CANON_LOOKUP:
+        return _UNIT_CANON_LOOKUP[u]
+    compact = u.replace(" ", "")
+    if compact in _UNIT_CANON_LOOKUP:
+        return _UNIT_CANON_LOOKUP[compact]
+    # Case-insensitive fallback only for multi-char textual synonyms like 'Percent', 'DEGC', 'Hours'
+    low = compact.lower()
+    if low in ("percent", "pct"):
+        return "%"
+    if low in ("degc",):
+        return "°C"
+    if low in ("sec", "secs"):
+        return "s"
+    if low in ("hr", "hrs", "hour", "hours"):
+        return "h"
+    if low in ("min", "mins"):
+        return "min"
+    if low in ("fold",):
+        return "x"
+    if low in ("ug/ml", "μg/ml", "µg/ml"):
+        return "ug/mL"
+    if low in ("mg/ml",):
+        return "mg/mL"
+    if low in ("ng/ml",):
+        return "ng/mL"
+    if low in ("ug/l", "μg/l", "µg/l"):
+        return "ug/L"
+    if low in ("ma/cm2", "ma/cm²", "macm-2", "macm⁻²"):
+        return "mA/cm2"
+    return u.replace("μ", "u").replace("µ", "u")
+
+
+def unit_aliases(unit: str) -> List[str]:
+    """Return all known equivalent surface spellings for a unit."""
+    canon = normalize_unit(unit)
+    if not canon:
+        return []
+    aliases = list(_UNIT_ALIASES_LOOKUP.get(canon, [canon]))
+    if unit and unit not in aliases:
+        aliases.append(unit)
+    return aliases
 
 
 def normalize_number_token(raw_num: str) -> str:
@@ -641,12 +720,13 @@ def extract_numeric_claims(text: str) -> List[Dict[str, str]]:
         flags=re.IGNORECASE,
     )
     for m in NUMERIC_METRIC_PATTERN.finditer(masked):
-        sign = m.group("sign") or ""
+        sign = (m.group("sign") or "").replace("−", "-").replace("–", "-")
         num = m.group("num") or ""
         pow10 = m.group("pow10") or ""
         exp = m.group("exp") or ""
         err = m.group("err") or ""
         unit = (m.group("unit") or "").strip()
+        canon_unit = normalize_unit(unit)
 
         # Filter out pure small integers without unit, decimal, exponent, or error bar
         is_decimal = "." in num
@@ -662,16 +742,18 @@ def extract_numeric_claims(text: str) -> List[Dict[str, str]]:
                 continue
 
         # Exclude likely years with accidental trailing 's' (e.g. 1990s)
-        if not is_decimal and not has_sci and unit == "s" and len(num) == 4 and num.startswith(("19", "20")):
+        if not is_decimal and not has_sci and canon_unit == "s" and len(num) == 4 and num.startswith(("19", "20")):
             continue
 
         norm_num = normalize_number_token(sign + num)
         results.append(
             {
                 "raw": raw_clean,
+                "sign": sign,
                 "number": norm_num,
                 "abs_number": normalize_number_token(num),
                 "unit": unit,
+                "canonical_unit": canon_unit,
                 "error_bar": err,
                 "exponent": pow10 or exp,
             }

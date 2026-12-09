@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""One-command Harbor pipeline runner: build PPTX + evidence map + gold standard + render + QA + result.json.
+"""One-command Harbor pipeline runner (Path A declarative build & Path B --audit-existing).
 
-Auto-discovers inspection_report.json, assets_manifest.json, template/starting_deck,
-constraints, and optional extra_contract_fields.json so the calling Agent completes
-build -> render -> verify -> result assembly in a single command.
+Path A (default):
+  --plan /app/work/deck_plan.json -> build_academic_deck.py -> render_and_audit.py
+  (produces .pptx, evidence_map, page_gold_standard, speaker_notes, PDF/PNGs, qa_report, result.json)
+
+Path B (direct python-pptx escape hatch):
+  --audit-existing --pptx /app/output/presentation.pptx
+  Skips declarative build and runs the full render + 10-point QA + PDF font/image parity +
+  page_gold_standard + zero-null result.json assembly on any custom/hand-edited .pptx deck.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +24,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common_utils import load_json
+from common_utils import extract_citations, load_json, save_json, save_text
+
+EMU_PER_IN = 914400.0
 
 
 def _pick_existing(candidates: List[Optional[str | Path]]) -> Optional[Path]:
@@ -37,11 +45,161 @@ def _run_step(script_name: str, args: List[str]) -> int:
     return proc.returncode
 
 
+def _bootstrap_existing_deck_metadata(
+    pptx_path: Path,
+    inspect_data: Dict[str, Any],
+    tpl_path: Optional[Path],
+    start_path: Optional[Path],
+    out_ev_json: Path,
+    out_ev_md: Path,
+    out_notes_md: Path,
+    out_manifest: Path,
+) -> None:
+    """For Path B (--audit-existing), ensure speaker_notes.md, build_manifest.json, and evidence_map exist."""
+    from pptx import Presentation  # type: ignore
+
+    prs = Presentation(str(pptx_path))
+    n_slides = len(prs.slides)
+
+    # 1. Extract speaker_notes.md directly from the PPTX if missing
+    if not out_notes_md.exists():
+        lines = [f"# Speaker Notes ({pptx_path.name})", ""]
+        for idx, slide in enumerate(prs.slides, start=1):
+            title = slide.shapes.title.text.strip() if slide.shapes.title else f"Slide {idx}"
+            notes = ""
+            if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
+                notes = slide.notes_slide.notes_text_frame.text.strip()
+            lines.append(f"## Slide {idx}: {title}")
+            lines.append("")
+            lines.append(notes if notes else "_(No speaker notes)_")
+            lines.append("")
+        save_text(out_notes_md, "\n".join(lines))
+
+    # 2. Build a truthful build_manifest.json if missing
+    if not out_manifest.exists():
+        manifest = {
+            "mode": "audit_existing",
+            "output_pptx": str(pptx_path),
+            "evidence_map_json": str(out_ev_json) if out_ev_json.exists() else None,
+            "evidence_map_md": str(out_ev_md) if out_ev_md.exists() else None,
+            "speaker_notes_md": str(out_notes_md),
+            "template_path": str(tpl_path) if tpl_path else None,
+            "starting_deck_path": str(start_path) if start_path else None,
+            "slide_count": n_slides,
+            "slide_width_in": round(prs.slide_width / EMU_PER_IN, 3),
+            "slide_height_in": round(prs.slide_height / EMU_PER_IN, 3),
+            "built_slides": [
+                {
+                    "slide_number": idx,
+                    "title": slide.shapes.title.text.strip() if slide.shapes.title else f"Slide {idx}",
+                    "layout_used": slide.slide_layout.name if slide.slide_layout else None,
+                    "figures": [],
+                }
+                for idx, slide in enumerate(prs.slides, start=1)
+            ],
+            "change_records": [
+                {
+                    "slide_number": None,
+                    "action": "direct_pptx_edit_or_build",
+                    "before": str(start_path or tpl_path or "custom_pptx"),
+                    "after": f"{n_slides} editable slides verified via --audit-existing",
+                    "reason": "Direct python-pptx authoring/adaptation audited through full render + 10-point QA pipeline.",
+                }
+            ],
+            "warnings": [],
+        }
+        save_json(out_manifest, manifest)
+
+    # 3. If evidence_map.json is still missing, synthesize from slide citations + p. X cues + paper catalog
+    if not out_ev_json.exists():
+        papers = inspect_data.get("papers") or []
+        p0 = papers[0] if papers else {}
+        cat_page = {
+            c["canonical_base"].lower(): c["page"]
+            for c in p0.get("figure_table_catalog", [])
+            if c.get("canonical_base") and c.get("page")
+        }
+        ev_slides: List[Dict[str, Any]] = []
+        for idx, slide in enumerate(prs.slides, start=1):
+            title = slide.shapes.title.text.strip() if slide.shapes.title else f"Slide {idx}"
+            texts = []
+            for sh in slide.shapes:
+                if sh.has_text_frame and sh.text_frame.text.strip():
+                    texts.append(sh.text_frame.text.strip())
+                elif sh.has_table:
+                    for row in sh.table.rows:
+                        texts.append(" ".join(c.text.strip() for c in row.cells))
+            notes = ""
+            if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
+                notes = slide.notes_slide.notes_text_frame.text.strip()
+            combined = "\n".join(texts) + "\n" + notes
+
+            items: List[Dict[str, Any]] = []
+            seen = set()
+            for cit in extract_citations(combined):
+                pg = cat_page.get(cit["canonical_base"].lower())
+                key = (cit["canonical"].lower(), pg)
+                if key not in seen:
+                    seen.add(key)
+                    it: Dict[str, Any] = {
+                        "source_type": "table" if "Table" in cit["kind"] else "figure",
+                        "label": cit["canonical"],
+                        "attribution": "this_paper",
+                    }
+                    if pg is not None:
+                        it["page"] = pg
+                    items.append(it)
+            for pg_m in re.finditer(r"(?:\bpp?\.|page|第)\s*(\d+)", combined, re.IGNORECASE):
+                pg_i = int(pg_m.group(1))
+                max_p = int(p0.get("page_count") or 0)
+                if max_p == 0 or 1 <= pg_i <= max_p:
+                    key = ("page", pg_i)
+                    if key not in seen:
+                        seen.add(key)
+                        items.append({"source_type": "section", "page": pg_i, "attribution": "this_paper"})
+            ev_slides.append(
+                {
+                    "slide_number": idx,
+                    "slide_id": f"S{idx:02d}",
+                    "narrative_role": "title" if idx == 1 else "content",
+                    "claim": title,
+                    "layout": slide.slide_layout.name if slide.slide_layout else "custom",
+                    "evidence_items": items,
+                    "uncertainty_or_conditions": "",
+                }
+            )
+        ev_doc = {
+            "paper_title": (p0.get("metadata") or {}).get("title") or pptx_path.stem,
+            "source_pdf": p0.get("path") or "",
+            "total_slides": n_slides,
+            "slides": ev_slides,
+        }
+        save_json(out_ev_json, ev_doc)
+        md_lines = [
+            f"# Page-Level Evidence Map ({pptx_path.name})",
+            "",
+            "| Slide | Claim | Source Locators |",
+            "|---:|---|---|",
+        ]
+        for s in ev_slides:
+            locs = "; ".join(
+                ", ".join(p for p in [it.get("label"), f"p. {it['page']}" if it.get("page") else None] if p)
+                for it in s["evidence_items"]
+            ) or "(unmapped)"
+            md_lines.append(f"| {s['slide_number']} | {s['claim'].replace('|', '/')} | {locs.replace('|', '/')} |")
+        save_text(out_ev_md, "\n".join(md_lines) + "\n")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run full build -> page gold standard -> render -> QA -> result.json pipeline in one command."
+        description="Run full build -> gold standard -> render -> QA -> result.json pipeline (Path A) or audit an existing PPTX (Path B --audit-existing)."
     )
-    parser.add_argument("--plan", type=str, required=True, help="Path to deck_plan.json.")
+    parser.add_argument("--plan", type=str, default=None, help="Path to deck_plan.json (required unless --audit-existing).")
+    parser.add_argument("--audit-existing", action="store_true", help="Path B: skip build_academic_deck.py and audit/render/package an existing .pptx.")
+    parser.add_argument("--pptx", type=str, default=None, help="Path to existing .pptx (required with --audit-existing).")
+    parser.add_argument("--evidence-map", type=str, default=None, help="Optional explicit evidence_map.json (used with --audit-existing).")
+    parser.add_argument("--build-manifest", type=str, default=None, help="Optional explicit build_manifest.json (used with --audit-existing).")
+    parser.add_argument("--notes-md", type=str, default=None, help="Optional explicit speaker_notes.md (used with --audit-existing).")
     parser.add_argument("--case-json", type=str, default=None, help="Path to Harbor /input/case.json.")
     parser.add_argument("--input-dir", type=str, default=None, help="Optional input dir (/input) for auto-discovery.")
     parser.add_argument("--work-dir", type=str, default="/app/work", help="Working dir containing inspect/ & assets/.")
@@ -51,24 +209,25 @@ def main() -> int:
     parser.add_argument("--assets-manifest", type=str, default=None, help="Explicit assets_manifest.json override.")
     parser.add_argument("--inspect-report", type=str, default=None, help="Explicit inspection_report.json override.")
     parser.add_argument("--extra-result-fields", type=str, default=None, help="Optional custom output_contract overrides JSON.")
-    parser.add_argument("--pptx-name", type=str, default="presentation.pptx", help="Output PPTX filename inside --out-dir.")
+    parser.add_argument("--pptx-name", type=str, default="presentation.pptx", help="Output PPTX filename inside --out-dir (Path A).")
     parser.add_argument("--existing-pdf", type=str, default=None, help="Optional pre-rendered PDF override.")
     parser.add_argument("--skip-render", action="store_true", help="Skip LibreOffice rendering (QA structural checks still run).")
     parser.add_argument("--dpi", type=int, default=150, help="Preview PNG render DPI (default: 150).")
     parser.add_argument("--uncertainty", action="append", default=[], help="Additional honest uncertainty note (repeatable).")
     args = parser.parse_args()
 
-    plan_path = Path(args.plan)
-    if not plan_path.exists():
-        print(f"[run_pipeline] ERROR: deck_plan.json not found: {plan_path}", file=sys.stderr)
-        return 2
-
     work_dir = Path(args.work_dir)
     out_dir = Path(args.out_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    plan = load_json(plan_path)
+    plan_path = Path(args.plan) if args.plan else None
+    if not args.audit_existing:
+        if not plan_path or not plan_path.exists():
+            print(f"[run_pipeline] ERROR: --plan deck_plan.json is required unless --audit-existing is set.", file=sys.stderr)
+            return 2
+
+    plan: Dict[str, Any] = load_json(plan_path) if (plan_path and plan_path.exists()) else {}
     case_path = _pick_existing([args.case_json, Path(args.input_dir) / "case.json" if args.input_dir else None])
     case_data: Dict[str, Any] = load_json(case_path) if case_path else {}
 
@@ -124,40 +283,64 @@ def main() -> int:
             if not tpl_path and pptxs and str(plan.get("mode", "create")).lower() != "edit":
                 tpl_path = pptxs[0]
 
-    out_pptx = out_dir / args.pptx_name
-    out_pdf = out_pptx.with_suffix(".pdf")
-    preview_dir = out_dir / "previews"
-    out_ev_json = out_dir / "evidence_map.json"
-    out_ev_md = out_dir / "evidence_map.md"
     out_gold_json = out_dir / "page_gold_standard.json"
     out_gold_md = out_dir / "page_gold_standard.md"
-    out_notes_md = out_dir / "speaker_notes.md"
-    out_manifest = work_dir / "build_manifest.json"
     out_qa = out_dir / "qa_report.json"
     out_result = out_dir / "result.json"
+    preview_dir = out_dir / "previews"
 
-    # Step 1: Build editable PPTX + evidence map + speaker notes
-    build_args = [
-        "--plan", str(plan_path),
-        "--out-pptx", str(out_pptx),
-        "--out-evidence-json", str(out_ev_json),
-        "--out-evidence-md", str(out_ev_md),
-        "--out-notes-md", str(out_notes_md),
-        "--out-manifest", str(out_manifest),
-    ]
-    if tpl_path:
-        build_args += ["--template", str(tpl_path)]
-    if start_path:
-        build_args += ["--starting-deck", str(start_path)]
-    if assets_manifest_path:
-        build_args += ["--assets-manifest", str(assets_manifest_path)]
+    if args.audit_existing:
+        existing_pptx = _pick_existing([args.pptx, out_dir / args.pptx_name])
+        if not existing_pptx:
+            print("[run_pipeline] ERROR: --audit-existing requires an existing --pptx file.", file=sys.stderr)
+            return 2
+        out_pptx = existing_pptx
+        out_pdf = out_dir / (out_pptx.stem + ".pdf")
+        out_ev_json = _pick_existing([args.evidence_map, out_dir / "evidence_map.json", work_dir / "evidence_map.json"]) or (out_dir / "evidence_map.json")
+        out_ev_md = out_ev_json.with_suffix(".md")
+        out_notes_md = _pick_existing([args.notes_md, out_dir / "speaker_notes.md"]) or (out_dir / "speaker_notes.md")
+        out_manifest = _pick_existing([args.build_manifest, work_dir / "build_manifest.json"]) or (work_dir / "build_manifest.json")
 
-    rc_build = _run_step("build_academic_deck.py", build_args)
-    if rc_build != 0:
-        print(f"[run_pipeline] ERROR: build_academic_deck.py exited {rc_build}", file=sys.stderr)
-        return rc_build
+        _bootstrap_existing_deck_metadata(
+            pptx_path=out_pptx,
+            inspect_data=inspect_data,
+            tpl_path=tpl_path,
+            start_path=start_path,
+            out_ev_json=out_ev_json,
+            out_ev_md=out_ev_md,
+            out_notes_md=out_notes_md,
+            out_manifest=out_manifest,
+        )
+    else:
+        assert plan_path is not None
+        out_pptx = out_dir / args.pptx_name
+        out_pdf = out_pptx.with_suffix(".pdf")
+        out_ev_json = out_dir / "evidence_map.json"
+        out_ev_md = out_dir / "evidence_map.md"
+        out_notes_md = out_dir / "speaker_notes.md"
+        out_manifest = work_dir / "build_manifest.json"
 
-    # Step 2: Render previews + 10-point QA + page gold standard + result.json
+        build_args = [
+            "--plan", str(plan_path),
+            "--out-pptx", str(out_pptx),
+            "--out-evidence-json", str(out_ev_json),
+            "--out-evidence-md", str(out_ev_md),
+            "--out-notes-md", str(out_notes_md),
+            "--out-manifest", str(out_manifest),
+        ]
+        if tpl_path:
+            build_args += ["--template", str(tpl_path)]
+        if start_path:
+            build_args += ["--starting-deck", str(start_path)]
+        if assets_manifest_path:
+            build_args += ["--assets-manifest", str(assets_manifest_path)]
+
+        rc_build = _run_step("build_academic_deck.py", build_args)
+        if rc_build != 0:
+            print(f"[run_pipeline] ERROR: build_academic_deck.py exited {rc_build}", file=sys.stderr)
+            return rc_build
+
+    # Render previews + 10-point QA + page gold standard + result.json
     cons = plan.get("constraints") or {}
     min_sl = cons.get("min_slides") or case_data.get("min_slides")
     max_sl = cons.get("max_slides") or case_data.get("max_slides")

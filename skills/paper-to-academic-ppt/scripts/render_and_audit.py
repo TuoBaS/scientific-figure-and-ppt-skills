@@ -32,13 +32,19 @@ from common_utils import (
     extract_numeric_claims,
     import_pymupdf,
     load_json,
+    normalize_unit,
     save_json,
     save_text,
     text_overlap_metrics,
+    unit_aliases,
 )
 
 EMU_PER_IN = 914400.0
 EMU_PER_PT = 12700.0
+
+# Strict non-letter boundary placeholder token regex: catches TODO/TBD/FIXME/XXX without false-triggering on
+# scientific words such as 'ectodomain', 'cytodomain', 'methodological', or 'orthodox'.
+PLACEHOLDER_TOKEN_RE = re.compile(r"(?<![A-Za-z])(?:TODO|TBD|FIXME|XXX)(?![A-Za-z])")
 
 HARD_BLOCKER_CODES = {
     "phantom_figure_or_table_citation",
@@ -319,6 +325,8 @@ def _visual_sanity_check_pngs(png_paths: Sequence[str]) -> Dict[str, Any]:
                     "slide_number": idx,
                     "path": str(p),
                     "size_px": [w0, h0],
+                    "high_res_width_ok": bool(w0 >= 1000),
+                    "dpi_metadata_present": bool(im.info.get("dpi")),
                     "fg_ratio": round(fg_ratio, 4),
                     "inner_dark_ink_ratio": round(dark_ratio, 4),
                     "right_edge_fg_ratio": round(right_edge_ratio, 4),
@@ -359,7 +367,8 @@ def _load_paper_ground_truth(inspect_path: Optional[Path]) -> Dict[str, Any]:
         "inline_bases": set(),
         "paper_text_norm": "",
         "paper_numbers": set(),
-        "paper_number_units": {},  # abs_num -> set of units seen near it
+        "paper_number_units": {},  # abs_num -> set of canonical units seen near it
+        "paper_values_by_unit": {},  # canonical_unit -> set of float values (for derived delta/ratio checks)
         "paper_source_paths": [],
     }
     if not inspect_path or not inspect_path.exists():
@@ -393,10 +402,16 @@ def _load_paper_ground_truth(inspect_path: Optional[Path]) -> Dict[str, Any]:
                 for n in plist:
                     ab = n["abs_number"]
                     gt["paper_numbers"].add(ab)
-                    u = (n.get("unit") or "").lower().replace(" ", "")
+                    u_canon = normalize_unit(n.get("canonical_unit") or n.get("unit") or "")
                     gt["paper_number_units"].setdefault(ab, set())
-                    if u:
-                        gt["paper_number_units"][ab].add(u)
+                    if u_canon:
+                        gt["paper_number_units"][ab].add(u_canon)
+                    try:
+                        fv = float(ab)
+                        gt["paper_values_by_unit"].setdefault(u_canon, set()).add(fv)
+                        gt["paper_values_by_unit"].setdefault("_all", set()).add(fv)
+                    except ValueError:
+                        pass
 
     joined = "\n".join(text_chunks)
     # Normalize commas/unicode minus in full paper text for substring fallback matching
@@ -404,10 +419,55 @@ def _load_paper_ground_truth(inspect_path: Optional[Path]) -> Dict[str, Any]:
     return gt
 
 
-def _number_exists_in_paper(num_claim: Dict[str, str], gt: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
-    """Verify whether a slide's numeric claim (and unit, if any) matches the paper text."""
+def _check_derived_delta_or_ratio(num_claim: Dict[str, str], gt: Dict[str, Any]) -> Optional[str]:
+    """Verify arithmetically exact derived deltas (+6.3 pp, -9.1 mV/dec) or ratios (4.1x) from source values."""
     ab = num_claim["abs_number"]
-    unit = (num_claim.get("unit") or "").strip().lower().replace(" ", "")
+    sign = num_claim.get("sign") or ""
+    canon_unit = normalize_unit(num_claim.get("canonical_unit") or num_claim.get("unit") or "")
+    try:
+        target = float(ab)
+    except ValueError:
+        return None
+    if target <= 0:
+        return None
+    dec = len(ab.split(".")[1]) if "." in ab else 0
+    tol = 0.55 * (10 ** (-dec)) if dec > 0 else 0.55
+
+    # Case A: Explicit signed delta or percentage-point delta (e.g. +6.3 pp, -4.4 pp, -9.1 mV/dec)
+    if sign in ("+", "-") or canon_unit == "pp":
+        unit_key = "%" if canon_unit in ("pp", "%") else canon_unit
+        pool = sorted(gt.get("paper_values_by_unit", {}).get(unit_key) or [])
+        if not pool and unit_key:
+            pool = sorted(gt.get("paper_values_by_unit", {}).get("_all") or [])
+        # Cap pair check safely for speed
+        pool = pool[:250]
+        for i in range(len(pool)):
+            a = pool[i]
+            for j in range(i + 1, len(pool)):
+                b = pool[j]
+                if abs((b - a) - target) <= tol:
+                    return f"derived_delta ({b:g} - {a:g} = {b - a:.3g})"
+
+    # Case B: Explicit multiplicative ratio / speedup (e.g. 4.1x, 2.3 fold)
+    if canon_unit == "x" and target >= 1.05:
+        for u_key, vals_set in gt.get("paper_values_by_unit", {}).items():
+            if u_key == "_all":
+                continue
+            vals = sorted(v for v in vals_set if v > 0)[:150]
+            for i in range(len(vals)):
+                lo = vals[i]
+                for j in range(i + 1, len(vals)):
+                    hi = vals[j]
+                    if abs((hi / lo) - target) <= tol:
+                        return f"derived_ratio ({hi:g} / {lo:g} = {hi / lo:.3g}x)"
+    return None
+
+
+def _number_exists_in_paper(num_claim: Dict[str, str], gt: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """Verify whether a slide's numeric claim (and equivalent scientific unit) matches the paper text."""
+    ab = num_claim["abs_number"]
+    raw_unit = (num_claim.get("unit") or "").strip()
+    canon_unit = normalize_unit(num_claim.get("canonical_unit") or raw_unit)
 
     # Exact value match in extracted numbers index or normalized full text
     found_val = ab in gt["paper_numbers"]
@@ -416,7 +476,12 @@ def _number_exists_in_paper(num_claim: Dict[str, str], gt: Dict[str, Any]) -> Tu
         found_val = bool(re.search(pat, gt["paper_text_norm"]))
 
     if not found_val:
-        # Check if it's a harmless rounded version (e.g. 94.5 vs 94.52 in paper)
+        # 1. Check arithmetically exact derived delta (+6.3 pp) or ratio (4.1x)
+        derived_reason = _check_derived_delta_or_ratio(num_claim, gt)
+        if derived_reason:
+            return True, derived_reason
+
+        # 2. Check harmless rounding of an existing paper number (e.g. 94.5 vs 94.52)
         if "." in ab:
             try:
                 val_f = float(ab)
@@ -432,16 +497,31 @@ def _number_exists_in_paper(num_claim: Dict[str, str], gt: Dict[str, Any]) -> Tu
                 pass
         return False, "number_not_found_in_source_pdf"
 
-    # Unit consistency check (whole-unit boundary prevents 's' matching inside 'ms' or 'V' inside 'mV')
-    if unit and unit not in ("x", "×", "fold", "倍"):
+    # Unit consistency check using canonical equivalent units + whole-unit boundary
+    if canon_unit and canon_unit != "x":
         known_units = gt["paper_number_units"].get(ab, set())
-        if known_units and unit not in known_units:
-            unit_esc = re.escape(unit)
-            pre_b = r"(?<![A-Za-z])" if unit[0].isascii() and unit[0].isalpha() else ""
-            post_b = r"(?![A-Za-z])" if unit[-1].isascii() and unit[-1].isalpha() else ""
-            near_pat = r"(?<![0-9.])" + re.escape(ab) + r"(?:\s*(?:±|\+/-|\+-)\s*\d+(?:\.\d+)?)?\s{0,4}" + pre_b + unit_esc + post_b
-            if not re.search(near_pat, gt["paper_text_norm"], re.IGNORECASE):
-                return False, f"unit_mismatch (slide='{ab} {unit}', source_units={sorted(known_units)})"
+        if known_units and canon_unit not in known_units:
+            # Also check proximity in normalized paper text for any equivalent spelling of canon_unit
+            matched_alias = False
+            for al in unit_aliases(canon_unit):
+                al_esc = re.escape(al)
+                pre_b = r"(?<![A-Za-z])" if al[0].isascii() and al[0].isalpha() else ""
+                post_b = r"(?![A-Za-z])" if al[-1].isascii() and al[-1].isalpha() else ""
+                near_pat = (
+                    r"(?<![0-9.])"
+                    + re.escape(ab)
+                    + r"(?:\s*(?:±|\+/-|\+-)\s*\d+(?:\.\d+)?)?\s{0,4}"
+                    + pre_b
+                    + al_esc
+                    + post_b
+                )
+                # Preserve case for single-letter SI units (m vs M, s vs S); allow IGNORECASE for multi-char text synonyms
+                flags = 0 if len(al) <= 2 and al.isalpha() else re.IGNORECASE
+                if re.search(near_pat, gt["paper_text_norm"], flags):
+                    matched_alias = True
+                    break
+            if not matched_alias:
+                return False, f"unit_mismatch (slide='{ab} {raw_unit or canon_unit}', source_units={sorted(known_units)})"
 
     return True, None
 
@@ -596,6 +676,9 @@ def audit_deck(
                     for junk in PLACEHOLDER_JUNK_STRINGS:
                         if junk in low_t:
                             add_issue("error", "template_hygiene", s_idx, "leftover_placeholder_prompt", f"Leftover placeholder text found: '{junk}'.")
+                    tok_m = PLACEHOLDER_TOKEN_RE.search(txt)
+                    if tok_m:
+                        add_issue("error", "template_hygiene", s_idx, "leftover_placeholder_prompt", f"Unfilled draft placeholder token '{tok_m.group(0)}' found on slide.")
 
                     # Check font sizes & text overflow estimate
                     para_texts = [p.text for p in sh.text_frame.paragraphs if p.text.strip()]
