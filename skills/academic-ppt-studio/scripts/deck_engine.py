@@ -213,18 +213,33 @@ def _image_natural_size_from_blob(blob: bytes) -> Tuple[int, int]:
     return (0, 0)
 
 
+# Legacy default MS Office theme colors that look dated/muddy when inherited blindly
+_LEGACY_OFFICE_ACCENT1 = {"#4F81BD", "#5B9BD5", "#4472C4"}
+_LEGACY_OFFICE_ACCENT2 = {"#C0504D", "#ED7D31"}
+_MUDDY_OFFICE_CARD_BG = {"#EEECE1", "#E7E6E6", "#ECEAE0", "#F3F1E8"}
+
+NATURE_CHART_PALETTE: List[str] = [
+    "#1B365D",  # Deep Nature Navy
+    "#0F766E",  # Academic Teal
+    "#D97706",  # Warm Okabe-Ito Amber
+    "#2563EB",  # Crisp Royal Blue
+    "#7C3AED",  # Scholarly Violet
+]
+
+
 def _extract_palette(source_pptx: Optional[Path], plan_theme: Optional[Dict[str, Any]]) -> Dict[str, str]:
     palette = {
         "bg": "#FFFFFF",
-        "text": "#1E293B",
+        "text": "#0F172A",
         "muted": "#475569",
-        "primary": "#1D4ED8",
+        "primary": "#1B365D",
         "accent": "#0F766E",
         "accent_soft": "#EFF6FF",
         "card_bg": "#F8FAFC",
+        "card_elevated": "#FFFFFF",
         "border": "#CBD5E1",
-        "highlight_row": "#DBEAFE",
-        "warn_bg": "#FEF3C7",
+        "highlight_row": "#E0F2FE",
+        "warn_bg": "#FFFBEB",
         "warn_text": "#92400E",
     }
     if source_pptx and source_pptx.exists():
@@ -249,14 +264,22 @@ def _extract_palette(source_pptx: Optional[Path], plan_theme: Optional[Dict[str,
                         palette["bg"] = cs["lt1"]
                     if cs.get("dk1"):
                         palette["text"] = cs["dk1"]
-                    if cs.get("accent1"):
-                        palette["primary"] = cs["accent1"]
-                    if cs.get("accent2"):
-                        palette["accent"] = cs["accent2"]
-                    elif cs.get("dk2"):
+                    # Preserve authentic institutional colors; upgrade dated legacy MS Office defaults to Nature navy+teal
+                    a1 = cs.get("accent1", "").upper()
+                    a2 = cs.get("accent2", "").upper()
+                    if a1 and a1 not in _LEGACY_OFFICE_ACCENT1:
+                        palette["primary"] = a1
+                    if a2 and a2 not in _LEGACY_OFFICE_ACCENT2:
+                        palette["accent"] = a2
+                    elif cs.get("dk2") and cs["dk2"].upper() not in ("#1F497D", "#44546A"):
                         palette["accent"] = cs["dk2"]
-                    if cs.get("lt2"):
-                        palette["card_bg"] = cs["lt2"]
+                    # Never let muddy Office beige/tan lt2 (#EEECE1) pollute academic cards
+                    lt2 = cs.get("lt2", "").upper()
+                    if lt2 and lt2 not in _MUDDY_OFFICE_CARD_BG:
+                        lr, lg, lb = hex_to_rgb(lt2)
+                        is_warm_beige = (lr - lb) >= 8 and relative_luminance((lr, lg, lb)) > 0.65
+                        if not is_warm_beige:
+                            palette["card_bg"] = lt2
         except Exception:
             pass
 
@@ -272,8 +295,8 @@ def _extract_palette(source_pptx: Optional[Path], plan_theme: Optional[Dict[str,
 
     pr, pg, pb = hex_to_rgb(palette["primary"])
     br, bg_g, bb = hex_to_rgb(palette["bg"])
-    palette["accent_soft"] = rgb_to_hex((int(br * 0.90 + pr * 0.10), int(bg_g * 0.90 + pg * 0.10), int(bb * 0.90 + pb * 0.10)))
-    palette["highlight_row"] = rgb_to_hex((int(br * 0.84 + pr * 0.16), int(bg_g * 0.84 + pg * 0.16), int(bb * 0.84 + pb * 0.16)))
+    palette["accent_soft"] = rgb_to_hex((int(br * 0.93 + pr * 0.07), int(bg_g * 0.93 + pg * 0.07), int(bb * 0.93 + pb * 0.07)))
+    palette["highlight_row"] = rgb_to_hex((int(br * 0.87 + pr * 0.13), int(bg_g * 0.87 + pg * 0.13), int(bb * 0.87 + pb * 0.13)))
     return palette
 
 
@@ -506,10 +529,11 @@ def _add_kpi_strip(
     ids: List[int] = []
     gap = 0.22
     card_w = (width_in - gap * (len(items) - 1)) / len(items)
+    kpi_accents = [palette["primary"], palette["accent"], "#D97706", "#2563EB"]
     for idx, kpi in enumerate(items):
         cx = left_in + idx * (card_w + gap)
-        acc = palette["primary"] if idx % 2 == 0 else palette["accent"]
-        card = _add_rect(slide, cx, top_in, card_w, height_in, fill_hex=palette["card_bg"], border_hex=palette["border"], border_pt=0.75, rounded=True)
+        acc = kpi_accents[idx % len(kpi_accents)]
+        card = _add_rect(slide, cx, top_in, card_w, height_in, fill_hex=palette.get("card_elevated", "#FFFFFF"), border_hex=palette["border"], border_pt=0.75, rounded=True)
         bar = _add_rect(slide, cx, top_in, card_w, 0.06, fill_hex=acc)
         tb = slide.shapes.add_textbox(_in(cx + 0.12), _in(top_in + 0.09), _in(card_w - 0.24), _in(height_in - 0.14))
         tf = tb.text_frame
@@ -798,12 +822,17 @@ def _add_takeaway_bar(
     body_font: str,
     palette: Dict[str, str],
 ) -> Tuple[List[int], bool]:
-    bg = _add_rect(slide, left_in, top_in, width_in, height_in, fill_hex=palette["accent_soft"], border_hex=palette["primary"], border_pt=0.9, rounded=True)
+    from pptx.enum.text import MSO_ANCHOR  # type: ignore
+
+    # Clean executive takeaway banner: soft tint fill + hairline border + crisp left accent stripe
+    bg = _add_rect(slide, left_in, top_in, width_in, height_in, fill_hex="#EFF6FF", border_hex="#DBEAFE", border_pt=0.6, rounded=False)
+    stripe = _add_rect(slide, left_in, top_in, 0.08, height_in, fill_hex=palette["primary"])
     tb, _, ov = _add_textbox_fitted(
-        slide, left_in + 0.14, top_in + 0.05, width_in - 0.28, height_in - 0.10,
+        slide, left_in + 0.18, top_in + 0.04, width_in - 0.30, height_in - 0.08,
         text, body_font, palette["text"], preferred_pt=13.5, min_pt=11.0, bold=True
     )
-    return ([bg.shape_id, tb.shape_id], ov)
+    tb.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+    return ([bg.shape_id, stripe.shape_id, tb.shape_id], ov)
 
 
 def _add_aspect_locked_figure_panel(
@@ -821,7 +850,7 @@ def _add_aspect_locked_figure_panel(
 ) -> List[int]:
     """Place an aspect-ratio-locked figure inside a framed academic card with semantic badge + caption."""
     ids: List[int] = []
-    card = _add_rect(slide, left_in, top_in, width_in, height_in, fill_hex=palette["card_bg"], border_hex=palette["border"], border_pt=0.75, rounded=True)
+    card = _add_rect(slide, left_in, top_in, width_in, height_in, fill_hex=palette.get("card_elevated", "#FFFFFF"), border_hex=palette["border"], border_pt=0.75, rounded=True)
     ids.append(card.shape_id)
 
     asset_id = fig_spec.get("asset_id")
@@ -975,7 +1004,7 @@ def _add_native_chart_panel(
         )
     meta["has_data"] = bool(categories and series_list)
 
-    card = _add_rect(slide, left_in, top_in, width_in, height_in, fill_hex=palette["card_bg"], border_hex=palette["border"], border_pt=0.75, rounded=True)
+    card = _add_rect(slide, left_in, top_in, width_in, height_in, fill_hex=palette.get("card_elevated", "#FFFFFF"), border_hex=palette["border"], border_pt=0.75, rounded=True)
     ids.append(card.shape_id)
 
     badge_txt = ASSET_KIND_BADGES_ZH["native_chart"] if is_zh else ASSET_KIND_BADGES["native_chart"]
@@ -1042,16 +1071,32 @@ def _add_native_chart_panel(
     else:
         chart.has_title = False
 
-    series_colors = [palette["primary"], palette["accent"], "#6366F1", "#D97706", "#DC2626"]
+    series_colors = list(NATURE_CHART_PALETTE)
     for idx, sr in enumerate(chart.series):
         col = series_colors[idx % len(series_colors)]
         try:
             if xl_type in (XL_CHART_TYPE.LINE_MARKERS, XL_CHART_TYPE.LINE):
                 sr.format.line.color.rgb = _rgb(col)
-                sr.format.line.width = Pt(2.2)
+                sr.format.line.width = Pt(2.4)
             else:
                 sr.format.fill.solid()
                 sr.format.fill.fore_color.rgb = _rgb(col)
+                # On single-series bar/column charts, highlight 'Ours'/'本文' (or last bar) in crisp Nature teal (#0F766E)
+                if len(series_list) == 1 and len(categories) >= 2:
+                    hl_idx = None
+                    for ci, cname in enumerate(categories):
+                        clow = str(cname).lower()
+                        if any(k in clow for k in ("ours", "proposed", "this work", "本文", "本方法", "本研究")):
+                            hl_idx = ci
+                            break
+                    if hl_idx is None:
+                        hl_idx = len(categories) - 1
+                    try:
+                        pt_el = sr.points[hl_idx]
+                        pt_el.format.fill.solid()
+                        pt_el.format.fill.fore_color.rgb = _rgb(NATURE_CHART_PALETTE[1])
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -1059,6 +1104,14 @@ def _add_native_chart_panel(
         val_axis = chart.value_axis
         val_axis.tick_labels.font.name = body_font
         val_axis.tick_labels.font.size = Pt(9.5)
+        val_axis.tick_labels.font.color.rgb = _rgb("#334155")
+        try:
+            val_axis.has_major_gridlines = True
+            val_axis.major_gridlines.format.line.color.rgb = _rgb("#E2E8F0")
+            val_axis.major_gridlines.format.line.width = Pt(0.6)
+            val_axis.format.line.color.rgb = _rgb("#CBD5E1")
+        except Exception:
+            pass
         all_vals = [float(v) for sr in series_list for v in sr["values"]]
         if all_vals and min(all_vals) >= 0 and bool(chart_spec.get("show_data_labels", True)):
             vmax = max(all_vals)
@@ -1072,9 +1125,15 @@ def _add_native_chart_panel(
                 for r in p.runs:
                     r.font.name = body_font
                     r.font.size = Pt(10)
+                    r.font.color.rgb = _rgb("#334155")
         cat_axis = chart.category_axis
         cat_axis.tick_labels.font.name = body_font
         cat_axis.tick_labels.font.size = Pt(9.5)
+        cat_axis.tick_labels.font.color.rgb = _rgb("#1E293B")
+        try:
+            cat_axis.format.line.color.rgb = _rgb("#CBD5E1")
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -1083,7 +1142,9 @@ def _add_native_chart_panel(
         plot.has_data_labels = bool(chart_spec.get("show_data_labels", True))
         if plot.has_data_labels:
             plot.data_labels.font.name = body_font
-            plot.data_labels.font.size = Pt(9.0)
+            plot.data_labels.font.size = Pt(9.5)
+            plot.data_labels.font.bold = True
+            plot.data_labels.font.color.rgb = _rgb("#0F172A")
     except Exception:
         pass
 
