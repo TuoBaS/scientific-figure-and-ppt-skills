@@ -453,7 +453,8 @@ def render_diagram_figure(
     svg_path = output_dir / f"{basename}.svg"
     pdf_path = output_dir / f"{basename}.pdf"
     png_path = output_dir / f"{basename}.png"
-    repro_path = output_dir / "plot_reproduce.py"
+    repro_path = output_dir / "reproduce_figure.py"
+    legacy_repro_path = output_dir / "plot_reproduce.py"
 
     # Build provenance mapping for all compartments, nodes, and edges
     mapping_elements: List[Dict[str, Any]] = []
@@ -519,20 +520,25 @@ def render_diagram_figure(
         _render_diagram_stdlib_svg(spec, comps, nodes, raw_edges, node_styles, font_info["font_stack"], svg_path)
         conv = convert_svg_to_pdf_and_png(svg_path, pdf_path=pdf_path, png_path=png_path, dpi=spec["export"]["dpi"])
         _write_diagram_reproduce_script(
-        repro_path, spec_copy_name, input_dir, source_hashes,
-        export_meta={"journal": journal_name, "dpi": int(spec["export"]["dpi"]), "formats": spec["export"]["formats"]},
-    )
+            repro_path, spec_copy_name, input_dir, source_hashes,
+            export_meta={"journal": journal_name, "dpi": int(spec["export"]["dpi"]), "formats": spec["export"]["formats"]},
+        )
+        write_text(legacy_repro_path, repro_path.read_text(encoding="utf-8"))
         mapping_doc = {
+            "schema_version": "2.0.0",
             "mode": "diagram",
             "backend": "stdlib_svg_fallback",
             "source_files": [{"filename": k, "sha256": v} for k, v in sorted(source_hashes.items())],
             "element_count": len(mapping_elements),
             "elements": mapping_elements,
+            "by_element": {e["element_id"]: e for e in mapping_elements},
         }
         write_json(output_dir / "source_data_mapping.json", mapping_doc)
+        write_json(output_dir / "data_provenance.json", mapping_doc)
+        write_json(work_dir / "data_provenance.json", mapping_doc)
         return {
             "backend": "stdlib_svg_fallback",
-            "exports": {"svg": str(svg_path), "pdf": conv.get("pdf"), "png": conv.get("png"), "reproduce_script": str(repro_path), "source_data_mapping": str(output_dir / "source_data_mapping.json")},
+            "exports": {"svg": str(svg_path), "pdf": conv.get("pdf"), "png": conv.get("png"), "reproduce_script": str(repro_path), "legacy_reproduce_script": str(legacy_repro_path), "source_data_mapping": str(output_dir / "source_data_mapping.json"), "data_provenance": str(output_dir / "data_provenance.json")},
             "font_info": font_info,
             "panel_audits": [],
             "diagram_audit": {"node_count": len(nodes), "edge_count": len(raw_edges), "compartment_count": len(comps), "labels": [n.get("label", "") for n in nodes]},
@@ -815,6 +821,15 @@ def render_diagram_figure(
     plt.close(fig)
 
     extra_exports: Dict[str, str] = {}
+    try:
+        from PIL import Image  # type: ignore
+
+        gray_p = output_dir / f"{basename}_grayscale.png"
+        with Image.open(png_path) as im:
+            im.convert("L").save(gray_p, dpi=(dpi, dpi))
+        extra_exports["grayscale_png"] = str(gray_p)
+    except Exception:
+        pass
     if "pptx" in spec.get("export", {}).get("formats", []):
         pp = output_dir / f"{basename}.pptx"
         ok_pptx, msg_pptx = export_figure_pptx(
@@ -837,23 +852,30 @@ def render_diagram_figure(
         repro_path, spec_copy_name, input_dir, source_hashes,
         export_meta={"journal": journal_name, "dpi": int(spec["export"]["dpi"]), "formats": spec["export"]["formats"]},
     )
+    write_text(legacy_repro_path, repro_path.read_text(encoding="utf-8"))
     mapping_doc = {
+        "schema_version": "2.0.0",
         "mode": "diagram",
         "backend": "matplotlib",
         "journal_preset": journal_name,
         "source_files": [{"filename": k, "sha256": v} for k, v in sorted(source_hashes.items())],
         "element_count": len(mapping_elements),
         "elements": mapping_elements,
+        "by_element": {e["element_id"]: e for e in mapping_elements},
     }
     write_json(output_dir / "source_data_mapping.json", mapping_doc)
+    write_json(output_dir / "data_provenance.json", mapping_doc)
+    write_json(work_dir / "data_provenance.json", mapping_doc)
 
     exports_dict = {
         "svg": str(svg_path),
         "pdf": str(pdf_path),
         "png": str(png_path),
         "reproduce_script": str(repro_path),
+        "legacy_reproduce_script": str(legacy_repro_path),
         "spec_json": str(output_dir / spec_copy_name),
         "source_data_mapping": str(output_dir / "source_data_mapping.json"),
+        "data_provenance": str(output_dir / "data_provenance.json"),
     }
     exports_dict.update(extra_exports)
 

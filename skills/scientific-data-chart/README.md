@@ -1,68 +1,67 @@
-# Scientific Figure Studio (`scientific-figure-studio`)
+# Scientific Figure Studio (`scientific-figure-studio` v5)
 
-A source-bound **Scientific Data Chart Generation, Biological Mechanism Diagramming, and Source-Preserving Figure Editing** Skill for reproducible publication-grade scientific workflows (`challenge-1bd90d8a`).
+A dual-engine **Scientific Data Chart Generation, Primary-Biology Hybrid Figure Composition, and Forensic Source-Preserving SVG/Script Editing** Skill for reproducible publication-grade workflows (`challenge-1bd90d8a`).
 
 - **Author**: `咕咕嘎嘎`
 - **Public GitHub URL**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/scientific-data-chart
-- **Core Goal**: Transform experimental tables, primary biological literature PDFs, or existing draft figures into **100% editable vector deliverables** (`.svg`, `.pdf`, `>=300 DPI .png`, optional `.pptx`, and portable `plot_reproduce.py`) with **bidirectional element-to-source provenance** and **6-checkpoint automated QA**.
+- **Core Goal**: Transform experimental tables, multi-page biological literature PDFs, or existing external SVGs/scripts into **100% editable vector deliverables** (`.svg`, `.pdf`, `>=300 DPI .png`, grayscale print-check `.png`, optional `.pptx`, standalone `reproduce_figure.py`) with **bidirectional element-to-source provenance (`data_provenance.json`)**, **C14N untouched-XML edit proofs (`svg_diff.json`)**, and **6-checkpoint automated QA**.
 
 ## Directory Structure
 
 ```text
 submission/
-├── SKILL.md                         # Single Golden Path playbook with Turn-1 inline JSON recipes
+├── SKILL.md                         # 3-Mode Routing playbook (Mode A/B/C) + 2-Pass Self-Critique
 ├── README.md                        # Installation, architecture, usage, dependencies, and limits
-├── SUBMISSION.md                    # Challenge summary (好任务 / 好作品 / 好效果 + 10-suite local table)
+├── SUBMISSION.md                    # Challenge summary (好任务 / 好作品 / 好效果 + local validation matrix)
 ├── GITHUB_URL.txt                   # Public GitHub repository link for this Skill
 ├── assets/
-│   ├── journal_presets.json         # 7 journal presets + 6 colorblind-safe palettes + node styles
-│   ├── figure_spec_schema.json      # Unified declarative JSON schema (19 chart types / diagram / edit)
-│   └── qa_checklist.json            # 6-checkpoint QA rules (10 hard blockers vs 11 advisory warnings)
+│   ├── journal_presets.json         # 8 journal presets (incl. ACS) + 6 colorblind-safe palettes + node styles
+│   ├── figure_spec_schema.json      # Unified declarative JSON schema (19 chart types, secondary_y, brackets)
+│   └── qa_checklist.json            # 6-checkpoint QA rules (11 hard blockers incl. COLLATERAL_EDIT_DAMAGE)
 ├── references/
 │   ├── method_and_qa_guide.md       # Typography, baseline/error-bar ethics, and 6-checkpoint QA guide
-│   ├── examples_cookbook.md         # Illustrative examples for Chart, Biological Mechanism, and Edit
+│   ├── examples_cookbook.md         # Illustrative examples for Chart, Mechanism, Edit, and Mode B sci_style
 │   └── benchmark_and_eval_guide.md  # 6 reusable scientific figure benchmark archetypes & rubric matrix
 └── scripts/
-    ├── common_io.py                 # Multi-format I/O (CSV/TSV/XLSX/JSON/PDF/MD/SVG), fonts, stats, PPTX
-    ├── inspect_inputs.py            # Step 1 forensic inspector + full PDF page index + draft skeleton
-    ├── chart_engine.py              # Publication chart engine (19 chart types + stdlib SVG fallback)
+    ├── common_io.py                 # Multi-format I/O, per-group stats, PDF tables, SVG inventory & C14N diff
+    ├── inspect_inputs.py            # Turn-1 forensic inspector (tables, PDF index/tables, SVG DOM, .py/.R)
+    ├── chart_engine.py              # Mode A declarative engine (19 types, brackets, secondary_y, stdlib SVG)
     ├── diagram_engine.py            # Layered biological mechanism / pathway / flowchart engine
-    ├── edit_engine.py               # Source-preserving SVG DOM, Python script patch, and spec-diff editor
-    ├── sci_style.py                 # Journal rcParams, Okabe-Ito palette & publication export utility
-    ├── audit_and_package.py         # 6-checkpoint QA auditor + gold-standard reports + zero-null result.json
-    ├── run_pipeline.py              # 1-command orchestrator (--spec, auto extra_contract_fields, --export-pptx)
+    ├── sci_style.py                 # Mode B composable publication helpers + ProvenanceRecorder + bundle saver
+    ├── edit_engine.py               # Mode C forensic surgical SVG DOM (C14N verified) & Python script editor
+    ├── audit_and_package.py         # 6-checkpoint QA, visual_craft_metrics, gold standard & zero-null result.json
+    ├── run_pipeline.py              # 1-command orchestrator (Mode A --spec, Mode B/C --audit-existing --starting-svg)
     └── self_check.py                # Zero-side-effect packaging & E2E smoke verifier
+```
+
+## Quickstart (3-Mode Routing)
+
+```bash
+# Step 1: Turn-1 forensic inspection (tables + grouped stats, full PDF text/tables, external SVG inventory, scripts)
+python -B scripts/inspect_inputs.py --input-dir /input --work-dir /app/work --emit-skeleton
+
+# Mode A: Declarative chart or biological diagram spec
+python -B scripts/run_pipeline.py --spec /app/work/figure_spec.json \
+  --input-dir /input --work-dir /app/work --output-dir /app/output
+
+# Mode B: Bespoke Matplotlib using scripts/sci_style.py (ProvenanceRecorder + save_editable_bundle) -> audit & package
+python -B /app/output/reproduce_figure.py
+python -B scripts/run_pipeline.py --audit-existing \
+  --script /app/output/reproduce_figure.py --mapping /app/output/data_provenance.json \
+  --input-dir /input --work-dir /app/work --output-dir /app/output
+
+# Mode C: Forensic surgical edit on external SVG/script with C14N untouched-layer proof
+python -B scripts/run_pipeline.py --audit-existing \
+  --starting-svg /input/source.svg --edited-ids "text_1,legend_1" \
+  --script /app/output/reproduce_figure.py \
+  --input-dir /input --work-dir /app/work --output-dir /app/output
+
+# Standalone zero-side-effect packaging & E2E smoke check
+python -B scripts/self_check.py
 ```
 
 ## Dependencies & Graceful Fallbacks
 
 - **Required**: Python 3.9+ standard library (`csv`, `json`, `xml.etree.ElementTree`, `zipfile`, `hashlib`, `math`, `statistics`, `re`, `subprocess`).
-- **Recommended (preinstalled in standard scientific Python environments)**:
-  - `matplotlib` + `numpy`: primary publication vector/raster renderer (`svg.fonttype='none'`, `pdf.fonttype=42`, `dpi>=300`). Falls back to a pure-stdlib SVG renderer if unavailable.
-  - `Pillow` (`PIL`): pure-Pillow visual QA (dimensions, DPI, blank-canvas detection, edge-clipping ink check).
-  - `pymupdf` (`fitz`) or `pypdf` or `pdftotext`: full multi-page PDF text extraction; `pymupdf` / `cairosvg` / `rsvg-convert` / `inkscape` for SVG-to-PDF/PNG export.
-  - `openpyxl` (optional): `.xlsx` reading falls back cleanly to a built-in pure-stdlib ZIP+XML reader.
-  - `python-pptx` (optional): enables editable 16:9 `.pptx` slide export (`--export-pptx`); logs an advisory warning if absent.
-- **Fonts**: Auto-discovered at runtime via `fc-list` and `matplotlib.font_manager` (`Arial`, `Helvetica`, `Liberation Sans`, `DejaVu Sans`; CJK: `Noto Sans CJK SC`, `Source Han Sans SC`, `WenQuanYi Micro Hei`, `Microsoft YaHei`, `SimHei`, `DengXian`, `PingFang SC`) with `axes.unicode_minus=False`.
-
-## Quickstart
-
-```bash
-# 1. Inspect inputs, write full page-indexed PDF text, and emit draft_figure_spec.json
-python -B scripts/inspect_inputs.py \
-  --input-dir /input --work-dir /app/work --emit-skeleton
-
-# 2. Render/edit deliverables, run 6-checkpoint QA, and package zero-null /app/output/result.json
-python -B scripts/run_pipeline.py \
-  --spec /app/work/figure_spec.json \
-  --input-dir /input --work-dir /app/work --output-dir /app/output
-
-# 3. Standalone zero-side-effect self-check
-python -B scripts/self_check.py
-```
-
-## Scope Limits & Failure Handling
-
-- Does **not** alter statistical hypothesis testing or fabricate missing rows, columns, p-values, or biological relations; missing numeric cells (`NA`, `NaN`, empty) are excluded transparently with exact valid `n` reported.
-- Normalizes equivalent scientific unit spellings (`ug/mL` == `μg/mL`, `uM` == `μM`, `degC` == `°C`, `sec` == `s`), ignores non-unit header parentheticals (`(n=3)`, `(raw)`), and exempts dimensionless axes (`Fold Change`, `AUROC`, `Score`, `Normalized`, `Count`) to eliminate false-positive hard blockers.
-- Exits `0` (`status="completed"`) whenever `hard_blocker_count == 0`; exits `2` (`status="partial"`) with actionable `[HARD_BLOCKER:...]` diagnostics only for genuine scientific or deliverable failures.
+- **Recommended**: `matplotlib` + `numpy` (falls back to pure-stdlib SVG if absent), `Pillow` (visual QA + grayscale print-check PNG), `pymupdf` (`fitz`) / `pypdf` / `pdftotext` (PDF text & table extraction + SVG->PDF/PNG), optional `scipy` (exact Student-t p-values; falls back to Cornish-Fisher approximation), optional `openpyxl` (pure-stdlib ZIP+XML `.xlsx` fallback), optional `python-pptx` (16:9 editable slide export).
+- **Fonts**: Auto-discovered via `fc-list` and `matplotlib.font_manager` for Latin & CJK sans-serif with `axes.unicode_minus=False`.

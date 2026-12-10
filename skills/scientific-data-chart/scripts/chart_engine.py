@@ -23,6 +23,7 @@ from common_io import (
     load_table,
     parse_float,
     resolve_input_path,
+    t_critical_95,
     write_json,
     write_text,
 )
@@ -443,6 +444,7 @@ def render_chart_figure(
 
     mapping_elements: List[Dict[str, Any]] = []
     by_source_row: Dict[str, Dict[str, List[str]]] = {}
+    by_source_column: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
     panel_audits: List[Dict[str, Any]] = []
     warnings_out: List[Dict[str, str]] = []
 
@@ -485,12 +487,21 @@ def render_chart_figure(
         by_source_row.setdefault(tbl["filename"], {})
         for r_idx in row_indices:
             by_source_row[tbl["filename"]].setdefault(str(r_idx), []).append(element_id)
+        by_source_column.setdefault(tbl["filename"], {})
+        for c_name in columns:
+            if c_name:
+                by_source_column[tbl["filename"]].setdefault(c_name, []).append({
+                    "element_id": element_id,
+                    "panel_id": panel_id,
+                    "series_name": series_name,
+                })
 
     basename = spec["export"]["basename"]
     svg_path = output_dir / f"{basename}.svg"
     pdf_path = output_dir / f"{basename}.pdf"
     png_path = output_dir / f"{basename}.png"
-    repro_path = output_dir / "plot_reproduce.py"
+    repro_path = output_dir / "reproduce_figure.py"
+    legacy_repro_path = output_dir / "plot_reproduce.py"
 
     if not mpl_available:
         # Prepare lightweight panel summaries and emit pure-stdlib SVG fallback
@@ -530,19 +541,30 @@ def render_chart_figure(
             repro_path, spec_copy_name, input_dir, output_dir, source_hashes,
             export_meta={"journal": journal_name, "dpi": int(spec["export"]["dpi"]), "formats": spec["export"]["formats"]},
         )
+        write_text(legacy_repro_path, repro_path.read_text(encoding="utf-8"))
         mapping_doc = {
+            "schema_version": "2.0.0",
             "mode": "chart",
             "backend": "stdlib_svg_fallback",
             "matplotlib_error": mpl_err,
             "source_files": [{"filename": k, "sha256": v} for k, v in source_hashes.items()],
             "element_count": len(mapping_elements),
             "elements": mapping_elements,
+            "by_element": {e["element_id"]: e for e in mapping_elements},
+            "by_source_column": by_source_column,
             "by_source_row": by_source_row,
         }
         write_json(output_dir / "source_data_mapping.json", mapping_doc)
+        write_json(output_dir / "data_provenance.json", mapping_doc)
+        write_json(work_dir / "data_provenance.json", mapping_doc)
         return {
             "backend": "stdlib_svg_fallback",
-            "exports": {"svg": str(svg_path), "pdf": conv.get("pdf"), "png": conv.get("png"), "reproduce_script": str(repro_path)},
+            "exports": {
+                "svg": str(svg_path), "pdf": conv.get("pdf"), "png": conv.get("png"),
+                "reproduce_script": str(repro_path), "legacy_reproduce_script": str(legacy_repro_path),
+                "source_data_mapping": str(output_dir / "source_data_mapping.json"),
+                "data_provenance": str(output_dir / "data_provenance.json"),
+            },
             "font_info": font_info,
             "panel_audits": panel_audits,
             "mapping": mapping_doc,
@@ -676,40 +698,45 @@ def render_chart_figure(
             ax.set_axisbelow(True)
             ax.grid(axis="y", linestyle="--", alpha=preset["grid_alpha"], linewidth=0.6, color="#94A3B8")
 
-        # Helper to render significance brackets cleanly above plotted bars/boxes
+        # Helper to render significance brackets cleanly above plotted bars/boxes (supports both 'significance' and 'significance_brackets')
         def draw_significance_brackets(cat_positions: Dict[str, float], y_top_data: float, item_tops: Optional[Dict[str, float]] = None) -> None:
-            sigs = p.get("significance") or []
+            sigs = list(p.get("significance") or []) + list(p.get("significance_brackets") or [])
             if not sigs:
                 return
             y_lo, y_hi = ax.get_ylim()
             span = max(y_hi - y_lo, abs(y_top_data) * 0.2, 1e-6)
-            step = span * 0.095
+            step = span * 0.10
             max_y_used = y_hi
             placed_spans: List[Tuple[float, float, float]] = []
             for sig in sigs:
-                g1, g2 = str(sig.get("group1", "")), str(sig.get("group2", ""))
-                lbl = str(sig.get("label", "*"))
-                if g1 not in cat_positions or g2 not in cat_positions:
+                g1_raw = sig.get("x1") if sig.get("x1") is not None else sig.get("group1", "")
+                g2_raw = sig.get("x2") if sig.get("x2") is not None else sig.get("group2", "")
+                lbl = str(sig.get("label") or sig.get("text") or "*")
+                g1, g2 = str(g1_raw), str(g2_raw)
+                p1 = cat_positions.get(g1) if g1 in cat_positions else parse_float(g1_raw)
+                p2 = cat_positions.get(g2) if g2 in cat_positions else parse_float(g2_raw)
+                if p1 is None or p2 is None:
                     continue
-                x1, x2 = sorted([cat_positions[g1], cat_positions[g2]])
+                x1, x2 = sorted([float(p1), float(p2)])
                 local_top = max(
                     (item_tops or {}).get(g1, y_top_data),
                     (item_tops or {}).get(g2, y_top_data),
                 )
-                y_b = local_top + span * 0.065
-                if sig.get("y_fraction") is not None:
+                if sig.get("y") is not None:
+                    y_b = float(sig["y"])
+                elif sig.get("y_fraction") is not None:
                     y_b = y_lo + float(sig["y_fraction"]) * span
                 else:
-                    # Only lift vertically if horizontally overlapping a previously placed bracket
+                    y_b = local_top + span * 0.07
                     for px1, px2, py in placed_spans:
                         if not (x2 < px1 - 0.05 or x1 > px2 + 0.05):
                             y_b = max(y_b, py + step)
                 placed_spans.append((x1, x2, y_b))
                 h_tick = span * 0.024
-                ax.plot([x1, x1, x2, x2], [y_b - h_tick, y_b, y_b, y_b - h_tick], color="#1A202C", lw=0.9, clip_on=False)
-                ax.text((x1 + x2) / 2.0, y_b + span * 0.012, lbl, ha="center", va="bottom",
-                        fontsize=preset["annotation_size"], fontweight="bold", color="#1A202C")
-                max_y_used = max(max_y_used, y_b + span * 0.12)
+                ax.plot([x1, x1, x2, x2], [y_b - h_tick, y_b, y_b, y_b - h_tick], color="#1A202C", lw=0.95, clip_on=False, zorder=6)
+                ax.text((x1 + x2) / 2.0, y_b + span * 0.014, lbl, ha="center", va="bottom",
+                        fontsize=preset["annotation_size"], fontweight="bold", color="#1A202C", zorder=7)
+                max_y_used = max(max_y_used, y_b + span * 0.14)
             if max_y_used > y_hi:
                 ax.set_ylim(y_lo, max_y_used)
 
@@ -1015,6 +1042,14 @@ def render_chart_figure(
                         if want_reg:
                             ax.plot(x_line, y_line, "--", color="#1E293B", linewidth=1.35, label="OLS fit", zorder=4)
                             auxiliary_legend_labels.append("OLS fit")
+                            if ols["n"] >= 3 and p.get("show_regression_ci", True):
+                                n_reg = int(ols["n"])
+                                mx_r = sum(all_x) / n_reg
+                                sxx_r = sum((xv - mx_r) ** 2 for xv in all_x)
+                                resid_r = sum((yv - (ols["slope"] * xv + ols["intercept"])) ** 2 for xv, yv in zip(all_x, all_y))
+                                s_err_r = math.sqrt(max(resid_r / (n_reg - 2), 0.0))
+                                half_ci = t_critical_95(n_reg - 2) * s_err_r * np.sqrt((1.0 / n_reg) + ((x_line - mx_r) ** 2) / max(sxx_r, 1e-15))
+                                ax.fill_between(x_line, y_line - half_ci, y_line + half_ci, color="#94A3B8", alpha=0.20, linewidth=0, zorder=2.4)
                         if ctype == "parity":
                             stat_txt = f"$R^2$ = {ols['r2']:.3f}\nRMSE = {ols['parity_rmse']:.3g}\nMAE = {ols['parity_mae']:.3g}\nn = {ols['n']}"
                         else:
@@ -1604,6 +1639,36 @@ def render_chart_figure(
                 ax.text(0.02, 0.02, f"Note: y-axis starts at {p['ylim'][0]} ({p['baseline_override_justification']})",
                         transform=ax.transAxes, fontsize=max(preset["annotation_size"] - 1.0, 6.0), color="#991B1B")
 
+        # Optional secondary y-axis overlay on line/bar panels for mixed-unit series
+        sec_y = p.get("secondary_y")
+        extra_leg_handles: List[Any] = []
+        extra_leg_labels: List[str] = []
+        if isinstance(sec_y, dict) and sec_y.get("col") and ctype in {"line", "bar", "grouped_bar"}:
+            s2_col = str(sec_y["col"])
+            if s2_col in tbl["columns"]:
+                is_x_num_s2 = x_col in tbl["numeric_columns"] and ctype == "line"
+                e_s2 = _aggregate_series(rows, x_col, s2_col, None, agg, is_x_num_s2)
+                if e_s2:
+                    ax2_s = ax.twinx()
+                    ax2_s.spines["top"].set_visible(False)
+                    xs_s2 = [float(e["x"]) if is_x_num_s2 else float(i) for i, e in enumerate(e_s2)]
+                    ys_s2 = [float(e["y"]) for e in e_s2]
+                    c_s2 = str(sec_y.get("color") or colors[min(len(series_plotted), len(colors) - 1)])
+                    s2_lbl = _format_axis_label(sec_y.get("label"), sec_y.get("unit"), s2_col)
+                    l_s2, = ax2_s.plot(xs_s2, ys_s2, color=c_s2, marker="D", ls="--", lw=preset["line_width"], label=s2_lbl, zorder=4)
+                    l_s2.set_gid(f"el_p{p_idx}_sec_y")
+                    ax2_s.set_ylabel(s2_lbl, color=c_s2)
+                    ax2_s.tick_params(axis="y", labelcolor=c_s2)
+                    series_plotted.append(s2_lbl)
+                    extra_leg_handles.append(l_s2)
+                    extra_leg_labels.append(s2_lbl)
+                    for ei, ent in enumerate(e_s2):
+                        register_element(f"el_p{p_idx}_sec_i{ei}", p["panel_id"], s2_lbl, len(series_plotted) - 1, ent["x"], ent["y"], ent["err"], ent["err_kind"], ent["n"], tbl, [x_col, s2_col], ent["row_indices"], ent["raw_values"])
+
+        # General significance_brackets support for line/scatter/other panels that didn't invoke draw_significance_brackets above
+        if p.get("significance_brackets") and ctype not in {"bar", "grouped_bar", "stacked_bar", "box", "violin", "pie", "donut", "heatmap"}:
+            draw_significance_brackets({}, ax.get_ylim()[1])
+
         for ref in p.get("reference_lines") or []:
             rv = float(ref["value"])
             ls_r = ref.get("style", "--")
@@ -1646,6 +1711,9 @@ def render_chart_figure(
 
         if show_leg_flag and len(series_plotted) > 1 and ctype not in {"dual_axis", "pie", "donut", "heatmap"}:
             handles, lbls_leg = ax.get_legend_handles_labels()
+            if extra_leg_handles:
+                handles = list(handles) + extra_leg_handles
+                lbls_leg = list(lbls_leg) + extra_leg_labels
             if handles:
                 if volcano_top_legend:
                     leg = ax.legend(
@@ -1702,6 +1770,15 @@ def render_chart_figure(
     exports_out["pdf"] = str(pdf_path)
     fig.savefig(png_path, format="png", dpi=dpi, **save_kw)
     exports_out["png"] = str(png_path)
+    try:
+        from PIL import Image  # type: ignore
+
+        gray_path = output_dir / f"{basename}_grayscale.png"
+        with Image.open(png_path) as im:
+            im.convert("L").save(gray_path, dpi=(dpi, dpi))
+        exports_out["grayscale_png"] = str(gray_path)
+    except Exception:
+        pass
 
     for extra_fmt in spec["export"]["formats"]:
         if extra_fmt in {"svg", "pdf", "png"}:
@@ -1734,20 +1811,28 @@ def render_chart_figure(
         repro_path, spec_copy_name, input_dir, output_dir, source_hashes,
         export_meta={"journal": journal_name, "dpi": dpi, "formats": spec["export"]["formats"]},
     )
+    write_text(legacy_repro_path, repro_path.read_text(encoding="utf-8"))
     exports_out["reproduce_script"] = str(repro_path)
+    exports_out["legacy_reproduce_script"] = str(legacy_repro_path)
     exports_out["spec_json"] = str(output_dir / spec_copy_name)
 
     mapping_doc = {
+        "schema_version": "2.0.0",
         "mode": "chart",
         "backend": "matplotlib",
         "journal_preset": journal_name,
         "source_files": [{"filename": k, "sha256": v} for k, v in sorted(source_hashes.items())],
         "element_count": len(mapping_elements),
         "elements": mapping_elements,
+        "by_element": {e["element_id"]: e for e in mapping_elements},
+        "by_source_column": by_source_column,
         "by_source_row": by_source_row,
     }
     write_json(output_dir / "source_data_mapping.json", mapping_doc)
+    write_json(output_dir / "data_provenance.json", mapping_doc)
+    write_json(work_dir / "data_provenance.json", mapping_doc)
     exports_out["source_data_mapping"] = str(output_dir / "source_data_mapping.json")
+    exports_out["data_provenance"] = str(output_dir / "data_provenance.json")
 
     return {
         "backend": "matplotlib",

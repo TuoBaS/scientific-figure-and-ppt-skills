@@ -59,6 +59,11 @@
       "checkpoint": "export_format",
       "severity": "blocker",
       "description": "Rendered PNG preview could not be decoded or appears blank (>99.5% uniform single color)."
+    },
+    "COLLATERAL_EDIT_DAMAGE": {
+      "checkpoint": "editable_source",
+      "severity": "blocker",
+      "description": "Source-preserving SVG edit unexpectedly altered or dropped untouched XML layers outside declared edit targets."
     }
   },
   "advisory_warnings": {

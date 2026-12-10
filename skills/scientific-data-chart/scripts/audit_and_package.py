@@ -33,6 +33,7 @@ HARD_BLOCKER_CODES = {
     "MISSING_ERROR_BAR_DEFINITION",
     "ENTITY_SPELLING_MISMATCH",
     "BLANK_OR_CORRUPT_IMAGE",
+    "COLLATERAL_EDIT_DAMAGE",
 }
 
 DIMENSIONLESS_AXIS_RE = re.compile(
@@ -201,6 +202,17 @@ def inspect_png_visual(png_path: Path) -> Dict[str, Any]:
                             edge_hits += 1
             res["edge_ink_pixels"] = edge_hits
             res["edge_tight"] = edge_hits > 12
+
+            # Grayscale print distinguishability metric (unique quantized mid-tone luminance bins among colored pixels)
+            lum_bins: set[int] = set()
+            for r, g, b in pixels:
+                if abs(r - bg[0]) + abs(g - bg[1]) + abs(b - bg[2]) > 35:
+                    sat = max(r, g, b) - min(r, g, b)
+                    if sat >= 20:
+                        lum = int((0.299 * r + 0.587 * g + 0.114 * b) // 16)
+                        lum_bins.add(lum)
+            res["grayscale_luminance_bins"] = len(lum_bins)
+            res["grayscale_distinguishable"] = len(lum_bins) >= 2 or ratio > 0.01
     except Exception as exc:
         res["error"] = f"{type(exc).__name__}: {exc}"
     return res
@@ -532,6 +544,20 @@ def audit_figure_outputs(
             {"missing_entities": missing_entities},
         )
 
+    # 7. Source-preserving edit C14N untouched-layer preservation check
+    svg_diff = render_result.get("svg_diff")
+    untouched_pct: Optional[float] = None
+    collateral_dmg = False
+    if isinstance(svg_diff, dict):
+        untouched_pct = svg_diff.get("untouched_xml_preservation_pct")
+        collateral_dmg = bool(svg_diff.get("collateral_damage", False))
+        if collateral_dmg:
+            add_blocker(
+                "COLLATERAL_EDIT_DAMAGE",
+                f"Source-preserving SVG edit modified/removed untouched XML layers: modified={svg_diff.get('modified_untargeted_layers')}, removed={svg_diff.get('removed_untargeted_layers')}",
+                svg_diff,
+            )
+
     # Aggregate 6 checkpoint pass/fail statuses
     checkpoint_status: Dict[str, str] = {}
     for cp in rules["checkpoints"]:
@@ -544,11 +570,36 @@ def audit_figure_outputs(
         else:
             checkpoint_status[cp] = "pass"
 
+    by_col_count = sum(len(v) for v in (mapping.get("by_source_column") or {}).values() if isinstance(v, dict))
+    by_row_count = sum(len(v) for v in (mapping.get("by_source_row") or {}).values() if isinstance(v, dict))
+    visual_craft_metrics = {
+        "png_width_px": png_visual.get("width_px", 0),
+        "png_height_px": png_visual.get("height_px", 0),
+        "png_dpi": png_visual.get("dpi"),
+        "non_bg_ratio": png_visual.get("non_bg_ratio"),
+        "edge_ink_pixels": png_visual.get("edge_ink_pixels", 0),
+        "edge_tight": png_visual.get("edge_tight", False),
+        "grayscale_luminance_bins": png_visual.get("grayscale_luminance_bins", 0),
+        "grayscale_distinguishable": png_visual.get("grayscale_distinguishable", True),
+        "svg_editable_text_count": svg_info.get("text_count", 0),
+        "svg_text_overlap_pairs": len(svg_info.get("overlap_suspects", [])),
+        "legend_series_parity": checkpoint_status.get("legend_annotations", "pass"),
+        "bidirectional_provenance": {
+            "by_element_count": len(mapping.get("by_element") or mapping.get("elements") or []),
+            "by_source_column_count": by_col_count,
+            "by_source_row_count": by_row_count,
+            "verified_elements": verified_elements,
+        },
+        "untouched_xml_preservation_pct": untouched_pct,
+        "collateral_damage": collateral_dmg,
+    }
+
     qa_report = {
         "hard_blocker_count": len(hard_blockers),
         "warning_count": len(warnings),
         "passed": len(hard_blockers) == 0,
         "checkpoints": checkpoint_status,
+        "visual_craft_metrics": visual_craft_metrics,
         "hard_blockers": hard_blockers,
         "warnings": warnings,
         "verified_data_elements": verified_elements,
@@ -562,6 +613,7 @@ def audit_figure_outputs(
             "rainbow_suspect": svg_info.get("rainbow_suspect", False),
             "overlap_suspect_count": len(svg_info.get("overlap_suspects", [])),
         },
+        "svg_diff": svg_diff,
         "png_visual": png_visual,
         "font_resolution": font_info,
         "required_entities_checked": required_entities,
@@ -604,7 +656,8 @@ def generate_gold_standard_reports(
         "change_records": edit_audit.get("change_records", []) if edit_audit else [
             {"op": "generate_figure", "mode": spec.get("mode"), "reason": "Initial source-bound publication figure creation"}
         ],
-        "reproduce_command": f"python -B {exports.get('reproduce_script', 'plot_reproduce.py')}",
+        "reproduce_command": f"python -B {exports.get('reproduce_script', 'reproduce_figure.py')}",
+        "visual_craft_metrics": qa_report.get("visual_craft_metrics", {}),
         "hard_blockers": qa_report["hard_blockers"],
         "warnings": qa_report["warnings"],
     }
@@ -740,9 +793,13 @@ def assemble_result_json(
     sources_detail = {
         "source_files": mapping.get("source_files", []),
         "mapping_file": exports.get("source_data_mapping", ""),
+        "data_provenance": exports.get("data_provenance", exports.get("source_data_mapping", "")),
         "verified_elements": qa_report["verified_data_elements"],
         "total_mapped_elements": qa_report["total_mapped_elements"],
+        "bidirectional_provenance": qa_report.get("visual_craft_metrics", {}).get("bidirectional_provenance", {}),
     }
+    if exports.get("grayscale_png"):
+        exports_detail["grayscale_png"] = exports["grayscale_png"]
     summary_str = (
         f"Generated/edited publication-grade {spec.get('mode')} figure '{spec.get('title') or spec['export']['basename']}' "
         f"using '{spec.get('journal')}' preset ({render_result.get('backend')}). "
@@ -761,24 +818,28 @@ def assemble_result_json(
         "exports": exports_detail,
         "sources": sources_detail,
         "source_data_mapping": exports.get("source_data_mapping", ""),
+        "data_provenance": exports.get("data_provenance", exports.get("source_data_mapping", "")),
         "change_records": change_records,
         "qa_checks": {
             "passed": qa_report["passed"],
             "hard_blocker_count": qa_report["hard_blocker_count"],
             "warning_count": qa_report["warning_count"],
             "checkpoints": qa_report["checkpoints"],
+            "visual_craft_metrics": qa_report.get("visual_craft_metrics", {}),
             "hard_blockers": qa_report["hard_blockers"],
             "warnings": qa_report["warnings"],
         },
         "reproducibility": {
             "script": exports.get("reproduce_script", ""),
-            "command": f"python -B {exports.get('reproduce_script', 'plot_reproduce.py')}",
+            "command": f"python -B {exports.get('reproduce_script', 'reproduce_figure.py')}",
             "journal_preset": spec.get("journal", "nature"),
             "backend": render_result.get("backend", "matplotlib"),
         },
         "uncertainty": uncertainty_items,
         "gold_standard_report": gold_paths,
     }
+    if exports.get("svg_diff"):
+        result["svg_diff"] = exports["svg_diff"]
 
     # Comprehensive semantic alias map for Harbor output_contract fields (English + Chinese)
     alias_values: Dict[str, Any] = {
@@ -810,7 +871,12 @@ def assemble_result_json(
         "preview_files": [p for p in [exports.get("png"), exports.get("pdf")] if p],
         "script_path": exports.get("reproduce_script", ""),
         "reproduce_script": exports.get("reproduce_script", ""),
+        "reproduce_figure": exports.get("reproduce_script", ""),
         "reproduce_command": result["reproducibility"]["command"],
+        "data_provenance": sources_detail,
+        "visual_craft_metrics": qa_report.get("visual_craft_metrics", {}),
+        "svg_diff": qa_report.get("svg_diff") or exports.get("svg_diff", ""),
+        "grayscale_png": exports.get("grayscale_png", ""),
         "exports": exports_detail,
         "exported_files": exports_detail,
         "export_files": [p for p in [exports.get("svg"), exports.get("pdf"), exports.get("png")] if p],

@@ -599,6 +599,29 @@ def load_table(path: Path, sheet: Optional[str] = None) -> Dict[str, Any]:
                 "unique_values": uniq[:25],
             }
 
+    # Per-group summary statistics for categorical columns (2..15 groups) x numeric columns
+    grouped_stats: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for cat_c in categorical_columns[:3]:
+        uvals = column_stats[cat_c].get("unique_values", [])
+        if 2 <= column_stats[cat_c].get("unique_count", 0) <= 15 and numeric_columns:
+            g_map: Dict[str, Dict[str, Any]] = {}
+            for gv in uvals:
+                sub_rows = [r for r in rows if str(r.get(cat_c, "")).strip() == gv]
+                g_num: Dict[str, Any] = {}
+                for nc in numeric_columns[:6]:
+                    vals = [parse_float(r.get(nc)) for r in sub_rows]
+                    clean_v = [v for v in vals if v is not None]
+                    if clean_v:
+                        st = compute_stats(clean_v)
+                        g_num[nc] = {
+                            k: (round(st[k], 6) if isinstance(st[k], float) else st[k])
+                            for k in ("n", "mean", "sd", "sem", "median", "iqr", "min", "max")
+                        }
+                if g_num:
+                    g_map[gv] = g_num
+            if g_map:
+                grouped_stats[cat_c] = g_map
+
     return {
         "source_path": str(path),
         "filename": path.name,
@@ -609,6 +632,7 @@ def load_table(path: Path, sheet: Optional[str] = None) -> Dict[str, Any]:
         "unit_hints": unit_hints,
         "missing_counts": missing_counts,
         "column_stats": column_stats,
+        "grouped_stats": grouped_stats,
         "row_count": len(rows),
         "rows": rows,
         "meta": extra_meta,
@@ -616,9 +640,10 @@ def load_table(path: Path, sheet: Optional[str] = None) -> Dict[str, Any]:
 
 
 def extract_pdf_content(path: Path, max_pages: int = 20) -> Dict[str, Any]:
-    """Extract text per page from a PDF using pymupdf, pypdf, or pdftotext."""
+    """Extract text and tables per page from a PDF using pymupdf, pypdf, or pdftotext."""
     path = Path(path)
     pages: List[Dict[str, Any]] = []
+    tables: List[Dict[str, Any]] = []
     method = "none"
     error = None
 
@@ -630,7 +655,23 @@ def extract_pdf_content(path: Path, max_pages: int = 20) -> Dict[str, Any]:
         doc = fitz.open(str(path))
         method = "pymupdf"
         for i in range(min(len(doc), max_pages)):
-            pages.append({"page": i + 1, "text": doc[i].get_text("text")})
+            pg = doc[i]
+            pages.append({"page": i + 1, "text": pg.get_text("text")})
+            try:
+                finder = pg.find_tables()
+                for ti, tab in enumerate(getattr(finder, "tables", []) or []):
+                    extracted = tab.extract() or []
+                    cleaned = [[("" if c is None else str(c).strip()) for c in row] for row in extracted if any(c is not None and str(c).strip() for c in row)]
+                    if len(cleaned) >= 2:
+                        tables.append({
+                            "page": i + 1,
+                            "table_index": ti + 1,
+                            "row_count": len(cleaned) - 1,
+                            "headers": cleaned[0],
+                            "rows_preview": cleaned[1:12],
+                        })
+            except Exception:
+                pass
         doc.close()
     except Exception as exc1:
         try:
@@ -662,6 +703,7 @@ def extract_pdf_content(path: Path, max_pages: int = 20) -> Dict[str, Any]:
         "method": method,
         "page_count": len(pages),
         "pages": pages,
+        "tables": tables,
         "char_count": len(full_text),
         "error": error,
     }
@@ -672,7 +714,7 @@ def _strip_ns(tag: str) -> str:
 
 
 def inspect_svg(path: Path) -> Dict[str, Any]:
-    """Inspect an SVG file for editability, text elements, colors, groups, and overlaps."""
+    """Forensic DOM inspection of an external or generated SVG (layers, text, styles, shapes, colors, overlaps)."""
     path = Path(path)
     raw_text, _ = _read_text_auto_encoding(path)
     try:
@@ -692,10 +734,14 @@ def inspect_svg(path: Path) -> Dict[str, Any]:
 
     texts: List[Dict[str, Any]] = []
     groups: List[str] = []
+    layers: List[Dict[str, Any]] = []
+    styles_css: List[str] = []
     colors: set[str] = set()
     path_count = 0
     rect_count = 0
     circle_count = 0
+    line_count = 0
+    polygon_count = 0
     font_families: set[str] = set()
     small_fonts: List[Dict[str, Any]] = []
 
@@ -709,6 +755,19 @@ def inspect_svg(path: Path) -> Dict[str, Any]:
                 out[k.strip().lower()] = v.strip()
         return out
 
+    parent_map: Dict[ET.Element, ET.Element] = {}
+    for parent in root.iter():
+        for child in parent:
+            parent_map[child] = parent
+
+    def nearest_group_id(el: ET.Element) -> str:
+        cur = parent_map.get(el)
+        while cur is not None:
+            if _strip_ns(cur.tag) == "g" and cur.attrib.get("id"):
+                return cur.attrib["id"]
+            cur = parent_map.get(cur)
+        return ""
+
     for el in root.iter():
         tag = _strip_ns(el.tag)
         style_map = parse_style(el.attrib.get("style", ""))
@@ -720,20 +779,62 @@ def inspect_svg(path: Path) -> Dict[str, Any]:
             if m.lower() not in {"#fff", "#ffffff", "#000", "#000000"}:
                 colors.add(m)
 
-        if tag == "g" and el.attrib.get("id"):
-            groups.append(el.attrib["id"])
+        if tag == "style":
+            css_txt = "".join(el.itertext()).strip()
+            if css_txt:
+                styles_css.append(css_txt[:1500])
+        elif tag == "g":
+            gid = el.attrib.get("id", "")
+            if gid:
+                groups.append(gid)
+                c_counts = {"text": 0, "path": 0, "rect": 0, "circle": 0, "line": 0, "polygon": 0}
+                g_texts: List[str] = []
+                for sub in el.iter():
+                    if sub is el:
+                        continue
+                    st_tag = _strip_ns(sub.tag)
+                    if st_tag in c_counts:
+                        c_counts[st_tag] += 1
+                    elif st_tag == "ellipse":
+                        c_counts["circle"] += 1
+                    if st_tag == "text":
+                        tt = "".join(sub.itertext()).strip()
+                        if tt and len(g_texts) < 4:
+                            g_texts.append(tt[:48])
+                layers.append({
+                    "id": gid,
+                    "parent_id": nearest_group_id(el),
+                    "transform": el.attrib.get("transform", ""),
+                    "counts": c_counts,
+                    "sample_texts": g_texts,
+                })
         elif tag == "path":
             path_count += 1
         elif tag == "rect":
             rect_count += 1
         elif tag in {"circle", "ellipse"}:
             circle_count += 1
+        elif tag == "line":
+            line_count += 1
+        elif tag in {"polygon", "polyline"}:
+            polygon_count += 1
         elif tag == "text":
             txt = "".join(el.itertext()).strip()
             if not txt:
                 continue
             ff = el.attrib.get("font-family") or style_map.get("font-family", "")
             fs_raw = el.attrib.get("font-size") or style_map.get("font-size", "")
+            # Also handle CSS shorthand `font: 10px 'Arial', sans-serif` emitted by Matplotlib
+            if (not ff or not fs_raw) and style_map.get("font"):
+                f_short = style_map["font"]
+                if not fs_raw:
+                    m_s = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(?:px|pt)\b", f_short)
+                    if m_s:
+                        fs_raw = m_s.group(1)
+                if not ff:
+                    m_ff = re.search(r"(?:px|pt)\s+(.+)$", f_short)
+                    if m_ff:
+                        ff = m_ff.group(1).strip()
             if ff:
                 font_families.add(ff)
             fs_num = None
@@ -744,23 +845,30 @@ def inspect_svg(path: Path) -> Dict[str, Any]:
                     small_fonts.append({"text": txt[:40], "font_size": fs_num})
             x_v = parse_float(el.attrib.get("x"))
             y_v = parse_float(el.attrib.get("y"))
+            tr_str = el.attrib.get("transform", "")
+            if (x_v is None or y_v is None) and tr_str:
+                m_tr = re.search(r"translate\(\s*([\-0-9\.]+)[,\s]+([\-0-9\.]+)\s*\)", tr_str)
+                if m_tr:
+                    x_v = parse_float(m_tr.group(1))
+                    y_v = parse_float(m_tr.group(2))
             texts.append({
                 "id": el.attrib.get("id", ""),
+                "parent_g_id": nearest_group_id(el),
                 "text": txt,
                 "x": x_v,
                 "y": y_v,
+                "transform": tr_str,
                 "font_family": ff,
                 "font_size": fs_num,
                 "fill": el.attrib.get("fill") or style_map.get("fill", ""),
+                "style": el.attrib.get("style", ""),
             })
 
-    # Detect potential rainbow/jet palette (simultaneous harsh pure cyan/green/yellow/red hexes)
     rainbow_markers = {"#0000ff", "#00ffff", "#00ff00", "#ffff00", "#ff0000", "#000080", "#800000", "cyan", "lime", "magenta"}
     lower_colors = {c.lower() for c in colors}
     rainbow_hits = sorted(lower_colors.intersection(rainbow_markers))
     rainbow_suspect = len(rainbow_hits) >= 3
 
-    # Simple pairwise proximity overlap heuristic on positioned <text> nodes
     overlaps: List[Dict[str, Any]] = []
     positioned = [t for t in texts if t["x"] is not None and t["y"] is not None]
     for i in range(len(positioned)):
@@ -783,11 +891,17 @@ def inspect_svg(path: Path) -> Dict[str, Any]:
         "width": width,
         "height": height,
         "viewBox": viewbox,
+        "root_attrs": dict(root.attrib),
         "text_count": len(texts),
         "path_count": path_count,
         "rect_count": rect_count,
         "circle_count": circle_count,
-        "group_ids": groups[:80],
+        "line_count": line_count,
+        "polygon_count": polygon_count,
+        "group_count": len(groups),
+        "group_ids": groups[:120],
+        "layers": layers[:120],
+        "styles": styles_css,
         "texts": texts,
         "font_families": sorted(font_families),
         "small_fonts": small_fonts,
@@ -799,30 +913,136 @@ def inspect_svg(path: Path) -> Dict[str, Any]:
     }
 
 
+def _c14n_sha256(el: ET.Element) -> str:
+    raw = ET.tostring(el, encoding="unicode")
+    try:
+        canon = ET.canonicalize(raw, strip_text=False)
+    except Exception:
+        canon = raw
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def compare_svg_c14n_preservation(
+    before_svg: Path,
+    after_svg: Path,
+    targeted_ids: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """Compare C14N SHA-256 digests of every named <g> layer between before_svg and after_svg."""
+    b_raw, _ = _read_text_auto_encoding(Path(before_svg))
+    a_raw, _ = _read_text_auto_encoding(Path(after_svg))
+    b_root = ET.fromstring(b_raw)
+    a_root = ET.fromstring(a_raw)
+
+    # Collect leaf-most or named <g> elements with id (excluding container groups that wrap modified children)
+    def collect_groups(root_el: ET.Element) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+        hashes: Dict[str, str] = {}
+        children_ids: Dict[str, List[str]] = {}
+        for el in root_el.iter():
+            if _strip_ns(el.tag) == "g" and el.attrib.get("id"):
+                gid = el.attrib["id"]
+                hashes[gid] = _c14n_sha256(el)
+                sub_gids = [sub.attrib["id"] for sub in el.iter() if sub is not el and _strip_ns(sub.tag) == "g" and sub.attrib.get("id")]
+                children_ids[gid] = sub_gids
+        return hashes, children_ids
+
+    b_hashes, b_children = collect_groups(b_root)
+    a_hashes, _ = collect_groups(a_root)
+
+    # Only evaluate atomic/leaf <g> layers (or top-level <g> layers without sub-<g> IDs) so parent container hashes don't double-count child edits
+    leaf_b_ids = [gid for gid, subs in b_children.items() if not subs]
+    eval_ids = leaf_b_ids if leaf_b_ids else list(b_hashes.keys())
+    target_set = {str(t) for t in (targeted_ids or []) if str(t)}
+
+    unchanged: List[str] = []
+    modified_targeted: List[str] = []
+    modified_untargeted: List[str] = []
+    removed_untargeted: List[str] = []
+    removed_targeted: List[str] = []
+
+    for gid in eval_ids:
+        if gid not in a_hashes:
+            if gid in target_set:
+                removed_targeted.append(gid)
+            else:
+                removed_untargeted.append(gid)
+        elif a_hashes[gid] == b_hashes[gid]:
+            unchanged.append(gid)
+        else:
+            if not target_set or gid in target_set:
+                modified_targeted.append(gid)
+            else:
+                modified_untargeted.append(gid)
+
+    added_ids = [gid for gid in a_hashes.keys() if gid not in b_hashes]
+
+    if target_set:
+        untouched_expected = [gid for gid in eval_ids if gid not in target_set]
+        untouched_intact = [gid for gid in untouched_expected if gid in unchanged]
+        preservation_pct = round(100.0 * len(untouched_intact) / max(len(untouched_expected), 1), 2) if untouched_expected else 100.0
+        collateral = bool(modified_untargeted or removed_untargeted)
+    else:
+        preservation_pct = round(100.0 * len(unchanged) / max(len(eval_ids), 1), 2) if eval_ids else 100.0
+        collateral = bool(removed_untargeted)
+
+    return {
+        "before_svg": str(before_svg),
+        "after_svg": str(after_svg),
+        "evaluated_leaf_layers": len(eval_ids),
+        "unchanged_layer_count": len(unchanged),
+        "unchanged_layers": unchanged[:80],
+        "modified_targeted_layers": modified_targeted[:80],
+        "modified_untargeted_layers": modified_untargeted[:80],
+        "removed_targeted_layers": removed_targeted[:40],
+        "removed_untargeted_layers": removed_untargeted[:40],
+        "added_layers": added_ids[:40],
+        "untouched_xml_preservation_pct": preservation_pct,
+        "collateral_damage": collateral,
+    }
+
+
 def inspect_plot_script(path: Path) -> Dict[str, Any]:
-    """Static forensic scan of an existing Python plotting script."""
+    """Static forensic scan of an existing Python or R plotting script."""
     path = Path(path)
     code, _ = _read_text_auto_encoding(path)
+    ext = path.suffix.lower()
+    lang = "r" if ext == ".r" else "python"
     defects: List[str] = []
-    if re.search(r"cmap\s*=\s*['\"](jet|rainbow|hsv|gist_rainbow)['\"]", code, re.I):
+
+    if re.search(r"(?:cmap|palette)\s*=\s*['\"](jet|rainbow|hsv|gist_rainbow)['\"]", code, re.I):
         defects.append("Uses rainbow/jet colormap (non-colorblind-safe)")
-    if "svg.fonttype" not in code:
-        defects.append("Missing svg.fonttype='none' (SVG text may be converted to paths)")
-    if "pdf.fonttype" not in code:
-        defects.append("Missing pdf.fonttype=42 (PDF text may be outlined)")
-    if not re.search(r"dpi\s*=\s*(3\d\d|[4-9]\d\d|1\d\d\d)", code):
-        defects.append("No >=300 DPI savefig call detected")
-    if "xlabel" not in code and "set_xlabel" not in code:
-        defects.append("No x-axis label call detected")
-    if "ylabel" not in code and "set_ylabel" not in code:
-        defects.append("No y-axis label call detected")
+    if lang == "python":
+        if "svg.fonttype" not in code:
+            defects.append("Missing svg.fonttype='none' (SVG text may be converted to paths)")
+        if "pdf.fonttype" not in code:
+            defects.append("Missing pdf.fonttype=42 (PDF text may be outlined)")
+        if not re.search(r"dpi\s*=\s*(3\d\d|[4-9]\d\d|1\d\d\d)", code):
+            defects.append("No >=300 DPI savefig call detected")
+        if "xlabel" not in code and "set_xlabel" not in code:
+            defects.append("No x-axis label call detected")
+        if "ylabel" not in code and "set_ylabel" not in code:
+            defects.append("No y-axis label call detected")
     if has_cjk(code) and "sans-serif" not in code and "font" not in code.lower():
         defects.append("Contains CJK text without explicit CJK font configuration")
+
+    input_files = sorted(set(re.findall(r"['\"]([^'\"\n]+\.(?:csv|tsv|xlsx|json|txt|dat))['\"]", code, re.I)))
+    plot_funcs = sorted(set(re.findall(
+        r"\b(?:plot|bar|barh|scatter|boxplot|violinplot|imshow|contourf?|errorbar|fill_between|pie|step|hist|"
+        r"ggplot|geom_bar|geom_line|geom_point|geom_boxplot|geom_violin|geom_tile|heatmap)\b",
+        code,
+    )))
+    export_calls = sorted(set(re.findall(r"(?:savefig|ggsave|pdf|svg|png)\s*\([^)\n]{0,120}\)", code)))[:10]
+    cmaps = sorted(set(re.findall(r"cmap\s*=\s*['\"]([^'\"]+)['\"]", code)))
+
     return {
         "source_path": str(path),
         "filename": path.name,
+        "language": lang,
         "sha256": sha256_file(path),
         "line_count": len(code.splitlines()),
+        "input_files_referenced": input_files[:20],
+        "plot_functions": plot_funcs[:20],
+        "colormaps_used": cmaps[:10],
+        "export_calls": export_calls,
         "detected_defects": defects,
         "contains_cjk": has_cjk(code),
     }

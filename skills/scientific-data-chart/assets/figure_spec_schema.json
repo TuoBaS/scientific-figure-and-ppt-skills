@@ -15,7 +15,7 @@
     "caption": { "type": "string", "description": "Figure legend/caption note (error-bar meaning, sample size n, source provenance)." },
     "journal": {
       "type": "string",
-      "enum": ["nature", "science", "cell", "ieee", "lancet", "chinese_journal", "presentation"],
+      "enum": ["nature", "science", "cell", "ieee", "lancet", "acs", "chinese_journal", "presentation"],
       "default": "nature"
     },
     "palette": { "type": "string", "default": "okabe_ito" },
@@ -135,6 +135,27 @@
                 "label": { "type": "string" },
                 "y_fraction": { "type": "number" }
               }
+            }
+          },
+          "significance_brackets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x1": {},
+                "x2": {},
+                "label": { "type": "string" },
+                "y": { "type": "number" }
+              }
+            }
+          },
+          "secondary_y": {
+            "type": "object",
+            "properties": {
+              "col": { "type": "string" },
+              "label": { "type": "string" },
+              "unit": { "type": "string" },
+              "color": { "type": "string" }
             }
           },
           "annotations": {

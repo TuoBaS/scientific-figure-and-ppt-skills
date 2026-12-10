@@ -31,7 +31,7 @@ from common_io import (
 TABULAR_EXTS = {".csv", ".tsv", ".xlsx", ".json"}
 DOC_EXTS = {".pdf", ".md", ".txt"}
 SVG_EXTS = {".svg"}
-SCRIPT_EXTS = {".py"}
+SCRIPT_EXTS = {".py", ".r"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 BIO_ENTITY_RE = re.compile(
@@ -363,6 +363,9 @@ def main() -> int:
                     source_corpus_texts.append(pg["text"])
             elif ext in SVG_EXTS:
                 svg = inspect_svg(p)
+                inv_path = work_dir / f"{p.stem}_svg_inventory.json"
+                write_json(inv_path, svg)
+                svg["inventory_path"] = str(inv_path)
                 svg_info.append(svg)
                 svg_txts = [t["text"] for t in svg.get("texts", [])]
                 corpus_texts.extend(svg_txts)
@@ -409,6 +412,19 @@ def main() -> int:
         "tabular_sources": tabular_info,
         "pdf_sources": pdf_info,
         "svg_sources": svg_info,
+        "svg_inventory": [
+            {
+                "filename": s["filename"],
+                "inventory_path": s.get("inventory_path"),
+                "viewBox": s.get("viewBox"),
+                "layer_ids": s.get("group_ids", [])[:40],
+                "text_count": s.get("text_count", 0),
+                "sample_texts": [t["text"] for t in s.get("texts", [])[:15]],
+                "font_families": s.get("font_families", []),
+                "unique_colors": s.get("unique_colors", [])[:12],
+            }
+            for s in svg_info
+        ],
         "script_sources": script_info,
         "text_documents": doc_snippets,
         "image_references": image_files,
@@ -443,11 +459,11 @@ def main() -> int:
     for tbl in tabular_info:
         print(f"  [TABLE] {tbl['filename']} rows={tbl['row_count']} cols={tbl['columns']} num={tbl['numeric_columns']} missing={ {k:v for k,v in tbl['missing_counts'].items() if v} }")
     for pdf in pdf_info:
-        print(f"  [PDF] {pdf['filename']} pages={pdf['page_count']} chars={pdf['char_count']} method={pdf['method']} indexed_text={pdf.get('indexed_text_path')}")
+        print(f"  [PDF] {pdf['filename']} pages={pdf['page_count']} tables={len(pdf.get('tables', []))} chars={pdf['char_count']} method={pdf['method']} indexed_text={pdf.get('indexed_text_path')}")
     for svg in svg_info:
-        print(f"  [SVG] {svg['filename']} texts={svg['text_count']} paths={svg['path_count']} rainbow={svg['rainbow_suspect']} overlaps={len(svg['overlap_suspects'])}")
+        print(f"  [SVG] {svg['filename']} layers={svg.get('group_count', 0)} texts={svg['text_count']} paths={svg['path_count']} rainbow={svg['rainbow_suspect']} inventory={svg.get('inventory_path')}")
     for sc in script_info:
-        print(f"  [SCRIPT] {sc['filename']} lines={sc['line_count']} defects={sc['detected_defects']}")
+        print(f"  [SCRIPT] {sc['filename']} ({sc.get('language','py')}) lines={sc['line_count']} inputs={sc.get('input_files_referenced', [])} plots={sc.get('plot_functions', [])[:6]} defects={sc['detected_defects']}")
     if entities:
         print(f"  [ENTITIES] {entities[:12]}")
     print(f"  report -> {report_path}")
