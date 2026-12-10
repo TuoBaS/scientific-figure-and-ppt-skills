@@ -1,6 +1,6 @@
 ---
 name: sci-diagram-studio
-description: Generate and surgically edit verifiable, publication-grade layered editable scientific diagrams (.svg) plus vector PDF and high-DPI PNG exports from papers (PDF), manuscripts (MD/TXT/LaTeX), data tables (CSV/TSV/JSON/XLSX), and existing SVGs. Combines a declarative schematic+dual-axis chart engine (Mode A), a composable BioRender-grade Python SVG kit (Mode B: svg_kit.py), and a forensic external SVG surgical editor with 100% C14N untouched-group preservation (Mode C: svg_surgical.py), backed by Turn-1 DOM/data inspection, visual craft diagnostics, figure gold standards, and zero-null Harbor result.json contracts.
+description: "Generate and surgically edit verifiable, publication-grade layered editable scientific diagrams (.svg) plus vector PDF and high-DPI PNG exports from papers (PDF), manuscripts (MD/TXT/LaTeX), data tables (CSV/TSV/JSON/XLSX), and existing SVGs. Combines a declarative schematic+dual-axis chart engine (Mode A), a composable BioRender-grade Python SVG kit (Mode B: svg_kit.py), and a forensic external SVG surgical editor with 100% C14N untouched-group preservation (Mode C: svg_surgical.py), backed by Turn-1 DOM/data inspection, visual craft diagnostics, figure gold standards, and zero-null Harbor result.json contracts."
 ---
 
 # Scientific Diagram Studio (`sci-diagram-studio`)
