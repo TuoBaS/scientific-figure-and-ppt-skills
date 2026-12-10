@@ -1,4 +1,4 @@
-# Calibrated QA Rubric, Hard Blockers vs Warnings & Failure Playbooks (v4.0)
+# Calibrated QA Rubric, Visual Craft Metrics & Failure Playbooks (v5.0)
 
 ## 1. Strict Separation of Hard Blockers and Advisory Warnings
 
@@ -25,6 +25,15 @@
 - `BORDER_MARGIN_ADVISORY`: Non-rotated text sitting within `18–80 px` of/beyond viewBox border.
 - `MINOR_TEXT_TIGHTNESS`: Minor text proximity (`0.32–0.48` in `build`, or pre-existing text proximity in `edit`).
 - `LOW_CONTRAST_SECONDARY_TEXT`, `LONG_LABEL_TEXT`, `UNCERTAINTY_ITEMS_PRESENT`, `FALLBACK_RENDERER_DASH_LIMITATION`, `CJK_FONT_FALLBACK_USED`, `DENSE_WHITESPACE_IMBALANCE`.
+
+### Non-Blocking `visual_craft_metrics` (`qa_report.json` / `audit_report.json`)
+
+Every run also emits structured non-blocking polish signals for the Mandatory 2-Pass Self-Critique Loop:
+- `nice_axis_ticks_ok` (`bool | null`): confirms chart Y-axis ticks use clean rounded increments.
+- `text_overlap_pairs` (`int`): count of overlapping non-rotated text pairs detected via bounding-box analysis.
+- `pill_clipping_warnings` (`int`): count of parameter/badge pills whose inner text approaches pill edges.
+- `untouched_xml_preservation_pct` (`float | null`) & `collateral_damage_count` (`int | null`): exact C14N XML SHA-256 preservation metrics in Mode C (`--mode edit` and `--audit-existing --starting-svg`).
+- `self_check_pass` (`bool`): `True` when `hard_blocker_count == 0` and required exports succeeded.
 
 ## 2. Exception & Edge-Case Playbooks
 

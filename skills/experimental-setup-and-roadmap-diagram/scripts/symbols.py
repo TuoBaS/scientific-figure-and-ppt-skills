@@ -107,6 +107,10 @@ SYMBOL_ALIASES: Dict[str, str] = {
     "fplc": "chromatography",
     "pcr": "thermocycler",
     "qpcr": "thermocycler",
+    "ngs": "sequencer",
+    "dna_sequencer": "sequencer",
+    "illumina": "sequencer",
+    "nanopore": "sequencer",
     "vial": "sample_vial",
     "tube": "sample_vial",
     "pipette": "sample_vial",
@@ -160,7 +164,7 @@ CANONICAL_SYMBOLS = {
     "valve", "filter", "reactor", "sample_stage", "furnace", "cryostat",
     "electrode_cell", "microfluidic_chip", "waste_exhaust", "power_supply",
     "oscilloscope", "daq_pc", "bioreactor", "incubator", "centrifuge",
-    "microscope", "well_plate", "chromatography", "thermocycler", "sample_vial",
+    "microscope", "well_plate", "chromatography", "thermocycler", "sequencer", "sample_vial",
     "cell_culture", "membrane_zone", "protein_node", "gene_locus",
     "process_step", "decision_gate", "milestone_card", "deliverable_card",
     "data_store", "generic_box",
@@ -439,6 +443,15 @@ def _draw_apparatus_icon(sym: str, cx: float, cy: float, stroke: str, accent: st
         parts.append(f'<rect x="{cx - 24:.1f}" y="{cy - 15:.1f}" width="48" height="30" rx="4" fill="#FDF2F8" stroke="#9B2C5E" stroke-width="1.6"/>')
         parts.append(f'<polyline points="{cx - 17:.1f},{cy + 7:.1f} {cx - 11:.1f},{cy - 8:.1f} {cx - 4:.1f},{cy - 8:.1f} {cx + 1:.1f},{cy + 4:.1f} {cx + 8:.1f},{cy + 4:.1f} {cx + 12:.1f},{cy - 3:.1f} {cx + 18:.1f},{cy - 3:.1f}" fill="none" stroke="#9B2C5E" stroke-width="1.8"/>')
 
+    elif sym == "sequencer":
+        # NGS / DNA Sequencer benchtop module with flow-cell window & 4-base trace
+        parts.append(f'<rect x="{cx - 26:.1f}" y="{cy - 16:.1f}" width="52" height="32" rx="4" fill="#F0F9FF" stroke="#0072B2" stroke-width="1.6"/>')
+        parts.append(f'<rect x="{cx - 21:.1f}" y="{cy - 11:.1f}" width="42" height="14" rx="2" fill="#0F172A"/>')
+        parts.append(f'<polyline points="{cx - 18:.1f},{cy - 2:.1f} {cx - 13:.1f},{cy - 9:.1f} {cx - 8:.1f},{cy - 2:.1f} {cx - 3:.1f},{cy - 8:.1f} {cx + 2:.1f},{cy - 2:.1f}" fill="none" stroke="#34D399" stroke-width="1.5"/>')
+        parts.append(f'<polyline points="{cx - 4:.1f},{cy - 2:.1f} {cx + 2:.1f},{cy - 9:.1f} {cx + 8:.1f},{cy - 2:.1f} {cx + 13:.1f},{cy - 8:.1f} {cx + 18:.1f},{cy - 2:.1f}" fill="none" stroke="#38BDF8" stroke-width="1.5"/>')
+        parts.append(f'<rect x="{cx - 16:.1f}" y="{cy + 6:.1f}" width="22" height="6" rx="1.5" fill="#BAE6FD" stroke="#0072B2" stroke-width="1.0"/>')
+        parts.append(f'<circle cx="{cx + 15:.1f}" cy="{cy + 9:.1f}" r="3.0" fill="#009E73"/>')
+
     elif sym == "sample_vial":
         parts.append(f'<path d="M {cx - 10:.1f} {cy - 16:.1f} L {cx + 10:.1f} {cy - 16:.1f} L {cx + 10:.1f} {cy + 4:.1f} L {cx:.1f} {cy + 18:.1f} L {cx - 10:.1f} {cy + 4:.1f} Z" fill="#F8FAFC" stroke="{stroke}" stroke-width="1.6"/>')
         parts.append(f'<polygon points="{cx - 8.5:.1f},{cy + 2:.1f} {cx + 8.5:.1f},{cy + 2:.1f} {cx:.1f},{cy + 16:.1f}" fill="#34D399" fill-opacity="0.7"/>')
@@ -610,13 +623,13 @@ def render_entity_svg(
         if pill_items:
             pill_text = " · ".join(pill_items[:3])
             max_pill_w = w - 24.0
-            if estimate_text_width(pill_text, 9.2) > max_pill_w - 10:
-                pill_text = wrap_text(pill_text, max_pill_w - 10, 9.2, max_lines=1)[0]
-            pw = min(max_pill_w, estimate_text_width(pill_text, 9.2) + 12.0)
-            py = min(y + h - 22.0, cur_y + 1.0)
-            lines.append(f'    <rect x="{left_x:.1f}" y="{py:.1f}" width="{pw:.1f}" height="17" rx="4" fill="{palette["badge_bg"]}" stroke="{palette["badge_stroke"]}" stroke-width="0.9"/>')
+            if estimate_text_width(pill_text, 9.2, bold=True) > max_pill_w - 20.0:
+                pill_text = wrap_text(pill_text, max_pill_w - 20.0, 9.2, bold=True, max_lines=1)[0]
+            pw = min(max_pill_w, estimate_text_width(pill_text, 9.2, bold=True) + 22.0)
+            py = min(y + h - 23.0, cur_y + 1.0)
+            lines.append(f'    <rect x="{left_x:.1f}" y="{py:.1f}" width="{pw:.1f}" height="18.5" rx="4.5" fill="{palette["badge_bg"]}" stroke="{palette["badge_stroke"]}" stroke-width="0.9"/>')
             lines.append(
-                f'    <text x="{left_x + 6.0:.1f}" y="{py + 11.8:.1f}" text-anchor="start" '
+                f'    <text x="{left_x + pw / 2:.1f}" y="{py + 12.6:.1f}" text-anchor="middle" '
                 f'font-size="9.2" font-weight="600" fill="{palette["badge_text"]}">{xml_escape(pill_text)}</text>'
             )
 
@@ -652,15 +665,15 @@ def render_entity_svg(
 
         if params:
             p_str = " | ".join(p["raw"] for p in params[:2])
-            p_max_w = w - 14.0
-            if estimate_text_width(p_str, 9.3, bold=True) > p_max_w - 10:
-                p_str = wrap_text(p_str, p_max_w - 10, 9.3, bold=True, max_lines=1)[0]
-            pw = min(p_max_w, estimate_text_width(p_str, 9.3, bold=True) + 12.0)
+            p_max_w = w - 12.0
+            if estimate_text_width(p_str, 9.3, bold=True) > p_max_w - 20.0:
+                p_str = wrap_text(p_str, p_max_w - 20.0, 9.3, bold=True, max_lines=1)[0]
+            pw = min(p_max_w, estimate_text_width(p_str, 9.3, bold=True) + 22.0)
             px = cx - pw / 2.0
-            py = min(y + h - 22.0, max(next_y - 9.0, y + h - 23.0))
-            lines.append(f'    <rect x="{px:.1f}" y="{py:.1f}" width="{pw:.1f}" height="17" rx="4" fill="{palette["badge_bg"]}" stroke="{palette["badge_stroke"]}" stroke-width="0.9"/>')
+            py = min(y + h - 23.0, max(next_y - 9.0, y + h - 24.0))
+            lines.append(f'    <rect x="{px:.1f}" y="{py:.1f}" width="{pw:.1f}" height="18.5" rx="4.5" fill="{palette["badge_bg"]}" stroke="{palette["badge_stroke"]}" stroke-width="0.9"/>')
             lines.append(
-                f'    <text x="{cx:.1f}" y="{py + 11.8:.1f}" text-anchor="middle" '
+                f'    <text x="{cx:.1f}" y="{py + 12.6:.1f}" text-anchor="middle" '
                 f'font-size="9.3" font-weight="600" fill="{palette["badge_text"]}">{xml_escape(p_str)}</text>'
             )
 

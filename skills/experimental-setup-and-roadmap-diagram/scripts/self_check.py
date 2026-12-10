@@ -22,6 +22,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 from build_diagram import build_diagram
 from common import read_json
 from render_and_audit import audit_diagram
+from setup_kit import SetupCanvas
+from svg_surgical import surgical_edit_svg
 
 
 def check_frontmatter(skill_md: Path) -> List[str]:
@@ -103,6 +105,39 @@ def check_smoke_examples() -> List[str]:
                     errs.append(f"Example {ex_json.name} failed DOM QA: {audit['hard_blockers']}")
             except Exception as exc:
                 errs.append(f"Example {ex_json.name} raised error: {exc}")
+
+        # Mode B setup_kit smoke check (DOM-only, zero side effects)
+        try:
+            c = SetupCanvas(920, 420, title="Self-Check Mode B Smoke", subtitle="setup_kit.py")
+            u1 = c.draw_bio_unit(60, 130, "Culture", kind="cell_culture", step="1", params=["37 °C"])
+            u2 = c.draw_bio_unit(340, 130, "Sequencer", kind="sequencer", step="2", params=["150 bp"])
+            c.draw_flow_arrow(u1, u2, modality="material", label="RNA")
+            c.add_legend(y=340)
+            mb_svg = Path(tmpd) / "smoke_mode_b.svg"
+            c.save(mb_svg, Path(tmpd) / "smoke_prov.json")
+            mb_aud = audit_diagram(svg_path=mb_svg, render_info={"ok": True, "renderer": "smoke_dom_only", "tier": "skipped"}, require_exports=False)
+            if mb_aud["hard_blocker_count"] > 0:
+                errs.append(f"Mode B setup_kit smoke failed DOM QA: {mb_aud['hard_blockers']}")
+        except Exception as exc:
+            errs.append(f"Mode B setup_kit smoke raised error: {exc}")
+
+        # Mode C surgical_edit_svg smoke check
+        try:
+            ext_svg = Path(tmpd) / "smoke_ext.svg"
+            ext_out = Path(tmpd) / "smoke_ext_out.svg"
+            ext_svg.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="240" viewBox="0 0 600 240">'
+                '<g id="layer-untouched"><rect x="0" y="0" width="600" height="240" fill="#FFFFFF"/></g>'
+                '<g id="layer-edit"><text id="t1" x="60" y="120" font-size="14" fill="#0F172A">532 nm Beam</text></g></svg>\n',
+                encoding="utf-8",
+            )
+            ed_res = surgical_edit_svg(ext_svg, {"operations": [{"op": "replace_text", "match_text": "532 nm", "new_text": "785 nm"}]}, ext_out)
+            ed_diff = ed_res["svg_diff"]
+            if ed_diff["untouched_xml_preservation_pct"] != 100.0 or ed_diff["collateral_damage_count"] != 0:
+                errs.append(f"Mode C surgical_edit smoke failed preservation check: {ed_diff}")
+        except Exception as exc:
+            errs.append(f"Mode C surgical_edit smoke raised error: {exc}")
     return errs
 
 

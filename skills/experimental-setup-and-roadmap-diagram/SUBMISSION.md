@@ -2,63 +2,53 @@
 
 - **作者**：咕咕嘎嘎
 - **Skill 名称**：`experimental-setup-and-roadmap-diagram`
-- **版本**：`4.0.0`
+- **版本**：`5.0.0`（Paradigm 2 三模式融合架构）
 - **GitHub 公开作品链接**：https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/experimental-setup-and-roadmap-diagram
 
 ---
 
-## 一、好任务：直击科研装置图、生物流程与技术路线图的核心痛点
+## 一、好任务：覆盖科研装置图、原生生物流程与真实外部 SVG 保真修订的全链路痛点
 
-在撰写实验方法、基金申请、组会汇报与论文配图时，科研人员必须把“**装置怎么搭、实验步骤怎么走、物料/光路/电信号或生物调控信号从哪来到哪去、技术路线分几个阶段与决策门控、关键运行参数与实测源数据如何呼应**”准确无歧义地可视化。这类图稿不是装饰性插图，而是可复现实验条件的视觉契约——部件漏画、连接凭空补齐、箭头指反、物理量纲错标（如 `50 mV` 错写为 `50 mA`），或实测子图数据偏离源表，都会直接改变原材含义。
+科研人员在撰写实验方法、基金申请、组会汇报与论文配图时，不仅需要从论文 PDF 与实测数据表（CSV/TSV/XLSX/JSON）从零绘制“**装置结构、实验步骤、多模态流向、生物调控通路、阶段技术路线、关键运行参数表与实测子图**”，还常常需要对**既有外部 SVG 图稿**（来自 Inkscape、Matplotlib、Illustrator 或 BioRender）进行评审级手术式修订——精准修改特定标签、数值、线色或箭头方向，同时保证其余未修改图层 100% 保持原样。
 
-基础 Agent 与常见通用绘图流程在此类任务上普遍存在五类高频失效：
-1. **实体与来源失锚**：部件名称、数量、实验参数与原论文 PDF/方法文本不一致，或脑补输入未说明的管路与阀门。
-2. **多模态流向与决策支路混乱**：光路、气液路、供电、控制信号、尾气排放以及生物信号激活（`->`）/抑制（`-|`）/磷酸化（`+P`）缺乏清晰视觉编码，技术路线的判断门控（`Pass`/`Iterate`）与闭环反馈常横穿文字卡片。
-3. **图文双面板与参数表割裂**：面对“装置/生物流程 + 真实源数据图表或定量运行参数表”复合需求，易退化为失真脚本或手写假数据。
-4. **不可编辑与中文导出方框**：只交付栅格截图或文字转曲，缺失中文字体回退栈导致导出出现豆腐块（`□□□`）；修改已有 SVG 时易破坏未涉及图层。
-5. **自检缺位或误判自损**：缺少自动化物理量纲/连接/碰撞质检，或者把次要格式差异误判为严重失败。
+通用基础 Agent 在这三类真实场景下存在明显瓶颈：
+1. **外部 SVG 结构盲区与连带破坏**：不先盘点外部 SVG 的 `<g>` 图层、`<style>` CSS、`inkscape:label` 与 `<tspan>` 坐标，直接整图重写或暴力正则替换，导致未修改图层损坏、命名空间丢失或样式崩坏。
+2. **原生生物实验与复杂多单元装置排版受限**：纯静态 JSON 模板难以灵活表达复杂定制空间布局（如多子单元原生生物实验流程与混合仪器—图表组合），而纯手写裸 SVG 又容易丢掉图例、中文字体栈与溯源元数据。
+3. **实体、单位与源数据失锚**：易遗漏长论文深页实验条件、编造未说明阀门或混淆物理量纲（如 `50 mV` vs `50 mA`），或无法从真实表格计算 `mean`/`sd`/`sem`/`median`/`n` 精准成图。
+4. **视觉工艺细节粗糙与质检误判**：胶囊边框过紧挤压上标（如 `1.5 mg/cm²`）、不同阶段泳道卡片数量不均造成底部留白失衡、坐标轴刻度出现非整小数、或把格式等价差异误判为严重失败。
 
-本课题聚焦“**实体可溯源、连接与分支顺序成立、源数据与参数表真实映射、分层可编辑且可独立复跑**”，明确不越界承担统计回归拟合、实验方案科学性裁决或整篇论文排版，科研边界清晰、核验判据明确。
+本课题聚焦“**实体与数据可溯源、方向与逻辑成立、既有图保真无损、分层可编辑且 300 DPI 可独立复跑**”，严格守住科研绘图边界，价值清晰、判据明确。
 
 ---
 
-## 二、好作品：单黄金路径（Single Golden Path）架构、结构化 IR 与校准质检闭环
+## 二、好作品：Paradigm 2 三模式融合架构 + Turn-1 法医级探查 + 视觉工艺度量
 
-本作品全部核心引擎基于纯 Python 标准库实现（零 NumPy/matplotlib ABI 风险），将 Agent 引导至简洁高确定性的 **三步单黄金路径（Single Golden Path）**：**Step 1 全量探查与 100 页 PDF 索引 -> Step 2 精修结构化 IR 或手术级编辑清单 -> Step 3 一键成图/编辑、多级渲染、校准质检、金标准与零空值打包**。
+本作品基于纯 Python 标准库构建零编译依赖引擎，围绕 **Turn-1 法医级探查 -> 三模式智能路由（Mode A/B/C）-> 强制两轮自检闭环（2-Pass Self-Critique）**，精准覆盖从标准模板、定制生物实验协议到真实外部 SVG 手术修订的全部场景：
 
-### 2.1 基础 Agent vs 加载本 Skill 能力对比
+### 2.1 三模式能力架构与基础 Agent 对比
 
-| 能力维度 | 基础 Agent（无 Skill 常见表现） | 加载本 Skill（v4.0 单黄金路径工程机制） |
+| 能力维度 | 基础 Agent（无 Skill 常见表现） | 加载本 Skill（v5.0 Paradigm 2 三模式工程体系） |
 |---|---|---|
-| **源材料与数据探查** | 凭片段记忆或标题推测装置与参数，易遗漏 PDF 深页条件或 CSV 列名 | `inspect_case.py` 支持最高 **100 页全量 PDF 分页索引**（输出 `/app/work/<stem>_indexed_text.txt`）、CSV/TSV 表格自动识别与已有 SVG 探查；编辑骨架输出干净的 `"operations": []` 与提示字段，绝不注入字面 `TODO` 占位符 |
-| **结构化中间表示（IR）** | 直接手写零散 SVG 坐标，布局易冲突且难以核对 | 采用**实体—连接—步骤—流向**标准 IR（`SKILL.md` 内联紧凑示例，支持宽松别名归一化），将语义溯源与几何布图解耦 |
-| **专业图元、多模态与决策分支** | 退化为单调矩形与统一黑线，难区分光/气/电/信号/生物调控与门控结果 | 内置 **38+ 科研仪器与生物湿实验矢量图元**（含细胞培养皿、磷脂双分子层、蛋白激酶、基因位点）、**13 种色盲安全多模态线型**（含生物激活 `->`、抑制 T 型头 `-|`、磷酸化 `+P` 徽章）及增强型 **`decision_gate` 菱形**（自动渲染翠绿 `Pass`/`Yes` 与玫红 `Iterate`/`No` 分支胶囊 + 外置闭环反馈走廊） |
-| **源数据联动子图与定量参数表** | 另开 matplotlib 易遇环境/字体报错，或用纯文本堆砌条件 | 内置纯 Python 可编辑矢量 **`data_panel`**（直读真实 `.csv`/`.tsv`/`.json` 绘制带充足顶部留白与误差棒的柱状/折线/散点 `(b)` 子图）与学术三线 **`parameter_table`**（将 `T`/`P`/`λ`/`V`/浓度/`n` 及来源页码规整呈现并纳入溯源表） |
-| **已有 SVG 手术式保真编辑** | 整图重绘导致原图布局、配色与未修改层丢失 | `edit_svg.py` 基于 **规范化 XML（`ET.canonicalize`）SHA-256** 校验未涉及 `<g>` 图层，消除属性重排或空白差异导致的误报，自动避障布线并复用图例空闲槽位，输出 `change_records.json` 与 `svg_diff.json` |
-| **质检与交付契约** | 无自动化核验，或因格式差异误标 `partial`、`output_contract` 留空 `null` | 精准区分硬阻断项与建议性警告：仅对真正的物理量纲矛盾（`PHYSICAL_UNIT_CONTRADICTION`，如 `50 mV` vs `50 mA`）、字面整词占位符（`TODO`/`TBD`）、断头流向或严重重叠/极端裁切阻断；格式差异与编辑模式自定义图例降级为建议告警；自动加载 `/app/work/extra_contract_fields.json`，零硬阻断返回 `status="completed"` |
-
-### 2.2 生态复用资产
-
-- **核心脚本（`scripts/`）**：`inspect_case.py`、`symbols.py`、`build_diagram.py`、`edit_svg.py`、`render_and_audit.py`、`run_pipeline.py`、`common.py`、`self_check.py`。
-- **规范与评测文档（`references/`）**：`diagram_spec_schema.md`（IR 与表格/编辑契约）、`symbol_and_modality_guide.md`（38+ 图元与 13 模态编码表）、`qa_rubric_and_failure_modes.md`（分级质检与异常处理手册）、`benchmark_and_eval_guide.md`（5 组可复用基准任务、六检查点金标准与能力边界对比）。
-- **最小示例模板（`examples/`）**：`minimal_apparatus_spec.json` 与 `minimal_roadmap_spec.json`（均显式标注为示意模板，绝不冒充正式案例答案）。
+| **Turn-1 法医级输入探查** | 抽样阅读文本，无法掌握外部 SVG 内部 DOM 与表格统计量 | `inspect_case.py` 支持最高 **100 页全量 PDF 分页索引**、CSV/TSV/XLSX/JSON 精确统计（`mean`/`sd`/`sem`/`median`/`n`/`unit`），并输出**外部 SVG DOM 全景清单（`<stem>_svg_inventory.json`）**，首轮即掌握 `viewBox`、CSS 类、字体、`marker`、`<g>`（含 `inkscape:label`）及全部 `<text>`/`<tspan>` 坐标 |
+| **Mode A（声明式 IR 成图）** | 坐标手算易碰撞，胶囊文字顶边、泳道留白失衡 | `build_diagram.py` + `symbols.py` 内置 **39+ 科研仪器与生物湿实验矢量图元**（新增测序仪 `sequencer`）、**13 种色盲安全模态**、充裕内边距参数胶囊（`>= 11 px`/侧）、自动均衡垂直分布泳道、增强型 `decision_gate`（翠绿 `Pass` / 玫红 `Iterate` 胶囊）、整洁刻度 `data_panel` 与学术三线 `parameter_table` |
+| **Mode B（可组合 `setup_kit.py`）** | 面对复杂定制装置或原生生物实验协议时，脱离工具手写易失规范 | 新增零依赖可组合矢量库 **`scripts/setup_kit.py`**（`SetupCanvas` + `ProvenanceTracker`），提供 `draw_laser_source`、`draw_lens_or_mirror`、`draw_reactor_or_flowcell`、`draw_pump_or_mfc`、`draw_valve`、`draw_sensor_or_detector`、`draw_microscope_or_spectrometer`、`draw_bio_unit`、`draw_phase_lane`、`draw_step_card`、`draw_decision_diamond`、`draw_flow_arrow`、`draw_parameter_table`、`draw_mini_bar_chart` 与 `add_legend`，自动写入 `/app/work/provenance.json` 并由 `run_pipeline.py --audit-existing` 无缝纳入金标准与 `result.json` |
+| **Mode C（通用外部 SVG 手术编辑）** | 无法处理 Inkscape `style="..."`、`inkscape:label` 或 Matplotlib 嵌套 `<tspan>`，易改坏未涉及图层 | 新增 **`scripts/svg_surgical.py`**，动态保留源 SVG 全部 XML 命名空间与内联 CSS，支持按 `target_id`、`match_text`、`regex_text` 与 CSS `selector` 执行精准替换、属性/样式修改、箭头反转改色、标注插入、图例注入与中文字体归一化；基于 **C14N XML SHA-256** 量化输出 `untouched_xml_preservation_pct` 与 `collateral_damage_count` |
+| **300 DPI 导出、工艺指标与零空值打包** | 无量化视觉工艺指标，易因格式差异误标 `partial` 或契约留空 `null` | 多级 300 DPI 导出 + `qa_report.json` 新增非阻断 **`visual_craft_metrics`**（`nice_axis_ticks_ok`、`text_overlap_pairs`、`pill_clipping_warnings`、`untouched_xml_preservation_pct`、`collateral_damage_count`、`self_check_pass`），硬阻断零假阳性；自动加载 `/app/work/extra_contract_fields.json` 与 `/app/work/provenance.json`，实现零 `null` `result.json` |
 
 ---
 
-## 三、好效果：本地七组全场景回归、消融对照与实图视觉核验
+## 三、好效果：本地九组全模式（Mode A / B / C + 回归 + 缺陷注入）与实图视觉核验
 
-在独立本地测试目录（未混入提交包）中，我们通过 7 组覆盖装置图、路线图、生物双面板、手术式编辑、缺陷注入、校准回归及参数表/决策门控的自动化测试与渲染 PNG 人工实图检查，对 v4 进行了完整验证（以下数据均为**本地自测验证记录**，不包含也不虚构任何官方平台评测分）：
+在独立本地测试目录（未混入提交包）中，完成了涵盖 Mode A、Mode B（`setup_kit.py`）、Mode C（外部 Inkscape/Matplotlib 风格 SVG 手术修订）以及 v1–v4 全部回归与缺陷注入的 9 组本地测试，并对渲染的 300 DPI PNG 逐张进行了人工实图视觉检查（以下均为**本地验证结果**，不包含也不虚构任何官方平台评测分）：
 
-| 本地测试套件 | 验证场景与关键机制 | 导出与质检结果（本地运行） | 关键核验结论 |
+| 本地测试套件 | 覆盖模式与核心验证点 | 本地运行与质检指标 | 实图视觉与工程核验结论 |
 |---|---|---|---|
-| **Test 1（装置图 E2E）** | 合成原位拉曼—电催化 CO₂ 还原 PDF -> 12 部件、6 模态、局部放大插图 | `status="completed"`, `hard_blockers=0`, SVG+PDF+PNG 齐全 | 实图确认双语分区标签无截断、避障管路无穿卡、图例与 6 模态一致 |
-| **Test 2（双语路线图 E2E）** | 四阶段横向泳道 + 步骤徽章 + 决策菱形 + 阶段产出 + 外置闭环总线 | `status="completed"`, `hard_blockers=0`, CJK 零方框 | 实图确认闭环反馈线全程走外侧走廊、不遮挡任何卡片与产出框 |
-| **Test 3（保真编辑 E2E）** | 波长 `532 nm`->`785 nm` + 新增 PID 温控器与热连线 + 自动图例槽复用 | `status="completed"`, `hard_blockers=0`, 5/5 未涉及层 SHA-256 一致 | `svg_diff.json` 与实图双确认未改层零扰动、新连线避障清晰 |
-| **Test 4（缺陷注入与边界）** | 注入量纲矛盾（`50 mV` vs `50 mA`）、缺图例、断头流向、重叠文字、损坏 PDF/SVG、无渲染器、简写 IR + `[CONTRACT_GAP]` | 4/4 真实缺陷精准拦截（`rc=2`）；损坏文件优雅降级；无渲染器诚实 `partial` | 证明质检对真实错误零漏报、对异常环境诚实降级不伪造二进制文件 |
-| **Test 5（生物双面板 + CSV）** | `(a)` 细胞/膜/激酶/基因工作流（`->`/`-|`/`+P`）+ `(b)` 真实 `.csv` 误差棒柱状图 + `ectodomain`/等价单位 | `status="completed"`, `hard_blockers=0`, 零误报 | 实图确认 `0–160` 留白充足、数值标签与误差棒零碰撞、T 型抑制头与 `+P` 醒目 |
-| **Test 6（v3 校准与 15 页 PDF）** | `95% CI`/`3 stages`/`24 h` vs `24 hours`、属性重排 SVG 规范化比对、15 页 PDF 全索引、`extra_contract_fields.json` 自动加载、字面 `TODO` 拦截 | 7/7 子项全通过，`status="completed"`（`TODO` 与 `37 nm` vs `37 °C` 精准阻断） | 消除属性重排与格式差异假阳性；15 页深页文本完整索引、编辑骨架零 `TODO` |
-| **Test 7（v4 决策门控 + 参数表）** | 三阶段合成工艺路线 + 增强型 `decision_gate`（`Pass`/`Iterate` 语义彩色支路胶囊）+ 学术三线定量 `parameter_table`（`T`/`P`/`λ`/`V`/浓度/`n` + 来源） | `status="completed"`, `hard_blockers=0`, SVG+PDF+PNG 齐全 | 实图确认三线参数表列宽自适应零截断、翠绿 `Pass` 与玫红 `Iterate` 分支清晰醒目 |
-
-### 本地消融观察（机制对照）
-- **结构化 IR + 单黄金路径 vs 自由手写 SVG**：将 Agent 聚焦于单黄金路径（Step 1 探查 -> Step 2 IR/编辑清单 -> Step 3 一键渲染质检）后，避免跳过图元库与避障引擎导致的排版退化，全部 7 组本地用例均实现 1 轮直出且零硬阻断。
-- **规范化 XML（C14N）+ 校准阻断策略 vs 严苛字符串比对**：引入 `ET.canonicalize` 哈希与物理量纲矛盾精确判定后，本地属性重排编辑、等价单位与生物学长词（`ectodomain`/`methodological`）误报率由有风险降至 `0`，同时保持对真实量纲冲突（`50 mV` vs `50 mA`、`37 nm` vs `37 °C`）与字面 `TODO` 占位符的 100% 拦截。
+| **Test 1（装置图 E2E）** | Mode A：原位拉曼—电催化 PDF -> 12 部件、6 模态、局部放大插图 | `status="completed"`, `hard_blockers=0`, `self_check_pass=True` | 实图确认双语分区标签无截断、避障管路无穿卡、图例与 6 模态一致 |
+| **Test 2（双语路线图 E2E）** | Mode A：四阶段横向泳道 + 决策菱形 + 外置闭环总线 | `status="completed"`, `hard_blockers=0`, CJK 零方框 | 实图确认中英混排锐利、闭环总线全程不遮挡卡片与产出框 |
+| **Test 3（保真编辑 E2E）** | Mode C（生成图编辑）：波长修订 + 新增 PID 温控与热连线 + 图例槽复用 | `status="completed"`, `untouched_xml_preservation_pct=100.0%`, `collateral_damage_count=0` | `svg_diff.json` 证实 5/5 未改层 C14N SHA-256 100% 一致 |
+| **Test 4（缺陷注入与边界）** | 量纲矛盾（`50 mV` vs `50 mA`）、缺图例、断头流向、重叠文字、损坏 PDF/SVG、无渲染器、简写 IR + `[CONTRACT_GAP]` | 4/4 真实缺陷精准拦截；异常文件优雅降级；无渲染器诚实 `partial` | 质检零漏报，异常场景诚实披露局限、不伪造二进制文件 |
+| **Test 5（生物双面板 + CSV）** | Mode A：`(a)` 细胞/膜/激酶/基因工作流（`->`/`-|`/`+P`）+ `(b)` 真实 CSV 柱状图 | `status="completed"`, `nice_axis_ticks_ok=True`, `hard_blockers=0` | 实图确认 `0–160` 留白充足、数据标注与误差棒零碰撞、等价单位零误报 |
+| **Test 6（校准与 15 页 PDF）** | `95% CI`/`3 stages`/`24 h` vs `24 hours`、属性重排 C14N 比对、15 页 PDF 全索引、`extra_contract_fields.json` 自动加载、字面 `TODO` 拦截 | 7/7 子项全通过，`status="completed"` | 彻底消除属性重排与格式差异假阳性；15 页深页文本完整索引 |
+| **Test 7（v4 门控 + 参数表 + v5 视觉精修）** | Mode A：增强 `decision_gate` + 学术三线 `parameter_table` + v5 胶囊加宽与 Phase 3 垂直居中均衡 | `status="completed"`, `pill_clipping_warnings=0`, `text_overlap_pairs=0` | 实图确认 `1.5 mg/cm²` 胶囊四周留白充裕、Phase 3 单卡垂直居中均衡、图例零截断 |
+| **Test 8（NEW Mode B `setup_kit.py`）** | Mode B：利用 `SetupCanvas` + `ProvenanceTracker` 组合绘制激光激发—微流控—PCR—测序仪生物实验装置 + 迷你实测柱状图 + 运行参数表，经 `--audit-existing` 打包 | `status="completed"`, `self_check_pass=True`, `nice_axis_ticks_ok=True`, `pill_clipping_warnings=0`, 300 DPI PNG + PDF + `provenance.json` 自动回填 | 实图确认多硬件/生物图元、正交连线、整洁刻度柱状图与三线参数表清晰无重叠，溯源完整进入金标准 |
+| **Test 9（NEW Mode C 外部 Inkscape/Matplotlib SVG 手术编辑）** | Turn-1 输出 `<stem>_svg_inventory.json` -> `svg_surgical.py` 按 `inkscape:label`、`match_text`、`regex_text` 与 CSS `selector` 修订内联 `style` 颜色、`<tspan>` 数值、反转箭头、插入标注与中文字体栈 | `status="completed"`, **`untouched_xml_preservation_pct=100.0%`**, **`collateral_damage_count=0`**, `applied=6/6` | 实图与 `svg_diff.json` 双重确认未涉及 Inkscape 图层 C14N XML 100% 保持原样，命名空间无损 |

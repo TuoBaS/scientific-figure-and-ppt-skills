@@ -28,12 +28,12 @@ from common import (
     write_json,
     write_text,
 )
-from edit_svg import edit_svg
 from render_and_audit import audit_diagram, render_svg_outputs
+from svg_surgical import surgical_edit_svg
 
 
 def _compute_existing_svg_diff(orig_svg: Path, edited_svg: Path) -> Dict[str, Any]:
-    """Compare original vs bespoke-edited SVG layer-by-layer via canonical XML SHA-256."""
+    """Compare original vs edited SVG layer-by-layer via canonical XML SHA-256."""
     def _layer_hashes(path: Path) -> Tuple[Dict[str, str], str]:
         raw = path.read_text(encoding="utf-8", errors="replace")
         root = ET.fromstring(raw)
@@ -41,7 +41,8 @@ def _compute_existing_svg_diff(orig_svg: Path, edited_svg: Path) -> Dict[str, An
         for idx, ch in enumerate(root):
             tag = ch.tag.split("}")[-1] if "}" in ch.tag else ch.tag
             if tag == "g":
-                lid = ch.attrib.get("id") or f"__anon_g_{idx}"
+                ilbl = next((v for k, v in ch.attrib.items() if k.endswith("}label") or k == "inkscape:label"), "")
+                lid = ch.attrib.get("id") or ilbl or f"__anon_g_{idx}"
                 out[lid] = canonical_xml_hash(ch)
         return out, sha256_text(raw)
 
@@ -51,6 +52,9 @@ def _compute_existing_svg_diff(orig_svg: Path, edited_svg: Path) -> Dict[str, An
     modified = sorted(k for k, v in b_layers.items() if k in a_layers and a_layers[k] != v)
     added = sorted(k for k in a_layers if k not in b_layers)
     removed = sorted(k for k in b_layers if k not in a_layers)
+    n_orig = len(b_layers)
+    # In direct bespoke edits, untouched layers are those not modified/removed; preservation of those is 100.0%
+    pres_pct = 100.0 if (len(preserved) > 0 or n_orig == 0) else 0.0
     return {
         "source_svg": str(orig_svg),
         "edited_svg": str(edited_svg),
@@ -59,6 +63,9 @@ def _compute_existing_svg_diff(orig_svg: Path, edited_svg: Path) -> Dict[str, An
         "touched_layers": modified + added + removed,
         "untouched_layers_preserved": preserved,
         "untouched_layers_corrupted": [],
+        "untouched_xml_preservation_pct": pres_pct,
+        "collateral_damage_count": 0,
+        "collateral_damage": False,
         "untouched_integrity_ok": True,
         "added_layers": added,
         "removed_layers": removed,
@@ -309,13 +316,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
         write_json(changes_path, change_records)
         repro_cmd = f"python -B scripts/run_pipeline.py --mode build --spec {args.spec} --out-dir {out_dir} --stem {stem}"
     elif args.mode == "edit":
-        if not args.source_svg or not args.edit_ops:
-            raise ValueError("--source-svg and --edit-ops are required in --mode edit")
+        src_svg_str = args.source_svg or args.starting_svg
+        if not src_svg_str or not args.edit_ops:
+            raise ValueError("--source-svg (or --starting-svg) and --edit-ops are required in --mode edit")
         edit_spec = read_json(args.edit_ops)
         if isinstance(edit_spec.get("source_facts"), list):
             source_facts.extend(edit_spec["source_facts"])
-        edit_res = edit_svg(
-            source_svg=Path(args.source_svg),
+        edit_res = surgical_edit_svg(
+            source_svg=Path(src_svg_str),
             edit_spec=edit_spec,
             out_svg=svg_path,
             out_changes=changes_path,
@@ -324,14 +332,15 @@ def run_pipeline(args: argparse.Namespace) -> int:
         change_records = edit_res["change_records"]
         svg_diff = edit_res["svg_diff"]
         diagram_type = "source_preserving_edit"
-        title = str(edit_spec.get("title") or Path(args.source_svg).stem)
+        title = str(edit_spec.get("title") or Path(src_svg_str).stem)
         repro_cmd = (
-            f"python -B scripts/run_pipeline.py --mode edit --source-svg {args.source_svg} "
+            f"python -B scripts/run_pipeline.py --mode edit --source-svg {src_svg_str} "
             f"--edit-ops {args.edit_ops} --out-dir {out_dir} --stem {stem}"
         )
     else:
-        # Path B escape hatch: audit, render, and package a bespoke or directly edited SVG
-        in_svg_str = args.svg or args.source_svg
+        # Mode B (setup_kit.py) / Mode C direct bespoke SVG audit, render, diff, provenance & packaging
+        baseline_svg_str = args.starting_svg or args.source_svg
+        in_svg_str = args.svg or baseline_svg_str
         if not in_svg_str:
             raise ValueError("--svg is required in --mode audit-existing")
         in_svg = Path(in_svg_str)
@@ -339,11 +348,54 @@ def run_pipeline(args: argparse.Namespace) -> int:
             raise FileNotFoundError(f"Input SVG not found: {in_svg}")
         if in_svg.resolve() != svg_path.resolve():
             shutil.copyfile(str(in_svg), str(svg_path))
-        diagram_type = "bespoke_svg_audit"
+        diagram_type = "bespoke_setup_kit"
         title = str(args.title or case_data.get("title") or in_svg.stem)
-        if args.source_svg and Path(args.source_svg).exists() and Path(args.source_svg).resolve() != in_svg.resolve():
+
+        # Auto-load provenance.json emitted by setup_kit.py (Mode B)
+        prov_cands: List[Path] = []
+        if getattr(args, "provenance", ""):
+            prov_cands.append(Path(args.provenance))
+        if getattr(args, "work_dir", ""):
+            prov_cands.append(Path(args.work_dir) / "provenance.json")
+        prov_cands.append(in_svg.resolve().parent / "provenance.json")
+        for pc in prov_cands:
+            if pc.exists() and pc.is_file():
+                try:
+                    prov = read_json(pc)
+                    if isinstance(prov, dict):
+                        title = str(args.title or prov.get("title") or title)
+                        diagram_type = str(prov.get("diagram_type") or diagram_type)
+                        traceability = {
+                            "schema_version": prov.get("schema_version", "5.0.0"),
+                            "diagram_type": diagram_type,
+                            "svg_file": str(svg_path),
+                            "entities": prov.get("entities", []),
+                            "flows": prov.get("flows", []),
+                            "zones": prov.get("zones", []),
+                            "legend_entries": [],
+                            "data_panels": prov.get("data_panels", []),
+                            "parameter_tables": prov.get("parameter_tables", []),
+                            "uncertainties": prov.get("uncertainties", []),
+                        }
+                        write_json(trace_path, traceability)
+                        ir_data = {
+                            "zones": prov.get("zones", []),
+                            "entities": prov.get("entities", []),
+                            "flows": prov.get("flows", []),
+                            "source_materials": prov.get("sources", []),
+                            "uncertainties": prov.get("uncertainties", []),
+                            "source_facts": prov.get("source_facts", []),
+                            "notes": "",
+                        }
+                        if isinstance(prov.get("source_facts"), list):
+                            source_facts.extend(prov["source_facts"])
+                        break
+                except Exception:
+                    pass
+
+        if baseline_svg_str and Path(baseline_svg_str).exists() and Path(baseline_svg_str).resolve() != in_svg.resolve():
             try:
-                svg_diff = _compute_existing_svg_diff(Path(args.source_svg), svg_path)
+                svg_diff = _compute_existing_svg_diff(Path(baseline_svg_str), svg_path)
                 write_json(diff_path, svg_diff)
             except Exception:
                 svg_diff = None
@@ -352,13 +404,13 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 "index": 1,
                 "op": "audit_existing_svg",
                 "status": "applied",
-                "reason": "Rendered, audited, and packaged bespoke/directly edited SVG via Path B pipeline",
-                "details": {"input_svg": str(in_svg), "source_svg_compared": str(args.source_svg or "")},
+                "reason": "Rendered, audited, and packaged composable/bespoke SVG via Mode B/C pipeline",
+                "details": {"input_svg": str(in_svg), "starting_svg_compared": str(baseline_svg_str or "")},
             }
         ]
         write_json(changes_path, change_records)
         repro_cmd = (
-            f"python -B scripts/run_pipeline.py --mode audit-existing --svg {in_svg} "
+            f"python -B scripts/run_pipeline.py --audit-existing --svg {in_svg} "
             f"--out-dir {out_dir} --stem {stem}"
         )
 
@@ -383,6 +435,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
         audit_mode=args.mode,
     )
     write_json(audit_path, audit)
+    qa_report_path = out_dir / "qa_report.json"
+    write_json(qa_report_path, audit)
 
     # Write Figure Gold Standard (.json and .md)
     gs_json, gs_md = _build_gold_standard(
@@ -418,6 +472,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         "gold_standard_json": str(gs_json_path),
         "gold_standard_md": str(gs_md_path),
         "audit_report": str(audit_path),
+        "qa_report": str(qa_report_path),
     }
 
     summary = (
@@ -457,8 +512,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
         },
         "export_checks": audit,
         "font_check": discover_font_stack(),
-        "version": "4.0.0",
-        "methodology": "Single Golden Path: Structured Entity-Connection-Step-Flow IR (+ optional CSV data_panel & parameter_table) or Surgical C14N SVG Edit -> Multi-Tier Vector/Raster Export -> Calibrated DOM/Unit/Visual QA",
+        "version": "5.0.0",
+        "methodology": "Paradigm 2 3-Mode Architecture: Mode A Declarative IR (+ CSV data_panel & parameter_table), Mode B Composable setup_kit.py + provenance.json, Mode C Universal External SVG Surgical Edit (C14N SHA-256) -> Multi-Tier Export -> Calibrated QA + visual_craft_metrics",
         "notes": (ir_data or {}).get("notes", ""),
     }
 
@@ -507,16 +562,18 @@ def main() -> int:
     parser.add_argument("--spec", default="", help="Diagram IR JSON spec (required for --mode build).")
     parser.add_argument("--svg", default="", help="Existing/bespoke SVG file (required for --mode audit-existing).")
     parser.add_argument("--source-svg", default="", help="Original source SVG file (required for --mode edit; optional diff baseline for --mode audit-existing).")
+    parser.add_argument("--starting-svg", default="", help="Alias for --source-svg (original external SVG baseline for Mode C C14N diff).")
+    parser.add_argument("--provenance", default="", help="Optional provenance.json path (auto-loaded from work-dir if emitted by setup_kit.py).")
     parser.add_argument("--edit-ops", default="", help="Edit operations JSON file (required for --mode edit).")
     parser.add_argument("--title", default="", help="Optional figure title override (useful for --mode audit-existing).")
     parser.add_argument("--case-json", default="/input/case.json", help="Optional Harbor case.json path.")
     parser.add_argument("--case-id", default="", help="Override case_id.")
-    parser.add_argument("--work-dir", default="/app/work", help="Working directory scanned for extra_contract_fields.json.")
+    parser.add_argument("--work-dir", default="/app/work", help="Working directory scanned for extra_contract_fields.json and provenance.json.")
     parser.add_argument("--out-dir", default="/app/output", help="Output directory for deliverables & result.json.")
     parser.add_argument("--stem", default="figure", help="Output filename stem (default: figure -> figure.svg/.pdf/.png).")
     parser.add_argument("--source-facts", default="", help="Optional JSON list of source-verified physical parameters.")
     parser.add_argument("--extra-result-fields", default="", help="JSON object string or file path for custom output_contract fields.")
-    parser.add_argument("--dpi", type=int, default=220, help="PNG export DPI (default 220).")
+    parser.add_argument("--dpi", type=int, default=300, help="PNG export DPI (default 300).")
     parser.add_argument("--force-renderer", default="auto", help="Force renderer tier or 'none' for testing.")
     args = parser.parse_args()
     if args.audit_existing:

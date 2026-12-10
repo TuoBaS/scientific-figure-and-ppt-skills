@@ -1,4 +1,4 @@
-# Scientific Symbol Library (38+), Flow Modalities (13) & Palettes
+# Scientific Symbol Library (39+), Flow Modalities (13) & Palettes
 
 ## 1. Reusable Pure-Python Vector Symbols (`scripts/symbols.py`)
 
@@ -7,7 +7,7 @@
 | **Optics & Photonics** | `laser`, `lens`, `mirror`, `dichroic`, `beam_splitter`, `prism`, `grating`, `detector`, `spectrometer` | `light_source`, `objective`, `collimator`, `dichroic_mirror`, `beamsplitter`, `photodiode`, `ccd`, `raman`, `ftir` |
 | **Fluidics, Gas & Reaction** | `gas_cylinder`, `mfc`, `pump`, `syringe_pump`, `valve`, `filter`, `reactor`, `sample_stage`, `furnace`, `cryostat`, `electrode_cell`, `microfluidic_chip`, `waste_exhaust` | `gas_tank`, `mass_flow_controller`, `vacuum_pump`, `solenoid_valve`, `cold_trap`, `chamber`, `tube_furnace`, `h_cell`, `flow_cell`, `electrolyzer`, `exhaust` |
 | **Electronics & DAQ** | `power_supply`, `oscilloscope`, `daq_pc` | `potentiostat`, `dc_supply`, `scope`, `lock_in`, `pc`, `controller`, `daq` |
-| **Biology & Wet-Lab** | `bioreactor`, `incubator`, `centrifuge`, `microscope`, `well_plate`, `chromatography`, `thermocycler`, `sample_vial`, `cell_culture`, `membrane_zone`, `protein_node`, `gene_locus` | `fermenter`, `shaker`, `confocal`, `microplate`, `hplc`, `pcr`, `vial`, `cell`, `petri`, `bilayer`, `receptor`, `kinase`, `enzyme`, `protein`, `dna`, `gene`, `promoter`, `mrna` |
+| **Biology & Wet-Lab** | `bioreactor`, `incubator`, `centrifuge`, `microscope`, `well_plate`, `chromatography`, `thermocycler`, `sequencer`, `sample_vial`, `cell_culture`, `membrane_zone`, `protein_node`, `gene_locus` | `fermenter`, `shaker`, `confocal`, `microplate`, `hplc`, `pcr`, `ngs`, `illumina`, `vial`, `cell`, `petri`, `bilayer`, `receptor`, `kinase`, `enzyme`, `protein`, `dna`, `gene`, `promoter`, `mrna` |
 | **Roadmap & Process** | `process_step`, `decision_gate`, `milestone_card`, `deliverable_card`, `data_store`, `generic_box` | `step`, `task`, `decision`, `gate`, `milestone`, `module`, `deliverable`, `database` |
 
 ## 2. Standardized Flow Modalities (13 Channels — Redundant Color + Line/Cap Encoding)

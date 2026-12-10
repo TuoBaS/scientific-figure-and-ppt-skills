@@ -118,10 +118,16 @@ def _nice_axis_max(val: float) -> float:
         nice = 2.0
     elif frac <= 2.4:
         nice = 2.4
+    elif frac <= 3.2:
+        nice = 3.2
     elif frac <= 4.0:
         nice = 4.0
-    elif frac <= 5.0:
-        nice = 5.0
+    elif frac <= 4.8:
+        nice = 4.8
+    elif frac <= 6.0:
+        nice = 6.0
+    elif frac <= 8.0:
+        nice = 8.0
     else:
         nice = 10.0
     return nice * base
@@ -154,11 +160,14 @@ def _render_data_panel_svg(
         f'    <rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="10" fill="#FFFFFF" stroke="{palette["canvas_border"]}" stroke-width="1.4"/>',
     ]
 
-    # Panel badge + Title header
-    plbl = dp.get("panel_label") or "(b)"
+    # Panel badge + Title header (deduplicate if title already starts with panel_label)
+    plbl = (dp.get("panel_label") or "(b)").strip()
+    raw_title = str(dp.get("title", "Measured Source Data") or "Measured Source Data").strip()
+    if plbl and raw_title.lower().startswith(plbl.lower()):
+        raw_title = raw_title[len(plbl):].lstrip(" :-—")
     lines.append(f'    <text x="{x + 14:.1f}" y="{y + 24:.1f}" font-size="13.5" font-weight="700" fill="{palette["title"]}">{xml_escape(plbl)}</text>')
     title_x = x + 14.0 + estimate_text_width(plbl, 13.5, bold=True) + 8.0
-    title_fit = wrap_text(dp.get("title", "Measured Source Data"), w - (title_x - x) - 16.0, 12.2, bold=True, max_lines=1)
+    title_fit = wrap_text(raw_title, w - (title_x - x) - 16.0, 12.2, bold=True, max_lines=1)
     lines.append(f'    <text x="{title_x:.1f}" y="{y + 24:.1f}" font-size="12.2" font-weight="700" fill="{palette["title"]}">{xml_escape(title_fit[0] if title_fit else "Measured Data")}</text>')
 
     src_name = Path(src_file).name if src_file else (dp.get("source_ref", {}).get("file") or "inline")
@@ -231,7 +240,7 @@ def _render_data_panel_svg(
     y_min = min(0.0, min(all_lo, default=0.0))
     y_max_raw = max(all_hi, default=1.0)
     # Generous headroom so data labels never collide with error-bar caps or top border
-    y_max = _nice_axis_max(y_max_raw * 1.24)
+    y_max = _nice_axis_max(y_max_raw * 1.16)
     y_span = max(1e-6, y_max - y_min)
 
     def _y_px(val: float) -> float:
@@ -552,12 +561,27 @@ def _compute_layout(ir: Dict[str, Any]) -> Dict[str, Any]:
 
         for zid, lane_w, _lh, members in lane_dims:
             zone_boxes[zid] = (cur_x, content_top, lane_w, max_lane_h)
-            cy = content_top + lane_header_h + 20.0
+            z_obj = next((zz for zz in zone_order if zz["id"] == zid), {})
+            deliv_h = (32.0 + len(z_obj.get("deliverables", [])) * 18.0) if z_obj.get("deliverables") else 0.0
+            avail_h = max(80.0, max_lane_h - lane_header_h - deliv_h - 32.0)
+            cards_h = sum(sizes[m["id"]][1] for m in members) + max(0, len(members) - 1) * card_gap_y
+            slack = max(0.0, avail_h - cards_h)
+            if len(members) == 1 and slack > 24.0:
+                # Center single-card phase gracefully vertically (eliminating bottom void!)
+                cy = content_top + lane_header_h + 16.0 + slack * 0.42
+                eff_gap = card_gap_y
+            elif len(members) >= 2 and slack > 24.0:
+                extra = min(22.0, slack / (len(members) + 1))
+                cy = content_top + lane_header_h + 18.0 + extra
+                eff_gap = card_gap_y + extra
+            else:
+                cy = content_top + lane_header_h + 20.0
+                eff_gap = card_gap_y
             for m in members:
                 mw, mh = sizes[m["id"]]
                 mx = cur_x + (lane_w - mw) / 2.0
                 entity_boxes[m["id"]] = (mx, cy, mw, mh)
-                cy += mh + card_gap_y
+                cy += mh + eff_gap
             cur_x += lane_w + lane_gap
 
     elif is_roadmap_layout and direction == "vertical":

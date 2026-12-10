@@ -716,6 +716,56 @@ def audit_diagram(
         if ink < 0.015 or ink > 0.72:
             add_warning("DENSE_WHITESPACE_IMBALANCE", f"Visual ink coverage ratio is {ink:.3f} (recommended 0.03–0.65).")
 
+    # Non-blocking visual craft metrics (pill clipping, nice chart ticks, overlap count, C14N layer preservation)
+    pill_clip_warnings = 0
+    for parent in root.iter():
+        children = list(parent)
+        for idx_c in range(len(children) - 1):
+            c1, c2 = children[idx_c], children[idx_c + 1]
+            if _local_tag(c1) == "rect" and _local_tag(c2) == "text":
+                try:
+                    rw = float(c1.attrib.get("width", "0"))
+                    rh = float(c1.attrib.get("height", "0"))
+                    if 12.0 <= rh <= 28.0 and rw > 0:
+                        txt_c = "".join(c2.itertext()).strip()
+                        fs_c = float(re.sub(r"[^0-9.]", "", c2.attrib.get("font-size", "9.5") or "9.5") or 9.5)
+                        is_b = str(c2.attrib.get("font-weight", "")).lower() in ("bold", "700", "600")
+                        if txt_c and estimate_text_width(txt_c, fs_c, bold=is_b) > (rw - 4.0):
+                            pill_clip_warnings += 1
+                except Exception:
+                    pass
+
+    nice_ticks_ok = True
+    for el_c in root.iter():
+        if _local_tag(el_c) == "g" and el_c.attrib.get("id") in ("layer-data-panel", "layer-charts"):
+            tick_nums: List[float] = []
+            for t_el in el_c.iter():
+                if _local_tag(t_el) == "text" and t_el.attrib.get("text-anchor") == "end":
+                    raw_t = "".join(t_el.itertext()).strip()
+                    if re.fullmatch(r"[-+]?\d+(?:\.\d+)?", raw_t):
+                        tick_nums.append(float(raw_t))
+            if len(tick_nums) >= 3:
+                diffs = [round(tick_nums[i + 1] - tick_nums[i], 3) for i in range(len(tick_nums) - 1)]
+                if diffs and (max(diffs) - min(diffs)) > 0.25:
+                    nice_ticks_ok = False
+
+    pres_pct = svg_diff.get("untouched_xml_preservation_pct") if isinstance(svg_diff, dict) else None
+    collat_cnt = int(svg_diff.get("collateral_damage_count", 0)) if isinstance(svg_diff, dict) else 0
+    if pres_pct is None and isinstance(svg_diff, dict) and "untouched_layers_preserved" in svg_diff:
+        n_p = len(svg_diff.get("untouched_layers_preserved", []))
+        n_c = len(svg_diff.get("untouched_layers_corrupted", []))
+        pres_pct = round(100.0 * n_p / max(1, n_p + n_c), 2)
+        collat_cnt = n_c
+
+    visual_craft_metrics = {
+        "nice_axis_ticks_ok": nice_ticks_ok,
+        "text_overlap_pairs": len(catastrophic_overlaps) + len(tight_overlaps),
+        "pill_clipping_warnings": pill_clip_warnings,
+        "untouched_xml_preservation_pct": pres_pct,
+        "collateral_damage_count": collat_cnt,
+        "self_check_pass": len(hard_blockers) == 0,
+    }
+
     dom_stats = {
         "viewBox": [vb_w, vb_h],
         "top_level_groups": top_g_count,
@@ -728,7 +778,7 @@ def audit_diagram(
         "has_legend": has_legend_group,
         "contains_cjk": has_cjk("\n".join(all_text_joined)),
     }
-    return _finalize_audit(hard_blockers, warnings, render_info, dom_stats, pillow_info)
+    return _finalize_audit(hard_blockers, warnings, render_info, dom_stats, pillow_info, visual_craft_metrics)
 
 
 def _finalize_audit(
@@ -737,9 +787,11 @@ def _finalize_audit(
     render_info: Dict[str, Any],
     dom_stats: Dict[str, Any],
     pillow_info: Dict[str, Any],
+    visual_craft_metrics: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     return {
         "passed": len(hard_blockers) == 0,
+        "self_check_pass": len(hard_blockers) == 0,
         "status": "completed" if len(hard_blockers) == 0 else "partial",
         "hard_blocker_count": len(hard_blockers),
         "warning_count": len(warnings),
@@ -748,6 +800,7 @@ def _finalize_audit(
         "render": render_info,
         "dom_stats": dom_stats,
         "visual_audit": pillow_info,
+        "visual_craft_metrics": visual_craft_metrics or {},
     }
 
 
