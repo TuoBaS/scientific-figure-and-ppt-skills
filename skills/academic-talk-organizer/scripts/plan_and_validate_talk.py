@@ -78,6 +78,11 @@ def _collect_slide_visible_text(slide: Dict[str, Any]) -> str:
             parts.append(" ".join(str(c) for c in row))
     for fig in slide.get("figures") or []:
         parts.append(f"{fig.get('label', '')} {fig.get('caption', '')}".strip())
+    ch = slide.get("chart")
+    if isinstance(ch, dict):
+        for k in ("title", "caption", "x_label", "y_label"):
+            if ch.get(k):
+                parts.append(str(ch[k]))
     lp = slide.get("limitations_panel")
     if isinstance(lp, dict):
         for k in ("verified_heading", "limitations_heading"):
@@ -118,7 +123,7 @@ def _extract_source_ground_truth(inspect_report: Optional[Dict[str, Any]]) -> Di
             "triage_candidates": triage_candidates,
         }
 
-    for doc_list_key in ("papers", "text_documents"):
+    for doc_list_key in ("papers", "text_documents", "tabular_datasets"):
         for doc in inspect_report.get(doc_list_key) or []:
             if doc.get("status") != "ok":
                 continue
@@ -320,7 +325,7 @@ def validate_talk_plan(
         notes_flat = flatten_speaker_notes(notes_obj)
         spoken_script = extract_spoken_script_from_notes(notes_obj)
 
-        has_visual = bool(sl.get("figures") or sl.get("table") or layout == "method_flow")
+        has_visual = bool(sl.get("figures") or sl.get("table") or sl.get("chart") or layout == "method_flow")
         est = estimate_speaking_seconds(spoken_script, wpm=wpm, cpm=cpm, has_visual=has_visual)
         est_sec = est["estimated_seconds"]
 

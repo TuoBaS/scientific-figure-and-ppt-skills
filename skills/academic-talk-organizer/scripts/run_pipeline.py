@@ -25,7 +25,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common_utils import load_json
+from common_utils import load_json, save_json
 
 
 def _run_step(script: str, args: List[str]) -> subprocess.CompletedProcess:
@@ -44,18 +44,19 @@ def _run_step(script: str, args: List[str]) -> subprocess.CompletedProcess:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="1-command academic talk build, render, 12-pt QA, gold-standard & result.json pipeline.")
-    ap.add_argument("--plan", type=str, required=True, help="Path to talk_plan.json (supports canonical or shorthand JSON)")
-    ap.add_argument("--work-dir", type=str, default="/app/work", help="Working directory containing inspect/ and assets/")
+    ap = argparse.ArgumentParser(description="1-command academic talk build, render, 12-pt QA, gold-standard & result.json pipeline (Modes A, B & C).")
+    ap.add_argument("--plan", "--spec", dest="plan", type=str, default=None, help="Path to talk_plan.json (auto-discovered from work-dir in --audit-existing mode)")
+    ap.add_argument("--work-dir", type=str, default="/app/work", help="Working directory containing inspect/, assets/, and Mode B/C TalkPlanRecorder JSONs")
     ap.add_argument("--out-dir", type=str, default="/app/output", help="Final output directory for deliverables and result.json")
     ap.add_argument("--case-json", type=str, default=None, help="Path to /input/case.json (auto-checked if omitted)")
     ap.add_argument("--inspect-report", type=str, default=None, help="Path to inspection_report.json (auto-discovered under work-dir/inspect)")
     ap.add_argument("--assets-manifest", type=str, default=None, help="Path to assets_manifest.json (auto-discovered under work-dir/assets)")
-    ap.add_argument("--template", type=str, default=None, help="Optional template .pptx (auto-discovered from inspection_report.json)")
-    ap.add_argument("--starting-deck", type=str, default=None, help="Optional starting_deck.pptx (auto-discovered from inspection_report.json)")
+    ap.add_argument("--template", type=str, default=None, help="Optional template .pptx/.potx (auto-discovered from inspection_report.json)")
+    ap.add_argument("--starting-deck", "--starting-pptx", dest="starting_deck", type=str, default=None, help="Optional starting_deck.pptx (auto-discovered from inspection_report.json)")
+    ap.add_argument("--change-records", type=str, default=None, help="Optional Mode C change_records.json (auto-discovered from work-dir/change_records.json)")
     ap.add_argument("--pptx-name", type=str, default="presentation.pptx", help="Filename for output .pptx under out-dir")
     ap.add_argument("--no-pptx", action="store_true", help="Skip .pptx creation (structured deliverables only)")
-    ap.add_argument("--audit-existing", type=str, default=None, help="Path B escape hatch: audit/render/package an already-built bespoke .pptx without overwriting it")
+    ap.add_argument("--audit-existing", type=str, default=None, help="Mode B/C: audit/render/package an already-built or surgically edited .pptx without overwriting it")
     ap.add_argument("--existing-pdf", type=str, default=None, help="Optional pre-rendered PDF path")
     ap.add_argument("--extra-result-fields", type=str, default=None, help="Optional JSON path or inline JSON object to merge into result.json")
     args = ap.parse_args()
@@ -64,6 +65,37 @@ def main() -> int:
     out_dir = Path(args.out_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Resolve --plan/--spec (auto-discover TalkPlanRecorder outputs in Mode B/C --audit-existing)
+    plan_path: Optional[str] = args.plan
+    if not plan_path:
+        cand_plan = work_dir / "talk_plan.json"
+        if cand_plan.exists():
+            plan_path = str(cand_plan)
+        elif args.audit_existing:
+            # Synthesize a valid talk_plan from TalkPlanRecorder split JSONs if talk_plan.json wasn't written directly
+            ev_p = work_dir / "page_evidence_map.json"
+            tr_p = work_dir / "content_triage.json"
+            qa_p = work_dir / "qa_defense_pack.json"
+            synth: Dict[str, Any] = {
+                "schema_version": "2.0",
+                "case_id": "academic_talk_case",
+                "mode": "edit" if args.starting_deck else "create",
+                "slides": (load_json(ev_p).get("slides") if ev_p.exists() else []) or [],
+                "triage_log": (load_json(tr_p).get("triage_log") if tr_p.exists() else []) or [],
+                "qa_preparation": (load_json(qa_p).get("qa_preparation") if qa_p.exists() else []) or [],
+            }
+            if ev_p.exists() and load_json(ev_p).get("case_id"):
+                synth["case_id"] = load_json(ev_p)["case_id"]
+            synth_p = work_dir / "_synthesized_talk_plan.json"
+            save_json(synth_p, synth)
+            plan_path = str(synth_p)
+        else:
+            ap.error("--plan/--spec is required unless --audit-existing finds work-dir/talk_plan.json.")
+
+    change_records_path = args.change_records
+    if not change_records_path and (work_dir / "change_records.json").exists():
+        change_records_path = str(work_dir / "change_records.json")
 
     # Auto-discover standard paths
     inspect_path = Path(args.inspect_report) if args.inspect_report else (work_dir / "inspect" / "inspection_report.json")
@@ -108,7 +140,7 @@ def main() -> int:
     build_manifest_json = str(work_dir / "build_manifest.json")
 
     # 1. Pre-build validation
-    v_args = ["--plan", args.plan, "--out-json", plan_val_json]
+    v_args = ["--plan", str(plan_path), "--out-json", plan_val_json]
     if inspect_path:
         v_args.extend(["--inspect-report", str(inspect_path)])
     if assets_path:
@@ -118,9 +150,9 @@ def main() -> int:
         print(p_val.stderr or p_val.stdout, file=sys.stderr)
         return p_val.returncode
 
-    # 2. Build all deliverables (PPTX unless --no-pptx/--audit-existing + evidence_map + page_gold_standard + org + triage + script + qa_prep)
+    # 2. Build all deliverables (PPTX unless --no-pptx/--audit-existing + evidence_map + page_evidence_map + content_triage + qa_defense_pack + page_gold_standard + org + triage + script + qa_prep)
     b_args = [
-        "--plan", args.plan,
+        "--plan", str(plan_path),
         "--out-evidence-json", ev_json,
         "--out-evidence-md", ev_md,
         "--out-gold-json", gold_json,
@@ -146,9 +178,9 @@ def main() -> int:
         print(p_bld.stderr or p_bld.stdout, file=sys.stderr)
         return p_bld.returncode
 
-    # 3. Render PDF/PNG, run 12-point + PDF parity QA & assemble result.json
+    # 3. Render PDF/PNG, run 12-point + PDF parity + C14N Master/Untouched QA & assemble result.json
     r_args = [
-        "--plan", args.plan,
+        "--plan", str(plan_path),
         "--evidence-map", ev_json,
         "--evidence-md", ev_md,
         "--gold-json", gold_json,
@@ -169,9 +201,12 @@ def main() -> int:
         r_args.extend(["--inspect-report", str(inspect_path)])
     if assets_path:
         r_args.extend(["--assets-manifest", str(assets_path)])
-    tpl_for_dim = starting_deck_path if (starting_deck_path and Path(starting_deck_path).exists()) else template_path
-    if tpl_for_dim and Path(tpl_for_dim).exists():
-        r_args.extend(["--template", tpl_for_dim])
+    if starting_deck_path and Path(starting_deck_path).exists():
+        r_args.extend(["--starting-pptx", starting_deck_path])
+    if template_path and Path(template_path).exists():
+        r_args.extend(["--template", template_path])
+    if change_records_path and Path(change_records_path).exists():
+        r_args.extend(["--change-records", change_records_path])
     if case_path:
         r_args.extend(["--case-json", str(case_path)])
     # Auto-load work_dir/extra_contract_fields.json if present (merged with optional CLI --extra-result-fields)
@@ -226,6 +261,7 @@ def main() -> int:
         "render_status": qa_data["metrics"]["render_status"],
         "rendered_previews": qa_data["metrics"]["rendered_preview_count"],
         "pacing_ratio": qa_data["pacing_summary"]["pacing_ratio_estimated"],
+        "visual_craft_metrics": qa_data.get("visual_craft_metrics"),
         "self_check_pass": sc_out.get("pass"),
         "contract_gaps": sc_out.get("contract_gaps", []),
         "result_json": result_json,

@@ -45,6 +45,7 @@ from common_utils import (
     save_json,
     save_text,
 )
+from deck_kit import add_native_or_hq_chart, load_template_or_deck
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +103,7 @@ _EA_FONT_NAME: str = "Noto Sans CJK SC"
 
 
 def _apply_dual_font_xml(run: Any, latin_font: str, ea_font: Optional[str] = None) -> None:
-    """Write explicit <a:latin> and <a:ea> typeface attributes for rock-solid bilingual rendering."""
+    """Write explicit <a:latin> (and <a:ea> for CJK text) typeface attributes for crisp bilingual rendering."""
     run.font.name = latin_font
     ea = ea_font or _EA_FONT_NAME
     try:
@@ -110,7 +111,10 @@ def _apply_dual_font_xml(run: Any, latin_font: str, ea_font: Optional[str] = Non
         from pptx.oxml.ns import qn  # type: ignore
 
         rPr = run._r.get_or_add_rPr()
-        for tag, face in (("a:latin", latin_font), ("a:ea", ea)):
+        slots = [("a:latin", latin_font)]
+        if contains_cjk(run.text or ""):
+            slots.append(("a:ea", ea))
+        for tag, face in slots:
             existing = rPr.find(qn(tag))
             if existing is not None:
                 existing.set("typeface", face)
@@ -412,6 +416,65 @@ def add_picture_fitted(
             valign="top",
         )
     return status_rec
+
+
+def add_chart_card(
+    slide: Any,
+    box_left: float,
+    box_top: float,
+    box_w: float,
+    box_h: float,
+    chart_spec: Dict[str, Any],
+    font_name: str,
+    palette: Dict[str, str],
+    work_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Render a crisp native editable python-pptx vector chart (or 300-DPI Matplotlib chart) inside a framed card."""
+    badge_text = str(chart_spec.get("badge") or "Experimental Data | Native Chart")
+    badge_h = 0.28
+    caption = str(chart_spec.get("caption") or "").strip()
+    cap_h = 0.36 if caption else 0.06
+    pad = 0.08
+
+    add_rect(slide, box_left, box_top, box_w, box_h, fill_hex="#FFFFFF", border_hex=palette["card_border"], rounded=True)
+    badge_w = min(box_w - 0.16, max(1.8, len(badge_text) * 0.085 + 0.35))
+    add_textbox(
+        slide,
+        box_left + 0.08,
+        box_top + 0.06,
+        badge_w,
+        badge_h,
+        [{"text": badge_text, "bold": True, "size_pt": 9.5, "color": "#FFFFFF", "align": "center"}],
+        font_name=font_name,
+        valign="middle",
+        margin_in=0.02,
+        fill_hex=palette["badge_exp"],
+    )
+
+    chart_top = box_top + badge_h + 0.08
+    chart_h = max(1.2, box_h - badge_h - cap_h - 0.14)
+    chart_w = max(1.8, box_w - 2 * pad)
+    ch_res = add_native_or_hq_chart(
+        slide,
+        (box_left + pad, chart_top, chart_w, chart_h),
+        chart_spec,
+        work_dir=work_dir,
+        palette=palette,
+        font_name=font_name,
+    )
+    if caption:
+        add_textbox(
+            slide,
+            box_left + 0.08,
+            box_top + box_h - cap_h - 0.02,
+            box_w - 0.16,
+            cap_h,
+            [{"text": caption, "size_pt": 9.5, "color": palette["text_muted"], "line_spacing": 1.08}],
+            font_name=font_name,
+            margin_in=0.02,
+            valign="top",
+        )
+    return {"status": "ok", **ch_res}
 
 
 def _badge_for_figure(fig_spec: Dict[str, Any], asset_meta: Dict[str, Any]) -> Tuple[str, str]:
@@ -718,8 +781,9 @@ def render_slide_content(
     palette: Dict[str, str],
     slide_num: int,
     clock_window: str = "",
+    work_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Render any of the 12 native editable slide layouts."""
+    """Render any of the 13 native editable slide layouts (including declarative native vector charts)."""
     layout = str(sl_spec.get("layout") or "bullets")
     rec: Dict[str, Any] = {
         "slide_number": slide_num,
@@ -976,8 +1040,12 @@ def render_slide_content(
             font_name=font_body,
         )
 
+        chart_spec = sl_spec.get("chart")
         figs = sl_spec.get("figures") or []
-        if figs:
+        if isinstance(chart_spec, dict) and chart_spec.get("series"):
+            res = add_chart_card(slide, fx, cy, fig_w, body_h, chart_spec, font_body, palette, work_dir=work_dir)
+            rec["assets_placed"].append({"asset_id": "native_chart", **res})
+        elif figs:
             f0 = figs[0]
             ameta = asset_lookup.get(str(f0.get("asset_id") or ""), {})
             img_p = Path(str(ameta.get("path") or f0.get("path") or ""))
@@ -985,6 +1053,45 @@ def render_slide_content(
             cap = str(f0.get("caption") or f"{f0.get('label', '')}: {ameta.get('caption', '')}").strip(": ")
             res = add_picture_fitted(slide, img_p, fx, cy, fig_w, body_h, cap[:180], b_txt, b_col, font_body, palette)
             rec["assets_placed"].append({"asset_id": f0.get("asset_id"), **res})
+        return rec
+
+    # 6b. CHART (Dedicated Crisp Native Vector Chart Layout — Split or Full-Width)
+    if layout == "chart":
+        body_h = ch
+        if takeaway:
+            body_h -= _draw_takeaway_strip(takeaway, cy + ch)
+        chart_spec = sl_spec.get("chart") or {}
+        bullets = sl_spec.get("bullets") or []
+        if bullets and isinstance(chart_spec, dict) and chart_spec.get("series"):
+            gap = 0.26
+            text_w = cw * 0.40
+            chart_w = cw - text_w - gap
+            pt, ov = choose_fitted_font_size(
+                _bullets_plain_lines(bullets),
+                (text_w - 0.24) * 72.0,
+                (body_h - 0.24) * 72.0,
+                preferred_pt=14.8,
+                min_pt=13.0,
+                line_spacing=1.18,
+                space_after_pt=7.0,
+            )
+            if ov:
+                rec["overflow_warnings"].append("chart_bullets_tight_fit")
+            add_rect(slide, cx, cy, text_w, body_h, fill_hex=palette["card_bg"], border_hex=palette["card_border"], rounded=True)
+            add_textbox(
+                slide,
+                cx + 0.14,
+                cy + 0.12,
+                text_w - 0.28,
+                body_h - 0.24,
+                _format_bullets_paragraphs(bullets, pt, palette),
+                font_name=font_body,
+            )
+            res = add_chart_card(slide, cx + text_w + gap, cy, chart_w, body_h, chart_spec, font_body, palette, work_dir=work_dir)
+            rec["assets_placed"].append({"asset_id": "native_chart", **res})
+        elif isinstance(chart_spec, dict) and chart_spec.get("series"):
+            res = add_chart_card(slide, cx, cy, cw, body_h, chart_spec, font_body, palette, work_dir=work_dir)
+            rec["assets_placed"].append({"asset_id": "native_chart", **res})
         return rec
 
     # 7. TWO_FIGURES
@@ -1010,8 +1117,12 @@ def render_slide_content(
         fig_h = ch * 0.60
         bullets_top = cy + fig_h + 0.14
         bullets_h = ch - fig_h - 0.14
+        chart_spec = sl_spec.get("chart")
         figs = sl_spec.get("figures") or []
-        if figs:
+        if isinstance(chart_spec, dict) and chart_spec.get("series"):
+            res = add_chart_card(slide, cx, cy, cw, fig_h, chart_spec, font_body, palette, work_dir=work_dir)
+            rec["assets_placed"].append({"asset_id": "native_chart", **res})
+        elif figs:
             f0 = figs[0]
             ameta = asset_lookup.get(str(f0.get("asset_id") or ""), {})
             img_p = Path(str(ameta.get("path") or f0.get("path") or ""))
@@ -1253,9 +1364,10 @@ def render_slide_content(
 
         mid_top = cy + q_h + 0.16
         mid_h = ch - q_h - disc_h - (0.30 if boundary else 0.16)
+        chart_spec = sl_spec.get("chart")
         figs = sl_spec.get("figures") or []
 
-        if figs:
+        if (isinstance(chart_spec, dict) and chart_spec.get("series")) or figs:
             gap = 0.24
             left_w = cw * 0.50
             right_w = cw - left_w - gap
@@ -1265,13 +1377,17 @@ def render_slide_content(
                 {"text": a_text, "bold": False, "size_pt": 13.5, "color": palette["text_dark"]},
             ], "space_after_pt": 8.0}] + _format_bullets_paragraphs(sp_list, 13.0, palette)
             add_textbox(slide, cx + 0.14, mid_top + 0.10, left_w - 0.28, mid_h - 0.20, ans_paras, font_name=font_body)
-            f0 = figs[0]
-            ameta = asset_lookup.get(str(f0.get("asset_id") or ""), {})
-            img_p = Path(str(ameta.get("path") or f0.get("path") or ""))
-            b_txt, b_col = _badge_for_figure(f0, ameta)
-            cap = str(f0.get("caption") or ameta.get("caption") or "")
-            res = add_picture_fitted(slide, img_p, cx + left_w + gap, mid_top, right_w, mid_h, cap[:140], b_txt, b_col, font_body, palette)
-            rec["assets_placed"].append({"asset_id": f0.get("asset_id"), **res})
+            if isinstance(chart_spec, dict) and chart_spec.get("series"):
+                res = add_chart_card(slide, cx + left_w + gap, mid_top, right_w, mid_h, chart_spec, font_body, palette, work_dir=work_dir)
+                rec["assets_placed"].append({"asset_id": "native_chart", **res})
+            else:
+                f0 = figs[0]
+                ameta = asset_lookup.get(str(f0.get("asset_id") or ""), {})
+                img_p = Path(str(ameta.get("path") or f0.get("path") or ""))
+                b_txt, b_col = _badge_for_figure(f0, ameta)
+                cap = str(f0.get("caption") or ameta.get("caption") or "")
+                res = add_picture_fitted(slide, img_p, cx + left_w + gap, mid_top, right_w, mid_h, cap[:140], b_txt, b_col, font_body, palette)
+                rec["assets_placed"].append({"asset_id": f0.get("asset_id"), **res})
         else:
             add_rect(slide, cx, mid_top, cw, mid_h, fill_hex=palette["card_bg"], border_hex=palette["card_border"], rounded=True)
             ans_paras = [{"runs": [
@@ -1642,7 +1758,7 @@ def build_page_gold_standard(plan: Dict[str, Any], ev_map: Dict[str, Any]) -> Di
         role = str(sl.get("slide_role") or "main")
         layout = str(sl.get("layout") or "")
         spoken = extract_spoken_script_from_notes(sl.get("speaker_notes"))
-        has_vis = bool(sl.get("figures") or sl.get("table") or layout == "method_flow")
+        has_vis = bool(sl.get("figures") or sl.get("table") or sl.get("chart") or layout == "method_flow")
         est = estimate_speaking_seconds(spoken, wpm=wpm, cpm=cpm, has_visual=has_vis)["estimated_seconds"]
 
         # Collect slide visible text for mandatory facts/citations/acronyms
@@ -1843,131 +1959,6 @@ def render_talk_organization_md(plan: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def build_page_gold_standard(plan: Dict[str, Any], ev_map: Dict[str, Any]) -> Dict[str, Any]:
-    """Generate machine-readable Slide-Level Gold Standard (页级金标准) for independent review & reuse."""
-    ap = plan.get("audience_profile") or {}
-    tb = plan.get("time_budget") or {}
-    wpm = float(tb.get("speaking_rate_wpm") or 135.0)
-    cpm = float(tb.get("speaking_rate_cpm") or 205.0)
-    defined_acr = set(str(k).upper() for k in (ap.get("defined_acronyms") or {}).keys())
-
-    # Map slide_id -> linked QA IDs
-    qa_by_slide: Dict[str, List[str]] = {}
-    for q in plan.get("qa_preparation") or []:
-        qid = str(q.get("qa_id") or "")
-        for ms in q.get("linked_main_slides") or []:
-            qa_by_slide.setdefault(str(ms), []).append(qid)
-        bs = q.get("linked_backup_slide")
-        if bs:
-            qa_by_slide.setdefault(str(bs), []).append(qid)
-
-    cards: List[Dict[str, Any]] = []
-    for idx, sl in enumerate(plan.get("slides") or [], start=1):
-        sid = str(sl.get("slide_id") or f"S{idx}")
-        role = str(sl.get("slide_role") or "main")
-        layout = str(sl.get("layout") or "")
-        spoken = extract_spoken_script_from_notes(sl.get("speaker_notes"))
-        has_vis = bool(sl.get("figures") or sl.get("table") or layout == "method_flow")
-        est = estimate_speaking_seconds(spoken, wpm=wpm, cpm=cpm, has_visual=has_vis)["estimated_seconds"]
-
-        # Collect slide visible text for mandatory facts/citations/acronyms
-        text_blobs = [str(sl.get("title") or ""), str(sl.get("single_claim") or ""), str(sl.get("takeaway") or "")]
-        for b in sl.get("bullets") or []:
-            text_blobs.append(f"{b.get('lead','')} {b.get('text','')}" if isinstance(b, dict) else str(b))
-        for col in sl.get("columns") or []:
-            text_blobs.extend(str(x) for x in (col.get("bullets") or []))
-        tbl = sl.get("table")
-        if isinstance(tbl, dict):
-            for row in tbl.get("rows") or []:
-                text_blobs.append(" ".join(str(c) for c in row))
-        lp = sl.get("limitations_panel")
-        if isinstance(lp, dict):
-            text_blobs.extend(str(x) for x in (lp.get("verified_items") or []) + (lp.get("limitations_items") or []))
-        qc = sl.get("qa_card")
-        if isinstance(qc, dict):
-            text_blobs.append(str(qc.get("concise_answer") or ""))
-            text_blobs.extend(str(x) for x in (qc.get("supporting_points") or []))
-        joined = "\n".join(text_blobs)
-
-        nums = list(dict.fromkeys(nc["raw"] for nc in extract_numeric_claims(joined)))[:12]
-        cits = list(dict.fromkeys(c["canonical"] for c in extract_citations(joined)))
-        acrs = [a for a in extract_acronyms(joined) if a in defined_acr or ap.get("jargon_policy") != "domain_standard_allowed"]
-
-        ev_locs = [
-            f"{ev.get('label', '')} ({ev.get('section', '')}, p. {ev.get('page', '?')})"
-            for ev in (sl.get("evidence") or [])
-        ]
-
-        anti_fail = [
-            "Title states a single concrete claim (not a generic paper heading)",
-            "Speaker notes provide transitions & intuition rather than copying slide bullets",
-            "All quantitative numbers and units match source materials verbatim",
-        ]
-        if role == "backup":
-            anti_fail.append("Separated cleanly after backup divider so main-stage time cap stays intact")
-        if sl.get("evidence_strength") in ("preliminary_or_scoped", "theoretical_or_derived", "prior_work_context"):
-            anti_fail.append(f"Phrasing stays within '{sl.get('evidence_strength')}' ceiling (zero absolute/causal overclaiming)")
-
-        cards.append(
-            {
-                "slide_number": idx,
-                "slide_id": sid,
-                "slide_role": role,
-                "narrative_beat": str(sl.get("narrative_beat") or ""),
-                "layout": layout,
-                "target_seconds": float(sl.get("allocated_seconds") or 0),
-                "estimated_spoken_seconds": est,
-                "must_establish_claim": str(sl.get("single_claim") or ""),
-                "evidence_strength_ceiling": str(sl.get("evidence_strength") or ""),
-                "mandatory_facts_and_numbers": nums,
-                "mandatory_citations": cits,
-                "source_locators": ev_locs,
-                "audience_jargon_checks": acrs,
-                "linked_qa_defenses": qa_by_slide.get(sid, []),
-                "anti_failure_checks": anti_fail,
-            }
-        )
-
-    return {
-        "schema_version": "2.0",
-        "case_id": str(plan.get("case_id") or ""),
-        "audience_type": str(ap.get("audience_type") or ""),
-        "jargon_policy": str(ap.get("jargon_policy") or ""),
-        "main_duration_minutes": float(tb.get("main_talk_minutes") or 0),
-        "slide_count": len(cards),
-        "slides": cards,
-    }
-
-
-def render_page_gold_standard_md(gold: Dict[str, Any]) -> str:
-    lines = [
-        f"# Slide-Level Gold Standard / 页级金标准 (`{gold['case_id']}`)",
-        "",
-        f"- **Audience**: `{gold['audience_type']}` | **Jargon Policy**: `{gold['jargon_policy']}` | **Main Budget**: `{gold['main_duration_minutes']} min`",
-        "- **Purpose**: Independent verification rubric stating the exact claim, evidence-strength ceiling, mandatory numbers/citations, source locators, and anti-failure checks each slide must satisfy.",
-        "",
-    ]
-    for c in gold["slides"]:
-        nums = ", ".join(f"`{n}`" for n in c["mandatory_facts_and_numbers"]) or "*(none)*"
-        cits = ", ".join(f"`{x}`" for x in c["mandatory_citations"]) or "*(none)*"
-        locs = "; ".join(c["source_locators"]) or "*(framing/divider)*"
-        qas = ", ".join(f"`{q}`" for q in c["linked_qa_defenses"]) or "—"
-        lines.extend(
-            [
-                f"## Slide {c['slide_number']} — `{c['slide_id']}` (`{c['slide_role']}` | `{c['narrative_beat']}` | Target {c['target_seconds']:.0f}s / Est. {c['estimated_spoken_seconds']:.0f}s)",
-                f"- **Must Establish Claim**: {c['must_establish_claim']}",
-                f"- **Evidence-Strength Ceiling**: `{c['evidence_strength_ceiling']}`",
-                f"- **Mandatory Verified Numbers/Units**: {nums}",
-                f"- **Mandatory Citations**: {cits}",
-                f"- **Source Locators**: {locs}",
-                f"- **Linked Q&A Defenses**: {qas}",
-                "- **Verification Checks**: " + "; ".join(c["anti_failure_checks"]),
-                "",
-            ]
-        )
-    return "\n".join(lines)
-
-
 def render_speaker_script_md(plan: Dict[str, Any]) -> str:
     tb = plan.get("time_budget") or {}
     wpm = float(tb.get("speaking_rate_wpm") or 135.0)
@@ -1983,7 +1974,7 @@ def render_speaker_script_md(plan: Dict[str, Any]) -> str:
         role = str(sl.get("slide_role") or "main")
         alloc = float(sl.get("allocated_seconds") or 0.0)
         spoken = extract_spoken_script_from_notes(sl.get("speaker_notes"))
-        has_vis = bool(sl.get("figures") or sl.get("table") or sl.get("layout") == "method_flow")
+        has_vis = bool(sl.get("figures") or sl.get("table") or sl.get("chart") or sl.get("layout") == "method_flow")
         est = estimate_speaking_seconds(spoken, wpm=wpm, cpm=cpm, has_visual=has_vis)
         win = f"{_fmt_mmss(cum_sec)}–{_fmt_mmss(cum_sec + alloc)}" if role == "main" else "Q&A Backup"
         if role == "main":
@@ -1994,131 +1985,6 @@ def render_speaker_script_md(plan: Dict[str, Any]) -> str:
         flat = flatten_speaker_notes(sl.get("speaker_notes"))
         lines.append(flat if flat else "*(No speaker notes)*")
         lines.append("")
-    return "\n".join(lines)
-
-
-def build_page_gold_standard(plan: Dict[str, Any], ev_map: Dict[str, Any]) -> Dict[str, Any]:
-    """Generate machine-readable Slide-Level Gold Standard (页级金标准) for independent review & reuse."""
-    ap = plan.get("audience_profile") or {}
-    tb = plan.get("time_budget") or {}
-    wpm = float(tb.get("speaking_rate_wpm") or 135.0)
-    cpm = float(tb.get("speaking_rate_cpm") or 205.0)
-    defined_acr = set(str(k).upper() for k in (ap.get("defined_acronyms") or {}).keys())
-
-    # Map slide_id -> linked QA IDs
-    qa_by_slide: Dict[str, List[str]] = {}
-    for q in plan.get("qa_preparation") or []:
-        qid = str(q.get("qa_id") or "")
-        for ms in q.get("linked_main_slides") or []:
-            qa_by_slide.setdefault(str(ms), []).append(qid)
-        bs = q.get("linked_backup_slide")
-        if bs:
-            qa_by_slide.setdefault(str(bs), []).append(qid)
-
-    cards: List[Dict[str, Any]] = []
-    for idx, sl in enumerate(plan.get("slides") or [], start=1):
-        sid = str(sl.get("slide_id") or f"S{idx}")
-        role = str(sl.get("slide_role") or "main")
-        layout = str(sl.get("layout") or "")
-        spoken = extract_spoken_script_from_notes(sl.get("speaker_notes"))
-        has_vis = bool(sl.get("figures") or sl.get("table") or layout == "method_flow")
-        est = estimate_speaking_seconds(spoken, wpm=wpm, cpm=cpm, has_visual=has_vis)["estimated_seconds"]
-
-        # Collect slide visible text for mandatory facts/citations/acronyms
-        text_blobs = [str(sl.get("title") or ""), str(sl.get("single_claim") or ""), str(sl.get("takeaway") or "")]
-        for b in sl.get("bullets") or []:
-            text_blobs.append(f"{b.get('lead','')} {b.get('text','')}" if isinstance(b, dict) else str(b))
-        for col in sl.get("columns") or []:
-            text_blobs.extend(str(x) for x in (col.get("bullets") or []))
-        tbl = sl.get("table")
-        if isinstance(tbl, dict):
-            for row in tbl.get("rows") or []:
-                text_blobs.append(" ".join(str(c) for c in row))
-        lp = sl.get("limitations_panel")
-        if isinstance(lp, dict):
-            text_blobs.extend(str(x) for x in (lp.get("verified_items") or []) + (lp.get("limitations_items") or []))
-        qc = sl.get("qa_card")
-        if isinstance(qc, dict):
-            text_blobs.append(str(qc.get("concise_answer") or ""))
-            text_blobs.extend(str(x) for x in (qc.get("supporting_points") or []))
-        joined = "\n".join(text_blobs)
-
-        nums = list(dict.fromkeys(nc["raw"] for nc in extract_numeric_claims(joined)))[:12]
-        cits = list(dict.fromkeys(c["canonical"] for c in extract_citations(joined)))
-        acrs = [a for a in extract_acronyms(joined) if a in defined_acr or ap.get("jargon_policy") != "domain_standard_allowed"]
-
-        ev_locs = [
-            f"{ev.get('label', '')} ({ev.get('section', '')}, p. {ev.get('page', '?')})"
-            for ev in (sl.get("evidence") or [])
-        ]
-
-        anti_fail = [
-            "Title states a single concrete claim (not a generic paper heading)",
-            "Speaker notes provide transitions & intuition rather than copying slide bullets",
-            "All quantitative numbers and units match source materials verbatim",
-        ]
-        if role == "backup":
-            anti_fail.append("Separated cleanly after backup divider so main-stage time cap stays intact")
-        if sl.get("evidence_strength") in ("preliminary_or_scoped", "theoretical_or_derived", "prior_work_context"):
-            anti_fail.append(f"Phrasing stays within '{sl.get('evidence_strength')}' ceiling (zero absolute/causal overclaiming)")
-
-        cards.append(
-            {
-                "slide_number": idx,
-                "slide_id": sid,
-                "slide_role": role,
-                "narrative_beat": str(sl.get("narrative_beat") or ""),
-                "layout": layout,
-                "target_seconds": float(sl.get("allocated_seconds") or 0),
-                "estimated_spoken_seconds": est,
-                "must_establish_claim": str(sl.get("single_claim") or ""),
-                "evidence_strength_ceiling": str(sl.get("evidence_strength") or ""),
-                "mandatory_facts_and_numbers": nums,
-                "mandatory_citations": cits,
-                "source_locators": ev_locs,
-                "audience_jargon_checks": acrs,
-                "linked_qa_defenses": qa_by_slide.get(sid, []),
-                "anti_failure_checks": anti_fail,
-            }
-        )
-
-    return {
-        "schema_version": "2.0",
-        "case_id": str(plan.get("case_id") or ""),
-        "audience_type": str(ap.get("audience_type") or ""),
-        "jargon_policy": str(ap.get("jargon_policy") or ""),
-        "main_duration_minutes": float(tb.get("main_talk_minutes") or 0),
-        "slide_count": len(cards),
-        "slides": cards,
-    }
-
-
-def render_page_gold_standard_md(gold: Dict[str, Any]) -> str:
-    lines = [
-        f"# Slide-Level Gold Standard / 页级金标准 (`{gold['case_id']}`)",
-        "",
-        f"- **Audience**: `{gold['audience_type']}` | **Jargon Policy**: `{gold['jargon_policy']}` | **Main Budget**: `{gold['main_duration_minutes']} min`",
-        "- **Purpose**: Independent verification rubric stating the exact claim, evidence-strength ceiling, mandatory numbers/citations, source locators, and anti-failure checks each slide must satisfy.",
-        "",
-    ]
-    for c in gold["slides"]:
-        nums = ", ".join(f"`{n}`" for n in c["mandatory_facts_and_numbers"]) or "*(none)*"
-        cits = ", ".join(f"`{x}`" for x in c["mandatory_citations"]) or "*(none)*"
-        locs = "; ".join(c["source_locators"]) or "*(framing/divider)*"
-        qas = ", ".join(f"`{q}`" for q in c["linked_qa_defenses"]) or "—"
-        lines.extend(
-            [
-                f"## Slide {c['slide_number']} — `{c['slide_id']}` (`{c['slide_role']}` | `{c['narrative_beat']}` | Target {c['target_seconds']:.0f}s / Est. {c['estimated_spoken_seconds']:.0f}s)",
-                f"- **Must Establish Claim**: {c['must_establish_claim']}",
-                f"- **Evidence-Strength Ceiling**: `{c['evidence_strength_ceiling']}`",
-                f"- **Mandatory Verified Numbers/Units**: {nums}",
-                f"- **Mandatory Citations**: {cits}",
-                f"- **Source Locators**: {locs}",
-                f"- **Linked Q&A Defenses**: {qas}",
-                "- **Verification Checks**: " + "; ".join(c["anti_failure_checks"]),
-                "",
-            ]
-        )
     return "\n".join(lines)
 
 
@@ -2212,11 +2078,17 @@ def main() -> int:
     out_gold_json = args.out_gold_json or str(Path(args.out_evidence_json).with_name("page_gold_standard.json"))
     out_gold_md = args.out_gold_md or str(Path(args.out_evidence_md).with_name("page_gold_standard.md"))
     out_triage_md = args.out_triage_md or str(Path(args.out_org_md).with_name("cut_keep_rationale.md"))
+    out_page_ev_json = str(Path(args.out_evidence_json).with_name("page_evidence_map.json"))
+    out_triage_json = str(Path(args.out_evidence_json).with_name("content_triage.json"))
+    out_qa_json = str(Path(args.out_evidence_json).with_name("qa_defense_pack.json"))
 
-    # Always generate structured evidence map + page gold standard + organization + cut/keep rationale + script + Q&A markdown
+    # Always generate structured evidence map + page_evidence_map + content_triage + qa_defense_pack + page gold standard + organization + script + Q&A markdown
     ev_map = build_evidence_map(plan, asset_lookup)
     gold_std = build_page_gold_standard(plan, ev_map)
     save_json(args.out_evidence_json, ev_map)
+    save_json(out_page_ev_json, ev_map)
+    save_json(out_triage_json, {"schema_version": "2.0", "case_id": plan.get("case_id"), "triage_summary": ev_map["triage_summary"], "triage_log": plan.get("triage_log") or []})
+    save_json(out_qa_json, {"schema_version": "2.0", "case_id": plan.get("case_id"), "qa_preparation": plan.get("qa_preparation") or []})
     save_text(args.out_evidence_md, render_evidence_map_md(ev_map))
     save_json(out_gold_json, gold_std)
     save_text(out_gold_md, render_page_gold_standard_md(gold_std))
@@ -2261,6 +2133,9 @@ def main() -> int:
         },
         "deliverables": {
             "evidence_map_json": args.out_evidence_json,
+            "page_evidence_map_json": out_page_ev_json,
+            "content_triage_json": out_triage_json,
+            "qa_defense_pack_json": out_qa_json,
             "evidence_map_md": args.out_evidence_md,
             "page_gold_standard_json": out_gold_json,
             "page_gold_standard_md": out_gold_md,
@@ -2334,12 +2209,13 @@ def main() -> int:
                     )
                 gold_std["slide_count"] = len(gold_std["slides"])
                 save_json(args.out_evidence_json, ev_map)
+                save_json(out_page_ev_json, ev_map)
                 save_text(args.out_evidence_md, render_evidence_map_md(ev_map))
                 save_json(out_gold_json, gold_std)
                 save_text(out_gold_md, render_page_gold_standard_md(gold_std))
         else:
             if args.template and Path(args.template).exists():
-                prs = Presentation(str(args.template))
+                prs = load_template_or_deck(args.template, clear_slides=False)
                 removed = clear_existing_slides(prs)
                 manifest["template_used"] = args.template
                 manifest["template_sample_slides_cleared"] = removed
@@ -2354,6 +2230,7 @@ def main() -> int:
             slide_h = float(prs.slide_height.inches)
             include_backup = bool((plan.get("time_budget") or {}).get("include_backup_in_pptx", True))
             base_layout = select_clean_layout(prs, prefer_blank=True)
+            chart_work_dir = Path(args.out_manifest).parent / "charts"
 
             slide_num = 0
             cum_sec = 0.0
@@ -2370,7 +2247,18 @@ def main() -> int:
                 slide = prs.slides.add_slide(base_layout)
                 remove_empty_placeholders(slide)
                 rec = render_slide_content(
-                    slide, sl_spec, plan, asset_lookup, slide_w, slide_h, font_title, font_body, palette, slide_num, clock_window=clk_win
+                    slide,
+                    sl_spec,
+                    plan,
+                    asset_lookup,
+                    slide_w,
+                    slide_h,
+                    font_title,
+                    font_body,
+                    palette,
+                    slide_num,
+                    clock_window=clk_win,
+                    work_dir=chart_work_dir,
                 )
                 attach_speaker_notes(slide, sl_spec.get("speaker_notes"))
                 manifest["slides_built"].append(rec)

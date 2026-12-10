@@ -326,7 +326,9 @@ def audit_compiled_pptx(
     # Template dimension preservation
     if template_path and template_path.exists():
         try:
-            t_prs = Presentation(str(template_path))
+            from deck_kit import load_template_or_deck
+
+            t_prs = load_template_or_deck(template_path, clear_slides=False)
             tw, th = float(t_prs.slide_width.inches), float(t_prs.slide_height.inches)
             if abs(slide_w - tw) > 0.05 or abs(slide_h - th) > 0.05:
                 errors.append(
@@ -346,6 +348,9 @@ def audit_compiled_pptx(
     total_numbers_checked = 0
     total_citations_checked = 0
     total_pptx_pictures = 0
+    total_pptx_charts = 0
+    content_slides_with_notes_checked = 0
+    notes_non_duplicated_count = 0
     divider_indices: Set[int] = set()
     wpm = float(((plan or {}).get("time_budget") or {}).get("speaking_rate_wpm") or 135.0)
     cpm = float(((plan or {}).get("time_budget") or {}).get("speaking_rate_cpm") or 205.0)
@@ -408,6 +413,11 @@ def audit_compiled_pptx(
                         )
                 except Exception:
                     pass
+
+            if getattr(sh, "has_chart", False):
+                total_pptx_charts += 1
+                has_editable_text = True
+                fg_boxes.append((f"chart:{sh.name}", (l_in, t_in, r_in, b_in)))
 
             if sh.has_table:
                 tbl_count += 1
@@ -630,6 +640,7 @@ def audit_compiled_pptx(
                         }
                     )
             else:
+                content_slides_with_notes_checked += 1
                 ov = text_overlap_metrics(full_slide_text, spoken)
                 if ov["jaccard"] > 0.65 or ov["notes_in_slide_ratio"] > 0.72:
                     errors.append(
@@ -640,6 +651,8 @@ def audit_compiled_pptx(
                             "detail": f"Compiled slide {idx} speaker notes repeat slide bullets (jaccard={ov['jaccard']}, notes_in_slide={ov['notes_in_slide_ratio']}).",
                         }
                     )
+                else:
+                    notes_non_duplicated_count += 1
 
     if uninstalled_fonts_seen:
         warnings.append(
@@ -654,6 +667,9 @@ def audit_compiled_pptx(
         "slide_count": len(prs.slides),
         "editable_slides": editable_slides,
         "total_pptx_pictures": total_pptx_pictures,
+        "total_pptx_charts": total_pptx_charts,
+        "notes_checked_count": content_slides_with_notes_checked,
+        "notes_non_duplicated_count": notes_non_duplicated_count,
         "slide_width_in": round(slide_w, 3),
         "slide_height_in": round(slide_h, 3),
         "citations_checked": total_citations_checked,
@@ -661,6 +677,196 @@ def audit_compiled_pptx(
         "divider_slide_indices": sorted(divider_indices),
         "errors": errors,
         "warnings": warnings,
+    }
+
+
+def _c14n_xml_bytes(raw_bytes: bytes) -> bytes:
+    try:
+        from lxml import etree  # type: ignore
+
+        root = etree.fromstring(raw_bytes)
+        return etree.tostring(root, method="c14n")
+    except Exception:
+        return re.sub(rb"\s+", b" ", raw_bytes).strip()
+
+
+def check_master_theme_c14n_preserved(ref_pptx: Optional[Path], out_pptx: Optional[Path]) -> Dict[str, Any]:
+    """Verify via XML C14N that Slide Masters and Theme XML from template/starting deck remain preserved."""
+    import zipfile
+
+    if not ref_pptx or not ref_pptx.exists() or not out_pptx or not out_pptx.exists():
+        return {"checked": False, "master_theme_preserved": None}
+    try:
+        with zipfile.ZipFile(str(ref_pptx), "r") as zr, zipfile.ZipFile(str(out_pptx), "r") as zo:
+            r_masters = sorted(n for n in zr.namelist() if re.match(r"^ppt/slideMasters/slideMaster\d+\.xml$", n))
+            r_themes = sorted(n for n in zr.namelist() if re.match(r"^ppt/theme/theme\d+\.xml$", n))
+            o_names = set(zo.namelist())
+            mismatches: List[str] = []
+            m_ok = 0
+            for name in r_masters:
+                if name not in o_names:
+                    mismatches.append(f"missing:{name}")
+                elif _c14n_xml_bytes(zr.read(name)) == _c14n_xml_bytes(zo.read(name)):
+                    m_ok += 1
+                else:
+                    mismatches.append(f"modified:{name}")
+            t_ok = 0
+            for name in r_themes:
+                if name not in o_names:
+                    mismatches.append(f"missing:{name}")
+                elif _c14n_xml_bytes(zr.read(name)) == _c14n_xml_bytes(zo.read(name)):
+                    t_ok += 1
+                else:
+                    mismatches.append(f"modified:{name}")
+            preserved = (len(mismatches) == 0) and (len(r_masters) + len(r_themes) > 0)
+            return {
+                "checked": True,
+                "reference_pptx": str(ref_pptx),
+                "master_theme_preserved": preserved,
+                "masters_matched": m_ok,
+                "masters_total": len(r_masters),
+                "themes_matched": t_ok,
+                "themes_total": len(r_themes),
+                "mismatches": mismatches,
+            }
+    except Exception as exc:
+        return {"checked": False, "master_theme_preserved": None, "error": str(exc)}
+
+
+def _slide_fingerprint(sl: Any) -> Dict[str, Any]:
+    layout_name = sl.slide_layout.name if sl.slide_layout else ""
+    texts: List[str] = []
+    for sh in sl.shapes:
+        if sh.has_text_frame:
+            t = re.sub(r"\s+", " ", sh.text_frame.text.strip())
+            if t:
+                texts.append(t)
+        elif sh.has_table:
+            cells = [re.sub(r"\s+", " ", c.text.strip()) for r in sh.table.rows for c in r.cells]
+            texts.append("|".join(cells))
+    return {"layout_name": layout_name, "shape_count": len(sl.shapes), "texts": texts}
+
+
+def check_untouched_slides_preserved(
+    starting_pptx: Optional[Path],
+    out_pptx: Optional[Path],
+    change_records: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Verify Mode C surgical edits leave untouched baseline slides intact (zero collateral damage)."""
+    if not starting_pptx or not starting_pptx.exists() or not out_pptx or not out_pptx.exists():
+        return {"checked": False, "untouched_slides_preserved_pct": None, "collateral_damage": False}
+    try:
+        from pptx import Presentation  # type: ignore
+
+        s_prs = Presentation(str(starting_pptx))
+        o_prs = Presentation(str(out_pptx))
+        s_fps = [_slide_fingerprint(sl) for sl in s_prs.slides]
+        o_fps = [_slide_fingerprint(sl) for sl in o_prs.slides]
+
+        edited_indices: Set[int] = set()
+        structural_shift = False
+        for rec in change_records or []:
+            if not isinstance(rec, dict):
+                continue
+            op = str(rec.get("op") or "")
+            if op in ("delete_slide", "insert_slide", "reorder_slides", "create_deck_from_talk_plan"):
+                structural_shift = True
+            for k in ("slide_index", "deleted_slide_index", "insert_at_index"):
+                v = rec.get(k)
+                if isinstance(v, int) and v >= 1:
+                    edited_indices.add(v)
+
+        untouched_indices = [i for i in range(1, len(s_fps) + 1) if i not in edited_indices]
+        if not untouched_indices:
+            return {
+                "checked": True,
+                "untouched_slides_checked": 0,
+                "untouched_slides_intact": 0,
+                "untouched_slides_preserved_pct": 100.0,
+                "collateral_damage": False,
+                "collateral_details": [],
+            }
+
+        intact = 0
+        details: List[str] = []
+        if not structural_shift and len(s_fps) == len(o_fps):
+            for idx in untouched_indices:
+                sf = s_fps[idx - 1]
+                of = o_fps[idx - 1]
+                if sf["layout_name"] == of["layout_name"] and sf["texts"] == of["texts"]:
+                    intact += 1
+                else:
+                    details.append(f"Untouched slide {idx} changed unexpectedly (layout '{sf['layout_name']}'->'{of['layout_name']}').")
+        else:
+            o_keys = [(of["layout_name"], tuple(of["texts"])) for of in o_fps]
+            for idx in untouched_indices:
+                sf = s_fps[idx - 1]
+                if (sf["layout_name"], tuple(sf["texts"])) in o_keys:
+                    intact += 1
+                else:
+                    details.append(f"Untouched starting slide {idx} missing or altered after structural edit.")
+
+        pct = round((intact / max(1, len(untouched_indices))) * 100.0, 1)
+        return {
+            "checked": True,
+            "untouched_slides_checked": len(untouched_indices),
+            "untouched_slides_intact": intact,
+            "untouched_slides_preserved_pct": pct,
+            "collateral_damage": intact < len(untouched_indices),
+            "collateral_details": details,
+        }
+    except Exception as exc:
+        return {"checked": False, "untouched_slides_preserved_pct": None, "collateral_damage": False, "error": str(exc)}
+
+
+def compute_visual_craft_metrics(
+    plan: Dict[str, Any],
+    plan_val: Dict[str, Any],
+    pptx_audit: Dict[str, Any],
+    master_c14n: Dict[str, Any],
+    untouched_audit: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Compute non-blocking presentation craft & structural fidelity telemetry."""
+    content_slides = [
+        sl
+        for sl in (plan.get("slides") or [])
+        if sl.get("slide_role") in ("main", "backup")
+        and sl.get("layout") not in ("title", "section_divider")
+        and sl.get("narrative_beat") not in ("title", "qa_divider")
+    ]
+    assertion_ok = sum(1 for sl in content_slides if not is_generic_slide_heading(str(sl.get("title") or "")))
+    assertion_ratio = round(assertion_ok / max(1, len(content_slides)), 3) if content_slides else 1.0
+
+    n_chk = int(pptx_audit.get("notes_checked_count", 0))
+    n_ok = int(pptx_audit.get("notes_non_duplicated_count", 0))
+    notes_non_dup = round(n_ok / max(1, n_chk), 3) if n_chk > 0 else 1.0
+
+    pacing = plan_val.get("pacing_summary") or {}
+    pace_est = float(pacing.get("pacing_ratio_estimated") or 0.0)
+    alloc_s = float(pacing.get("main_allocated_seconds") or 0.0)
+    budget_s = max(1.0, float(pacing.get("budget_seconds") or 1.0))
+    time_budget_match = (0.75 <= pace_est <= 1.15)
+    alloc_match = abs(alloc_s - budget_s) / budget_s <= 0.12
+
+    qa_r = plan_val.get("qa_readiness_summary") or {}
+    req_axes = max(1, int(qa_r.get("required_min_axes") or 4))
+    cov_axes = len(qa_r.get("covered_mandatory_axes") or [])
+    qa_axes_ratio = round(min(1.0, cov_axes / req_axes), 3)
+    total_qa = int(qa_r.get("total_qa_items") or 0)
+    backup_linked = int(qa_r.get("backup_slides_linked") or 0)
+    backup_qa_cov = round(backup_linked / max(1, total_qa), 3) if total_qa > 0 else 0.0
+
+    return {
+        "assertion_headline_ratio": assertion_ratio,
+        "notes_non_duplication_ratio": notes_non_dup,
+        "time_budget_match": time_budget_match,
+        "allocated_time_sum_match": alloc_match,
+        "backup_qa_coverage": backup_qa_cov,
+        "mandatory_qa_axes_ratio": qa_axes_ratio,
+        "native_charts_count": int(pptx_audit.get("total_pptx_charts", 0)),
+        "master_theme_preserved": master_c14n.get("master_theme_preserved"),
+        "untouched_slides_preserved_pct": untouched_audit.get("untouched_slides_preserved_pct"),
+        "collateral_damage": bool(untouched_audit.get("collateral_damage", False)),
     }
 
 
@@ -768,6 +974,10 @@ def assemble_harbor_result(
 
     sources = list((plan or {}).get("source_materials") or [])
     change_records = list((build_manifest or {}).get("change_records") or [])
+    if not change_records and isinstance(qa_report.get("mode_c_change_records"), list):
+        change_records = list(qa_report["mode_c_change_records"])
+    elif isinstance(qa_report.get("mode_c_change_records"), list) and qa_report["mode_c_change_records"]:
+        change_records = list(qa_report["mode_c_change_records"])
     pacing = qa_report.get("pacing_summary") or {}
     triage = qa_report.get("triage_summary") or {}
     qa_ready = qa_report.get("qa_readiness_summary") or {}
@@ -791,6 +1001,9 @@ def assemble_harbor_result(
         "presentation_pdf": render_info.get("pdf_path"),
         "preview_pngs": render_info.get("preview_pngs") or [],
         "evidence_map_json": artifact_paths.get("evidence_map_json"),
+        "page_evidence_map_json": artifact_paths.get("page_evidence_map_json") or artifact_paths.get("evidence_map_json"),
+        "content_triage_json": artifact_paths.get("content_triage_json"),
+        "qa_defense_pack_json": artifact_paths.get("qa_defense_pack_json"),
         "evidence_map_md": artifact_paths.get("evidence_map_md"),
         "page_gold_standard_json": artifact_paths.get("page_gold_standard_json"),
         "page_gold_standard_md": artifact_paths.get("page_gold_standard_md"),
@@ -813,11 +1026,12 @@ def assemble_harbor_result(
             "method": render_info.get("method"),
             "font_audit": (build_manifest or {}).get("font_audit"),
             "pdf_audit": qa_report.get("pdf_audit"),
-            "template_used": (build_manifest or {}).get("template_used") or (build_manifest or {}).get("source_deck"),
+            "template_used": (build_manifest or {}).get("template_used") or (build_manifest or {}).get("source_deck") or (qa_report.get("master_theme_c14n_audit") or {}).get("reference_pptx"),
         },
         "pacing_summary": pacing,
         "triage_summary": triage,
         "qa_readiness_summary": qa_ready,
+        "visual_craft_metrics": qa_report.get("visual_craft_metrics"),
         "qa_summary": qa_report.get("metrics"),
         "sources": sources,
         "uncertainty": uncertainties,
@@ -867,8 +1081,11 @@ def assemble_harbor_result(
         "preview_images": render_info.get("preview_pngs") or [],
         "rendered_previews": render_info.get("preview_pngs") or [],
         "evidence_map": artifact_paths.get("evidence_map_json"),
+        "page_evidence_map": artifact_paths.get("page_evidence_map_json") or artifact_paths.get("evidence_map_json"),
         "evidence_map_path": artifact_paths.get("evidence_map_json"),
         "evidence_mapping": artifact_paths.get("evidence_map_json"),
+        "content_triage": artifact_paths.get("content_triage_json") or artifact_paths.get("cut_keep_rationale_md"),
+        "qa_defense_pack": artifact_paths.get("qa_defense_pack_json") or artifact_paths.get("qa_prep_md"),
         "page_gold_standard": artifact_paths.get("page_gold_standard_json") or artifact_paths.get("evidence_map_json"),
         "page_gold_standard_path": artifact_paths.get("page_gold_standard_json"),
         "speaker_script": artifact_paths.get("speaker_script_md"),
@@ -921,7 +1138,9 @@ def main() -> int:
     ap.add_argument("--inspect-report", type=str, default=None, help="Path to inspection_report.json")
     ap.add_argument("--assets-manifest", type=str, default=None, help="Path to assets_manifest.json")
     ap.add_argument("--build-manifest", type=str, default=None, help="Path to build_manifest.json")
-    ap.add_argument("--template", type=str, default=None, help="Optional template or starting deck .pptx for dimension check")
+    ap.add_argument("--template", type=str, default=None, help="Optional template .pptx/.potx for dimension & Master/Theme C14N check")
+    ap.add_argument("--starting-pptx", type=str, default=None, help="Optional starting_deck.pptx for Mode C Master/Theme C14N & untouched-slide collateral-damage check")
+    ap.add_argument("--change-records", type=str, default=None, help="Optional Mode C change_records.json path")
     ap.add_argument("--case-json", type=str, default=None, help="Path to /input/case.json")
     ap.add_argument("--extra-result-fields", type=str, default=None, help="Optional JSON file path or raw JSON object to merge into result.json")
     ap.add_argument("--out-pdf", type=str, default=None, help="Output path for rendered .pdf")
@@ -954,11 +1173,12 @@ def main() -> int:
     pptx_audit: Dict[str, Any] = {"slide_count": 0, "editable_slides": 0, "errors": [], "warnings": [], "divider_slide_indices": []}
     render_info: Dict[str, Any] = {"render_status": "skipped_no_pptx", "pdf_path": None, "preview_pngs": [], "warnings": []}
 
+    ref_for_dim = Path(args.starting_pptx) if args.starting_pptx else (Path(args.template) if args.template else None)
     if args.pptx and Path(args.pptx).exists():
         pptx_audit = audit_compiled_pptx(
             Path(args.pptx),
             gt=gt,
-            template_path=Path(args.template) if args.template else None,
+            template_path=ref_for_dim,
             plan=plan,
             installed_fonts=font_info.get("families", []),
         )
@@ -970,7 +1190,7 @@ def main() -> int:
                 existing_pdf=Path(args.existing_pdf) if args.existing_pdf else None,
             )
 
-    # Part C: Rendered PNG Pure-Pillow Visual Audit + Exported PDF Font/Image Parity Audit
+    # Part C: Rendered PNG Pure-Pillow Visual Audit + Exported PDF Parity + C14N Master/Untouched Audits
     png_errors: List[Dict[str, Any]] = []
     png_warnings: List[Dict[str, Any]] = []
     if render_info.get("preview_pngs"):
@@ -983,6 +1203,24 @@ def main() -> int:
         pptx_picture_count=int(pptx_audit.get("total_pptx_pictures", 0)),
         pptx_slide_count=int(pptx_audit.get("slide_count", 0)),
     )
+
+    mode_c_changes: List[Dict[str, Any]] = []
+    if args.change_records and Path(args.change_records).exists():
+        try:
+            loaded_cr = load_json(args.change_records)
+            if isinstance(loaded_cr, list):
+                mode_c_changes = loaded_cr
+        except Exception:
+            pass
+    effective_changes = mode_c_changes if mode_c_changes else list((build_manifest or {}).get("change_records") or [])
+
+    master_c14n = check_master_theme_c14n_preserved(ref_for_dim, Path(args.pptx) if args.pptx else None)
+    untouched_audit = check_untouched_slides_preserved(
+        Path(args.starting_pptx) if args.starting_pptx else None,
+        Path(args.pptx) if args.pptx else None,
+        effective_changes,
+    )
+    visual_craft = compute_visual_craft_metrics(plan, plan_val, pptx_audit, master_c14n, untouched_audit)
 
     def _dedup(items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen: Set[str] = set()
@@ -1008,6 +1246,7 @@ def main() -> int:
             "warning_count": len(all_warnings),
             "pptx_slide_count": pptx_audit["slide_count"],
             "editable_slides": pptx_audit["editable_slides"],
+            "native_charts_count": pptx_audit.get("total_pptx_charts", 0),
             "citations_checked": pptx_audit.get("citations_checked", 0),
             "numbers_checked": pptx_audit.get("numbers_checked", 0),
             "rendered_preview_count": len(render_info.get("preview_pngs") or []),
@@ -1015,6 +1254,10 @@ def main() -> int:
             "pdf_image_parity_ok": pdf_audit.get("image_parity_ok"),
             "pdf_embedded_font_count": pdf_audit.get("embedded_font_count", 0),
         },
+        "visual_craft_metrics": visual_craft,
+        "master_theme_c14n_audit": master_c14n,
+        "untouched_slides_audit": untouched_audit,
+        "mode_c_change_records": mode_c_changes,
         "pacing_summary": plan_val["pacing_summary"],
         "triage_summary": plan_val["triage_summary"],
         "qa_readiness_summary": plan_val["qa_readiness_summary"],
@@ -1026,9 +1269,16 @@ def main() -> int:
     }
     save_json(args.out_qa, qa_report)
 
+    ev_dir = Path(args.evidence_map).parent
+    page_ev_p = ev_dir / "page_evidence_map.json"
+    triage_j_p = ev_dir / "content_triage.json"
+    qa_j_p = ev_dir / "qa_defense_pack.json"
     artifact_paths = {
         "pptx": args.pptx,
         "evidence_map_json": args.evidence_map,
+        "page_evidence_map_json": str(page_ev_p) if page_ev_p.exists() else args.evidence_map,
+        "content_triage_json": str(triage_j_p) if triage_j_p.exists() else None,
+        "qa_defense_pack_json": str(qa_j_p) if qa_j_p.exists() else None,
         "evidence_map_md": args.evidence_md,
         "page_gold_standard_json": args.gold_json,
         "page_gold_standard_md": args.gold_md,

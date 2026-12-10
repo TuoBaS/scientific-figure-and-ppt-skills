@@ -701,6 +701,184 @@ def _extract_theme_colors(prs: Any) -> Dict[str, str]:
     return colors
 
 
+def _extract_theme_fonts(prs: Any) -> Dict[str, str]:
+    fonts: Dict[str, str] = {}
+    try:
+        master = prs.slide_masters[0]
+        for rel in master.part.rels.values():
+            if "theme" in rel.reltype:
+                text = rel.target_part.blob.decode("utf-8", errors="ignore")
+                for slot, tag in (("major_latin", "majorFont"), ("minor_latin", "minorFont")):
+                    m = re.search(rf"<a:{tag}>.*?<a:latin\s+typeface=\"([^\"]+)\"", text, re.DOTALL)
+                    if m:
+                        fonts[slot] = m.group(1)
+                for slot, tag in (("major_ea", "majorFont"), ("minor_ea", "minorFont")):
+                    m = re.search(rf"<a:{tag}>.*?<a:ea\s+typeface=\"([^\"]+)\"", text, re.DOTALL)
+                    if m and m.group(1):
+                        fonts[slot] = m.group(1)
+                break
+    except Exception:
+        pass
+    return fonts
+
+
+def _build_forensic_pptx_inventory(prs: Any, path: Path, role: str) -> Dict[str, Any]:
+    """Build complete Master / Layout / Placeholder / Slide-Shape forensic inventory for Mode B & Mode C."""
+    masters: List[Dict[str, Any]] = []
+    all_layouts: List[Dict[str, Any]] = []
+    flat_idx = 0
+    for m_idx, master in enumerate(prs.slide_masters):
+        m_name = getattr(master, "name", "") or f"Master_{m_idx}"
+        m_layouts = []
+        for l_idx, lay in enumerate(master.slide_layouts):
+            phs = []
+            for ph in lay.placeholders:
+                try:
+                    bbox = [
+                        round(float(ph.left) / 914400.0, 3),
+                        round(float(ph.top) / 914400.0, 3),
+                        round(float(ph.width) / 914400.0, 3),
+                        round(float(ph.height) / 914400.0, 3),
+                    ]
+                except Exception:
+                    bbox = None
+                phs.append(
+                    {
+                        "idx": ph.placeholder_format.idx,
+                        "name": ph.name,
+                        "type": str(ph.placeholder_format.type),
+                        "bbox_in": bbox,
+                    }
+                )
+            lay_rec = {
+                "index": flat_idx,
+                "master_index": m_idx,
+                "master_name": m_name,
+                "layout_index_in_master": l_idx,
+                "name": lay.name,
+                "placeholder_count": len(phs),
+                "placeholders": phs,
+            }
+            all_layouts.append(lay_rec)
+            m_layouts.append(lay.name)
+            flat_idx += 1
+        masters.append({"master_index": m_idx, "name": m_name, "layout_names": m_layouts})
+
+    slides_inv: List[Dict[str, Any]] = []
+    for s_idx, sl in enumerate(prs.slides, start=1):
+        title_txt = sl.shapes.title.text_frame.text.strip() if (sl.shapes.title and sl.shapes.title.has_text_frame) else ""
+        shapes_inv: List[Dict[str, Any]] = []
+        for sh in sl.shapes:
+            try:
+                bbox = [
+                    round(float(sh.left) / 914400.0, 3),
+                    round(float(sh.top) / 914400.0, 3),
+                    round(float(sh.width) / 914400.0, 3),
+                    round(float(sh.height) / 914400.0, 3),
+                ]
+            except Exception:
+                bbox = None
+            s_rec: Dict[str, Any] = {
+                "shape_id": getattr(sh, "shape_id", None),
+                "name": sh.name,
+                "shape_type": str(sh.shape_type),
+                "is_placeholder": bool(getattr(sh, "is_placeholder", False)),
+                "placeholder_idx": sh.placeholder_format.idx if getattr(sh, "is_placeholder", False) else None,
+                "bbox_in": bbox,
+                "has_text": bool(sh.has_text_frame and sh.text_frame.text.strip()),
+                "has_table": bool(sh.has_table),
+                "has_chart": bool(getattr(sh, "has_chart", False)),
+            }
+            if s_rec["has_text"]:
+                s_rec["text_preview"] = sh.text_frame.text.strip()[:160]
+            if s_rec["has_table"]:
+                s_rec["table_shape"] = [len(sh.table.rows), len(sh.table.columns)]
+            if s_rec["has_chart"]:
+                try:
+                    s_rec["chart_type"] = str(sh.chart.chart_type)
+                except Exception:
+                    s_rec["chart_type"] = "chart"
+            shapes_inv.append(s_rec)
+        notes_txt = ""
+        try:
+            if sl.has_notes_slide and sl.notes_slide.notes_text_frame:
+                notes_txt = sl.notes_slide.notes_text_frame.text.strip()
+        except Exception:
+            pass
+        slides_inv.append(
+            {
+                "slide_index": s_idx,
+                "layout_name": sl.slide_layout.name if sl.slide_layout else "",
+                "title": title_txt,
+                "shape_count": len(shapes_inv),
+                "shapes": shapes_inv,
+                "notes_preview": notes_txt[:240],
+                "has_notes": bool(notes_txt),
+            }
+        )
+
+    return {
+        "path": str(path),
+        "filename": path.name,
+        "role": role,
+        "slide_width_in": round(prs.slide_width.inches, 3),
+        "slide_height_in": round(prs.slide_height.inches, 3),
+        "masters": masters,
+        "theme_colors": _extract_theme_colors(prs),
+        "theme_fonts": _extract_theme_fonts(prs),
+        "layouts": all_layouts,
+        "slides": slides_inv,
+    }
+
+
+def inspect_tabular_file(path: Path) -> Dict[str, Any]:
+    """Summarize CSV/TSV/JSON tabular dataset for quantitative grounding & chart authoring."""
+    import csv
+
+    rep: Dict[str, Any] = {"path": str(path), "filename": path.name, "kind": path.suffix.lower().lstrip("."), "status": "unknown"}
+    try:
+        rows: List[Dict[str, Any]] = []
+        if path.suffix.lower() in (".csv", ".tsv"):
+            delim = "\t" if path.suffix.lower() == ".tsv" else ","
+            with path.open("r", encoding="utf-8", errors="replace", newline="") as f:
+                reader = csv.DictReader(f, delimiter=delim)
+                for r in reader:
+                    rows.append(dict(r))
+        elif path.suffix.lower() == ".json":
+            obj = load_json(path)
+            if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+                rows = [r for r in obj if isinstance(r, dict)]
+            elif isinstance(obj, dict):
+                rep["status"] = "ok"
+                rep["top_keys"] = list(obj.keys())[:30]
+                rep["numeric_index"] = extract_numeric_claims(json.dumps(obj, ensure_ascii=False)[:20000])[:120]
+                return rep
+
+        cols = list(rows[0].keys()) if rows else []
+        col_stats: Dict[str, Any] = {}
+        num_idx: List[Dict[str, Any]] = []
+        for col in cols[:30]:
+            vals: List[float] = []
+            for r in rows:
+                raw_v = str(r.get(col, "") or "").strip()
+                if not raw_v:
+                    continue
+                for nc in extract_numeric_claims(raw_v):
+                    num_idx.append({"number": nc["number"], "abs_number": nc["abs_number"], "unit": nc["unit"], "raw_examples": [nc["raw"]], "pages": [1], "source": path.name})
+                try:
+                    vals.append(float(raw_v.replace(",", "").rstrip("%")))
+                except ValueError:
+                    pass
+            if vals:
+                col_stats[col] = {"count": len(vals), "min": round(min(vals), 4), "mean": round(sum(vals) / len(vals), 4), "max": round(max(vals), 4)}
+        rep.update({"status": "ok", "row_count": len(rows), "columns": cols, "numeric_stats": col_stats, "numeric_index": num_idx[:200]})
+        return rep
+    except Exception as exc:
+        rep["status"] = "error"
+        rep["error"] = str(exc)
+        return rep
+
+
 def inspect_template_pptx(template_path: Path, font_info: Dict[str, Any]) -> Dict[str, Any]:
     report: Dict[str, Any] = {
         "path": str(template_path),
@@ -708,12 +886,12 @@ def inspect_template_pptx(template_path: Path, font_info: Dict[str, Any]) -> Dic
         "status": "unknown",
     }
     try:
-        from pptx import Presentation  # type: ignore
+        from deck_kit import load_template_or_deck
 
-        prs = Presentation(str(template_path))
+        prs = load_template_or_deck(template_path, clear_slides=False)
     except Exception as exc:
         report["status"] = "error"
-        report["error"] = f"Failed to open template .pptx: {exc}"
+        report["error"] = f"Failed to open template .pptx/.potx: {exc}"
         return report
 
     w_in = round(prs.slide_width.inches, 3)
@@ -744,6 +922,7 @@ def inspect_template_pptx(template_path: Path, font_info: Dict[str, Any]) -> Dic
     installed = font_info.get("families", [])
     font_compat = [resolve_font_family(f, installed, needs_cjk=False) for f in sorted(fonts_used)]
 
+    forensic = _build_forensic_pptx_inventory(prs, template_path, role="template")
     report.update(
         {
             "status": "ok",
@@ -752,9 +931,12 @@ def inspect_template_pptx(template_path: Path, font_info: Dict[str, Any]) -> Dic
             "aspect_ratio": round(w_in / max(0.01, h_in), 3),
             "existing_slide_count": len(prs.slides),
             "layout_count": len(layouts),
-            "layouts": layouts,
+            "layouts": forensic["layouts"],
+            "masters": forensic["masters"],
             "insufficient_placeholders": not has_content_ph,
-            "theme_colors": _extract_theme_colors(prs),
+            "theme_colors": forensic["theme_colors"],
+            "theme_fonts": forensic["theme_fonts"],
+            "sample_slides_inventory": forensic["slides"],
             "fonts_detected": sorted(fonts_used),
             "font_compatibility": font_compat,
         }
@@ -956,6 +1138,7 @@ def inspect_starting_deck(
             }
         )
 
+    forensic = _build_forensic_pptx_inventory(prs, deck_path, role="starting_deck")
     report.update(
         {
             "status": "ok",
@@ -963,8 +1146,12 @@ def inspect_starting_deck(
             "slide_height_in": h_in,
             "slide_count": len(prs.slides),
             "estimated_total_seconds": round(total_est_sec, 1),
-            "theme_colors": _extract_theme_colors(prs),
+            "theme_colors": forensic["theme_colors"],
+            "theme_fonts": forensic["theme_fonts"],
+            "masters": forensic["masters"],
+            "layouts": forensic["layouts"],
             "slides": slides_summary,
+            "forensic_slides": forensic["slides"],
             "diagnostics": diagnostics,
             "error_count": sum(1 for d in diagnostics if d["severity"] == "ERROR"),
             "warning_count": sum(1 for d in diagnostics if d["severity"] == "WARNING"),
@@ -986,6 +1173,7 @@ def discover_inputs(
 ) -> Dict[str, Any]:
     pdfs: List[Path] = [Path(p) for p in explicit_pdfs]
     texts: List[Path] = [Path(p) for p in explicit_texts]
+    tabular: List[Path] = []
     template: Optional[Path] = Path(explicit_template) if explicit_template else None
     starting_deck: Optional[Path] = Path(explicit_starting_deck) if explicit_starting_deck else None
 
@@ -1003,7 +1191,7 @@ def discover_inputs(
     if template is None:
         for k in ("template", "template_path", "template_pptx", "pptx_template"):
             cand = _resolve_maybe(case_data.get(k))
-            if cand and cand.suffix.lower() == ".pptx":
+            if cand and cand.suffix.lower() in (".pptx", ".potx"):
                 template = cand
                 break
     if starting_deck is None:
@@ -1030,9 +1218,11 @@ def discover_inputs(
                         pdfs.append(cand)
                     elif suf in (".md", ".txt") and cand.name.lower() != "task.md" and cand not in texts:
                         texts.append(cand)
-                    elif suf == ".pptx":
+                    elif suf in (".csv", ".tsv", ".json") and cand.name.lower() != "case.json" and cand not in tabular:
+                        tabular.append(cand)
+                    elif suf in (".pptx", ".potx"):
                         low = cand.name.lower()
-                        if template is None and ("template" in low or "master" in low or "模板" in low):
+                        if template is None and (suf == ".potx" or "template" in low or "master" in low or "模板" in low):
                             template = cand
                         elif starting_deck is None and cand != template:
                             starting_deck = cand
@@ -1048,8 +1238,10 @@ def discover_inputs(
                 pdfs.append(f)
             elif suf in (".md", ".txt") and low != "task.md" and f not in texts:
                 texts.append(f)
-            elif suf == ".pptx":
-                if template is None and ("template" in low or "master" in low or "母版" in low or "模板" in low):
+            elif suf in (".csv", ".tsv", ".json") and low != "case.json" and f not in tabular:
+                tabular.append(f)
+            elif suf in (".pptx", ".potx"):
+                if template is None and (suf == ".potx" or "template" in low or "master" in low or "母版" in low or "模板" in low):
                     template = f
                 elif starting_deck is None and ("start" in low or "draft" in low or "existing" in low or "old" in low or "deck" in low or "初稿" in low):
                     if f != template:
@@ -1060,6 +1252,7 @@ def discover_inputs(
     return {
         "pdfs": pdfs,
         "texts": texts,
+        "tabular": tabular,
         "template": template,
         "starting_deck": starting_deck,
     }
@@ -1388,6 +1581,24 @@ def main() -> int:
                     source_numeric_pairs.add((nv, ni["unit"]))
         combined_triage_candidates.extend(rep.get("triage_candidates", []))
 
+    tabular_reports: List[Dict[str, Any]] = []
+    for tab_p in discovered.get("tabular", []):
+        rep = inspect_tabular_file(tab_p)
+        tabular_reports.append(rep)
+        for ni in rep.get("numeric_index", []):
+            num_variants = {ni["abs_number"], ni["number"]}
+            for nv in list(num_variants):
+                if "." in nv:
+                    num_variants.add(nv.rstrip("0").rstrip("."))
+                elif nv.lstrip("+-").isdigit():
+                    num_variants.add(nv + ".0")
+            for nv in num_variants:
+                if not nv:
+                    continue
+                source_raw_numbers.add(nv)
+                if ni["unit"]:
+                    source_numeric_pairs.add((nv, ni["unit"]))
+
     template_report = (
         inspect_template_pptx(discovered["template"], font_info)
         if discovered["template"]
@@ -1407,11 +1618,49 @@ def main() -> int:
     )
 
     recommended_mode = "edit" if starting_deck_report and starting_deck_report.get("status") == "ok" else "create"
+    if starting_deck_report and starting_deck_report.get("status") == "ok":
+        recommended_workflow = "mode_c_surgical_edit"
+    elif template_report and template_report.get("status") == "ok":
+        recommended_workflow = "mode_b_composable_template"
+    else:
+        recommended_workflow = "mode_a_declarative"
+
+    pptx_inventory = {
+        "template": (
+            {
+                "path": template_report["path"],
+                "slide_width_in": template_report["slide_width_in"],
+                "slide_height_in": template_report["slide_height_in"],
+                "masters": template_report.get("masters", []),
+                "theme_colors": template_report.get("theme_colors", {}),
+                "theme_fonts": template_report.get("theme_fonts", {}),
+                "layouts": template_report.get("layouts", []),
+                "sample_slides": template_report.get("sample_slides_inventory", []),
+            }
+            if template_report and template_report.get("status") == "ok"
+            else None
+        ),
+        "starting_deck": (
+            {
+                "path": starting_deck_report["path"],
+                "slide_width_in": starting_deck_report["slide_width_in"],
+                "slide_height_in": starting_deck_report["slide_height_in"],
+                "masters": starting_deck_report.get("masters", []),
+                "theme_colors": starting_deck_report.get("theme_colors", {}),
+                "theme_fonts": starting_deck_report.get("theme_fonts", {}),
+                "layouts": starting_deck_report.get("layouts", []),
+                "slides": starting_deck_report.get("forensic_slides", []),
+            }
+            if starting_deck_report and starting_deck_report.get("status") == "ok"
+            else None
+        ),
+    }
 
     report = {
         "schema_version": "2.0",
         "constraints": constraints,
         "recommended_mode": recommended_mode,
+        "recommended_workflow": recommended_workflow,
         "environment": {
             "cli_tools": cli_tools,
             "python_packages": py_pkgs,
@@ -1424,8 +1673,10 @@ def main() -> int:
         },
         "papers": papers_reports,
         "text_documents": text_reports,
+        "tabular_datasets": tabular_reports,
         "template": template_report,
         "starting_deck": starting_deck_report,
+        "pptx_inventory": pptx_inventory,
         "combined_triage_candidates": combined_triage_candidates,
         "audience_profiles_available": list(AUDIENCE_PROFILES.keys()),
     }
@@ -1445,8 +1696,10 @@ def main() -> int:
                 "inspection_report": str(out_path),
                 "draft_talk_plan": str(skeleton_path) if skeleton_path else None,
                 "recommended_mode": recommended_mode,
+                "recommended_workflow": recommended_workflow,
                 "papers_count": len(papers_reports),
                 "text_docs_count": len(text_reports),
+                "tabular_count": len(tabular_reports),
                 "has_template": template_report is not None,
                 "has_starting_deck": starting_deck_report is not None,
                 "triage_candidates_count": len(combined_triage_candidates),
