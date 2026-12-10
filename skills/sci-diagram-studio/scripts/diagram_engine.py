@@ -478,9 +478,9 @@ def _layout_schematic_panel(
     pad_panel_y = 28.0
     gap_x = 100.0
     gap_y = 54.0
-    zone_pad_x = 26.0
+    zone_pad_x = 28.0
     zone_pad_top = 44.0
-    zone_pad_bot = 26.0
+    zone_pad_bot = 36.0
     zone_gap = 40.0
 
     if all_explicit:
@@ -816,6 +816,7 @@ def _route_and_draw_edges(
     all_hull_boxes = list(node_boxes.values()) + [
         {"x": zb["x"], "y": zb["y"], "w": zb["w"], "h": zb["h"]} for zb in zone_boxes.values()
     ]
+    hull_min_x = min(b["x"] for b in all_hull_boxes)
     hull_min_y = min(b["y"] for b in all_hull_boxes)
     hull_max_y = max(b["y"] + b["h"] for b in all_hull_boxes)
     hull_max_x = max(b["x"] + b["w"] for b in all_hull_boxes)
@@ -853,12 +854,16 @@ def _route_and_draw_edges(
             else:
                 s_side, t_side = ("S", "N") if dy >= 0 else ("N", "S")
 
-        # Preview intermediate obstacles to align port sort order with actual detour side!
+        # Preview intermediate obstacles (nodes + zone header pills) to align port sort order with actual detour side!
         eff_tx, eff_ty = tcx, tcy
         eff_sx, eff_sy = scx, scy
+        header_rects_obs = [
+            zb["header_rect"] for zb in zone_boxes.values()
+            if isinstance(zb.get("header_rect"), dict)
+        ]
         if not is_fb:
-            obs = [b for nid, b in node_boxes.items() if nid not in (e["source"], e["target"])]
-            obs_hit = [ob for ob in obs if _seg_intersects_rect(scx, scy, tcx, tcy, ob)]
+            obs = [b for nid, b in node_boxes.items() if nid not in (e["source"], e["target"])] + header_rects_obs
+            obs_hit = [ob for ob in obs if _seg_intersects_rect(scx, scy, tcx, tcy, ob, margin=5.0)]
             if obs_hit:
                 if is_vertical:
                     left_x = min(ob["x"] for ob in obs_hit) - 24.0
@@ -910,9 +915,12 @@ def _route_and_draw_edges(
             elif side == "S":
                 pt = (b["x"] + b["w"] * frac, b["y"] + b["h"])
             else:
-                # If node carries top-right PTM badges, shift N-side arrival ports slightly left of the badge zone
+                # If node carries top-right PTM badges, shift N-side arrival ports cleanly left of the badge span
                 if node_boxes[nid].get("has_ptm"):
-                    frac_n = 0.34 if k == 1 else (0.18 + 0.34 * rank / (k - 1))
+                    ptm_w = float(node_boxes[nid].get("ptm_span_w", 64.0))
+                    safe_right = max(0.26, min(0.54, (b["w"] - ptm_w - 14.0) / max(1.0, b["w"])))
+                    safe_left = max(0.12, min(0.18, safe_right - 0.12))
+                    frac_n = min(0.32, safe_right) if k == 1 else (safe_left + (safe_right - safe_left) * rank / (k - 1))
                 else:
                     frac_n = frac
                 pt = (b["x"] + b["w"] * frac_n, b["y"])
@@ -920,11 +928,19 @@ def _route_and_draw_edges(
 
     placed_label_boxes: List[Tuple[float, float, float, float]] = []
     node_rects = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in node_boxes.values()]
-    # Protect zone title pill boxes from edge label overlap too!
+    header_safe_obs: List[Dict[str, float]] = []
+    # Protect zone title pill boxes from BOTH edge paths AND edge labels!
     for zb in zone_boxes.values():
-        z_lbl = str(zb.get("zone", {}).get("label", ""))
-        pw_z = min(zb["w"] - 16.0, estimate_text_width(z_lbl, 10.8, bold=True) + 20.0)
-        node_rects.append((zb["x"] + 8.0, zb["y"] + 6.0, zb["x"] + 12.0 + pw_z, zb["y"] + 31.0))
+        hr = zb.get("header_rect")
+        if isinstance(hr, dict):
+            header_safe_obs.append(hr)
+            node_rects.append((hr["x"], hr["y"], hr["x"] + hr["w"], hr["y"] + hr["h"]))
+        else:
+            z_lbl = str(zb.get("zone", {}).get("label", ""))
+            pw_z = min(zb["w"] - 16.0, estimate_text_width(z_lbl, 10.8, bold=True) + 20.0)
+            fallback_hr = {"x": zb["x"] + 10.0, "y": zb["y"] + 8.0, "w": pw_z, "h": 22.0}
+            header_safe_obs.append(fallback_hr)
+            node_rects.append((fallback_hr["x"], fallback_hr["y"], fallback_hr["x"] + fallback_hr["w"], fallback_hr["y"] + fallback_hr["h"]))
 
     routed_records: List[Dict[str, Any]] = []
     edge_groups: List[ET.Element] = []
@@ -948,7 +964,7 @@ def _route_and_draw_edges(
         obstacles = [
             b for nid, b in node_boxes.items()
             if nid not in (e["source"], e["target"])
-        ]
+        ] + header_safe_obs
 
         path_d = ""
         start_ux, start_uy = 1.0, 0.0
@@ -984,26 +1000,73 @@ def _route_and_draw_edges(
                 else:
                     fb_lane_top += 1
                     bus_y = hull_min_y - 22.0 - (fb_lane_top - 1) * 24.0
-                    end_ux, end_uy = 0.0, 1.0
-                    start_ux, start_uy = 0.0, -1.0
-                    ey_trim = ey - trim_end
-                    sy_trim = sy - trim_start
-                    r = 12.0
-                    dir_x = 1.0 if ex > sx else -1.0
-                    path_d = (
-                        f"M {_fmt(sx)} {_fmt(sy_trim)} "
-                        f"L {_fmt(sx)} {_fmt(bus_y + r)} "
-                        f"Q {_fmt(sx)} {_fmt(bus_y)} {_fmt(sx + dir_x * r)} {_fmt(bus_y)} "
-                        f"L {_fmt(ex - dir_x * r)} {_fmt(bus_y)} "
-                        f"Q {_fmt(ex)} {_fmt(bus_y)} {_fmt(ex)} {_fmt(bus_y + r)} "
-                        f"L {_fmt(ex)} {_fmt(ey_trim)}"
+                    hits_hdr_top = any(
+                        _seg_intersects_rect(sx, sy, sx, bus_y, hr, margin=2.0)
+                        or _seg_intersects_rect(ex, bus_y, ex, ey, hr, margin=2.0)
+                        for hr in header_safe_obs
                     )
-                    mid_x, mid_y = (sx + ex) / 2.0, bus_y
-                    pts_sampled = (
-                        _sample_line(sx, sy_trim, sx, bus_y, 6)
-                        + _sample_line(sx, bus_y, ex, bus_y, 12)
-                        + _sample_line(ex, bus_y, ex, ey_trim, 6)
+                    sb_f = node_boxes[e["source"]]
+                    tb_f = node_boxes[e["target"]]
+                    other_nodes_f = [b for nid, b in node_boxes.items() if nid not in (e["source"], e["target"])]
+                    sx_e, sy_e = sb_f["x"] + sb_f["w"], sb_f["y"] + sb_f["h"] * 0.5
+                    ex_w, ey_w = tb_f["x"], tb_f["y"] + tb_f["h"] * 0.5
+                    rx_out = hull_max_x + 18.0 + (fb_lane_top - 1) * 18.0
+                    lx_out = max(panel_bounds[0] + 10.0, hull_min_x - 18.0 - (fb_lane_top - 1) * 18.0)
+                    can_outer_wrap = (
+                        hits_hdr_top
+                        and sb_f["x"] > tb_f["x"]
+                        and not any(_seg_intersects_rect(sx_e, sy_e, rx_out, sy_e, ob, margin=2.0) for ob in other_nodes_f)
+                        and not any(_seg_intersects_rect(lx_out, ey_w, ex_w, ey_w, ob, margin=2.0) for ob in other_nodes_f)
                     )
+                    if can_outer_wrap:
+                        sx, sy = sx_e, sy_e
+                        ex, ey = ex_w, ey_w
+                        end_ux, end_uy = 1.0, 0.0
+                        start_ux, start_uy = 1.0, 0.0
+                        ex_trim = ex - trim_end
+                        sx_trim = sx + trim_start
+                        r = 10.0
+                        path_d = (
+                            f"M {_fmt(sx_trim)} {_fmt(sy)} "
+                            f"L {_fmt(rx_out - r)} {_fmt(sy)} "
+                            f"Q {_fmt(rx_out)} {_fmt(sy)} {_fmt(rx_out)} {_fmt(sy - r)} "
+                            f"L {_fmt(rx_out)} {_fmt(bus_y + r)} "
+                            f"Q {_fmt(rx_out)} {_fmt(bus_y)} {_fmt(rx_out - r)} {_fmt(bus_y)} "
+                            f"L {_fmt(lx_out + r)} {_fmt(bus_y)} "
+                            f"Q {_fmt(lx_out)} {_fmt(bus_y)} {_fmt(lx_out)} {_fmt(bus_y + r)} "
+                            f"L {_fmt(lx_out)} {_fmt(ey - r)} "
+                            f"Q {_fmt(lx_out)} {_fmt(ey)} {_fmt(lx_out + r)} {_fmt(ey)} "
+                            f"L {_fmt(ex_trim)} {_fmt(ey)}"
+                        )
+                        mid_x, mid_y = (lx_out + rx_out) / 2.0, bus_y
+                        pts_sampled = (
+                            _sample_line(sx_trim, sy, rx_out, sy, 5)
+                            + _sample_line(rx_out, sy, rx_out, bus_y, 8)
+                            + _sample_line(rx_out, bus_y, lx_out, bus_y, 14)
+                            + _sample_line(lx_out, bus_y, lx_out, ey, 8)
+                            + _sample_line(lx_out, ey, ex_trim, ey, 5)
+                        )
+                    else:
+                        end_ux, end_uy = 0.0, 1.0
+                        start_ux, start_uy = 0.0, -1.0
+                        ey_trim = ey - trim_end
+                        sy_trim = sy - trim_start
+                        r = 12.0
+                        dir_x = 1.0 if ex > sx else -1.0
+                        path_d = (
+                            f"M {_fmt(sx)} {_fmt(sy_trim)} "
+                            f"L {_fmt(sx)} {_fmt(bus_y + r)} "
+                            f"Q {_fmt(sx)} {_fmt(bus_y)} {_fmt(sx + dir_x * r)} {_fmt(bus_y)} "
+                            f"L {_fmt(ex - dir_x * r)} {_fmt(bus_y)} "
+                            f"Q {_fmt(ex)} {_fmt(bus_y)} {_fmt(ex)} {_fmt(bus_y + r)} "
+                            f"L {_fmt(ex)} {_fmt(ey_trim)}"
+                        )
+                        mid_x, mid_y = (sx + ex) / 2.0, bus_y
+                        pts_sampled = (
+                            _sample_line(sx, sy_trim, sx, bus_y, 6)
+                            + _sample_line(sx, bus_y, ex, bus_y, 12)
+                            + _sample_line(ex, bus_y, ex, ey_trim, 6)
+                        )
             else:
                 fb_lane_right += 1
                 bus_x = hull_max_x + 22.0 + (fb_lane_right - 1) * 26.0
@@ -1414,21 +1477,51 @@ def _render_chart_panel(
             "unit": col_units.get(yc, cfg.get("y_unit", "")),
         })
 
-    # Plot area margins
-    ml, mr, mt, mb = 68.0, 26.0, 26.0, 58.0
+    # Detect mixed units or >5x scale ratio across y_columns -> auto Dual Y-Axis (2 series) or Stacked Facets (3+ series)
+    col_maxes = [max((series_vals[yc][i] + series_errs[yc][i] for i in range(len(categories))), default=0.0) for yc in y_cols]
+    pos_maxes = [m for m in col_maxes if m > 0]
+    scale_ratio = (max(pos_maxes) / min(pos_maxes)) if len(pos_maxes) >= 2 else 1.0
+    uniq_units = {col_units.get(yc, "") for yc in y_cols if col_units.get(yc, "")}
+    all_percent = len(uniq_units) == 1 and next(iter(uniq_units)).strip().lower() in ("%", "percent", "pct")
+    dual_pref = str(cfg.get("dual_axis", "auto")).lower()
+    is_mixed_scale = (
+        dual_pref != "off"
+        and len(y_cols) >= 2
+        and chart_type in ("bar", "grouped_bar", "line", "multi_line", "scatter", "dot_plot")
+        and (dual_pref == "on" or len(uniq_units) > 1 or (scale_ratio > 5.0 and not all_percent))
+    )
+    axis_mode = "single_axis"
+    if is_mixed_scale:
+        axis_mode = "dual_y_axis" if len(y_cols) == 2 else "faceted_subplots"
+    cg.set("data-axis-mode", axis_mode)
+
+    # Plot area margins (expand right margin cleanly when dual Y-axis is active!)
+    ml = 68.0
+    mr = 68.0 if axis_mode == "dual_y_axis" else 26.0
+    mt, mb = 26.0, 58.0
     px0 = origin_x + ml
     py0 = origin_y + mt
     pw = max(140.0, panel_w - ml - mr)
     ph = max(120.0, panel_h - mt - mb)
 
     x_label = str(cfg.get("x_label") or x_col)
-    uniq_units = {col_units.get(yc, "") for yc in y_cols if col_units.get(yc, "")}
     inferred_unit = next(iter(uniq_units)) if len(uniq_units) == 1 else ""
     y_unit = str(cfg.get("y_unit") or inferred_unit)
     y_label = str(cfg.get("y_label") or (y_cols[0] if len(y_cols) == 1 else "Value"))
     if y_unit and f"({y_unit})" not in y_label and y_unit not in y_label:
         y_label = f"{y_label} ({y_unit})"
     show_values = bool(cfg.get("show_values", True))
+
+    def _compute_series_axis(yc_list: List[str], label_hint: str = "") -> Tuple[float, float, List[float]]:
+        all_lo_s = [series_vals[yc][i] - series_errs[yc][i] for yc in yc_list for i in range(len(categories))]
+        all_hi_s = [series_vals[yc][i] + series_errs[yc][i] for yc in yc_list for i in range(len(categories))]
+        y_min_s = 0.0 if chart_type in ("bar", "grouped_bar") else min(0.0, min(all_lo_s, default=0.0))
+        max_s = max(all_hi_s, default=1.0)
+        u_hint = col_units.get(yc_list[0], "") if len(yc_list) == 1 else ""
+        is_pct_s = ("%" in label_hint or "%" in yc_list[0] or u_hint == "%") and 0.0 <= y_min_s and max_s <= 100.0
+        if is_pct_s:
+            return 0.0, 100.0, [0.0, 25.0, 50.0, 75.0, 100.0]
+        return _nice_ticks(y_min_s, max_s * 1.16, 5)
 
     if chart_type == "heatmap":
         all_v = [v for vals in series_vals.values() for v in vals]
@@ -1490,35 +1583,106 @@ def _render_chart_panel(
                 _add_el(cg, "rect", {"x": _fmt(px0), "y": _fmt(by), "width": _fmt(bw), "height": _fmt(max(4.0, bar_h - 2.0)), "rx": "2", "fill": col})
                 if show_values:
                     _add_el(cg, "text", {"x": _fmt(px0 + bw + 5), "y": _fmt(by + bar_h * 0.65), "text-anchor": "start", "font-family": font_family, "font-size": "9.5", "fill": palette["ink"]}, f"{v:g}")
-    else:
-        # Vertical axes: grouped_bar, bar, stacked_bar, line, multi_line, scatter, dot_plot
-        if chart_type == "stacked_bar":
-            totals = [sum(series_vals[yc][i] for yc in y_cols) for i in range(len(categories))]
-            lo, hi, ticks = _nice_ticks(0.0, max(totals, default=1.0) * 1.15, 5)
-        else:
-            all_lo = [series_vals[yc][i] - series_errs[yc][i] for yc in y_cols for i in range(len(categories))]
-            all_hi = [series_vals[yc][i] + series_errs[yc][i] for yc in y_cols for i in range(len(categories))]
-            y_min_raw = 0.0 if chart_type in ("bar", "grouped_bar") else min(0.0, min(all_lo, default=0.0))
-            max_val = max(all_hi, default=1.0)
-            is_pct = ("%" in y_label or y_unit == "%") and 0.0 <= y_min_raw and max_val <= 100.0
-            if is_pct:
-                lo, hi, ticks = 0.0, 100.0, [0.0, 25.0, 50.0, 75.0, 100.0]
+    elif axis_mode == "faceted_subplots":
+        # Clean vertically stacked mini-facets for 3+ mixed-unit/mixed-scale series!
+        n_f = len(y_cols)
+        facet_gap = 22.0
+        facet_h = max(48.0, (ph - facet_gap * (n_f - 1)) / n_f)
+        n_cats = max(1, len(categories))
+        slot_w = pw / n_cats
+        for si, yc in enumerate(y_cols):
+            fy0 = py0 + si * (facet_h + facet_gap)
+            col = series_colors[si % len(series_colors)]
+            lo_f, hi_f, ticks_f = _compute_series_axis([yc], yc)
+            # Keep compact 3 ticks per mini-facet for clarity
+            if len(ticks_f) > 4:
+                ticks_f = [ticks_f[0], ticks_f[len(ticks_f) // 2], ticks_f[-1]]
+            span_f = max(1e-9, hi_f - lo_f)
+            def y_px_f(v: float, _fy0: float = fy0, _lo: float = lo_f, _sp: float = span_f) -> float:
+                return _fy0 + facet_h - ((v - _lo) / _sp) * facet_h
+
+            for tv in ticks_f:
+                ty = y_px_f(tv)
+                _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(ty), "x2": _fmt(px0 + pw), "y2": _fmt(ty), "stroke": palette["grid_line"], "stroke-width": "0.9"})
+                _add_el(cg, "text", {"x": _fmt(px0 - 7), "y": _fmt(ty + 3.2), "text-anchor": "end", "font-family": font_family, "font-size": "9.2", "fill": col}, f"{tv:g}")
+            _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(fy0), "x2": _fmt(px0), "y2": _fmt(fy0 + facet_h), "stroke": col, "stroke-width": "1.3"})
+            _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(fy0 + facet_h), "x2": _fmt(px0 + pw), "y2": _fmt(fy0 + facet_h), "stroke": palette["ink"], "stroke-width": "1.1"})
+            # Compact facet title on top-left inside facet
+            _add_el(cg, "text", {"x": _fmt(px0 + 6), "y": _fmt(fy0 - 4), "font-family": font_family, "font-size": "9.6", "font-weight": "700", "fill": col}, yc)
+            if chart_type in ("bar", "grouped_bar"):
+                bar_w = min(38.0, slot_w * 0.50)
+                y_zero = y_px_f(0.0)
+                for ci, cat in enumerate(categories):
+                    cx_mid = px0 + ci * slot_w + slot_w / 2.0
+                    v, ev = series_vals[yc][ci], series_errs[yc][ci]
+                    yv = y_px_f(v)
+                    _add_el(cg, "rect", {
+                        "x": _fmt(cx_mid - bar_w / 2.0), "y": _fmt(min(yv, y_zero)),
+                        "width": _fmt(bar_w), "height": _fmt(max(2.0, abs(y_zero - yv))),
+                        "rx": "2", "fill": col, "data-series": yc, "data-category": cat, "data-value": str(v),
+                    })
+                    if ev > 0:
+                        _add_el(cg, "line", {"x1": _fmt(cx_mid), "y1": _fmt(y_px_f(v + ev)), "x2": _fmt(cx_mid), "y2": _fmt(y_px_f(v - ev)), "stroke": palette["ink"], "stroke-width": "1.1"})
+                    if show_values:
+                        _add_el(cg, "text", {"x": _fmt(cx_mid), "y": _fmt(y_px_f(v + ev) - 4), "text-anchor": "middle", "font-family": font_family, "font-size": "8.8", "fill": palette["ink"]}, f"{v:g}")
             else:
-                lo, hi, ticks = _nice_ticks(y_min_raw, max_val * 1.16, 5)
+                pts = [(px0 + ci * slot_w + slot_w / 2.0, y_px_f(series_vals[yc][ci])) for ci in range(n_cats)]
+                if len(pts) >= 2:
+                    _add_el(cg, "path", {"d": "M " + " L ".join(f"{_fmt(a)} {_fmt(b)}" for a, b in pts), "fill": "none", "stroke": col, "stroke-width": "2.0"})
+                for ptx, pty in pts:
+                    _draw_chart_marker(cg, marker_shapes[si % len(marker_shapes)], ptx, pty, 4.0, col)
+        # Shared X category labels on bottom facet
+        for ci, cat in enumerate(categories):
+            cx_mid = px0 + ci * slot_w + slot_w / 2.0
+            for li, cln in enumerate(wrap_text(cat, slot_w * 0.92, 9.8, max_lines=2)):
+                _add_el(cg, "text", {"x": _fmt(cx_mid), "y": _fmt(py0 + ph + 15 + li * 11.5), "text-anchor": "middle", "font-family": font_family, "font-size": "9.8", "fill": palette["ink"]}, cln)
+        _add_el(cg, "text", {"x": _fmt(px0 + pw / 2.0), "y": _fmt(py0 + ph + 46), "text-anchor": "middle", "font-family": font_family, "font-size": "11", "font-weight": "600", "fill": palette["ink"]}, x_label)
+    else:
+        # Vertical axes: single axis OR publication-grade Dual Y-Axes (left + right color-matched!)
+        is_dual = (axis_mode == "dual_y_axis" and len(y_cols) == 2)
+        if is_dual:
+            lo_L, hi_L, ticks_L = _compute_series_axis([y_cols[0]], y_cols[0])
+            lo_R, hi_R, ticks_R = _compute_series_axis([y_cols[1]], y_cols[1])
+            span_L = max(1e-9, hi_L - lo_L)
+            span_R = max(1e-9, hi_R - lo_R)
+            col_L, col_R = series_colors[0], series_colors[1]
 
-        span = max(1e-9, hi - lo)
-        def y_to_px(v: float) -> float:
-            return py0 + ph - ((v - lo) / span) * ph
+            def y_to_px_for(si: int, v: float) -> float:
+                if si == 0:
+                    return py0 + ph - ((v - lo_L) / span_L) * ph
+                return py0 + ph - ((v - lo_R) / span_R) * ph
 
-        # Horizontal gridlines & Y ticks
-        for tv in ticks:
-            ty = y_to_px(tv)
-            _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(ty), "x2": _fmt(px0 + pw), "y2": _fmt(ty), "stroke": palette["grid_line"], "stroke-width": "1"})
-            _add_el(cg, "text", {"x": _fmt(px0 - 8), "y": _fmt(ty + 3.5), "text-anchor": "end", "font-family": font_family, "font-size": "10", "fill": palette["muted_ink"]}, f"{tv:g}")
+            # Gridlines from left ticks + left colored ticks/spine + right colored ticks/spine
+            for tv in ticks_L:
+                ty = y_to_px_for(0, tv)
+                _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(ty), "x2": _fmt(px0 + pw), "y2": _fmt(ty), "stroke": palette["grid_line"], "stroke-width": "0.9"})
+                _add_el(cg, "text", {"x": _fmt(px0 - 8), "y": _fmt(ty + 3.5), "text-anchor": "end", "font-family": font_family, "font-size": "10", "font-weight": "600", "fill": col_L}, f"{tv:g}")
+            for tv in ticks_R:
+                ty = y_to_px_for(1, tv)
+                _add_el(cg, "line", {"x1": _fmt(px0 + pw), "y1": _fmt(ty), "x2": _fmt(px0 + pw + 4), "y2": _fmt(ty), "stroke": col_R, "stroke-width": "1.1"})
+                _add_el(cg, "text", {"x": _fmt(px0 + pw + 8), "y": _fmt(ty + 3.5), "text-anchor": "start", "font-family": font_family, "font-size": "10", "font-weight": "600", "fill": col_R}, f"{tv:g}")
 
-        # Axes
-        _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(py0), "x2": _fmt(px0), "y2": _fmt(py0 + ph), "stroke": palette["ink"], "stroke-width": "1.3"})
-        _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(py0 + ph), "x2": _fmt(px0 + pw), "y2": _fmt(py0 + ph), "stroke": palette["ink"], "stroke-width": "1.3"})
+            _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(py0), "x2": _fmt(px0), "y2": _fmt(py0 + ph), "stroke": col_L, "stroke-width": "1.5"})
+            _add_el(cg, "line", {"x1": _fmt(px0 + pw), "y1": _fmt(py0), "x2": _fmt(px0 + pw), "y2": _fmt(py0 + ph), "stroke": col_R, "stroke-width": "1.5"})
+            _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(py0 + ph), "x2": _fmt(px0 + pw), "y2": _fmt(py0 + ph), "stroke": palette["ink"], "stroke-width": "1.3"})
+        else:
+            if chart_type == "stacked_bar":
+                totals = [sum(series_vals[yc][i] for yc in y_cols) for i in range(len(categories))]
+                lo, hi, ticks = _nice_ticks(0.0, max(totals, default=1.0) * 1.15, 5)
+            else:
+                lo, hi, ticks = _compute_series_axis(y_cols, y_label)
+            span = max(1e-9, hi - lo)
+
+            def y_to_px_for(si: int, v: float) -> float:
+                return py0 + ph - ((v - lo) / span) * ph
+
+            for tv in ticks:
+                ty = y_to_px_for(0, tv)
+                _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(ty), "x2": _fmt(px0 + pw), "y2": _fmt(ty), "stroke": palette["grid_line"], "stroke-width": "1"})
+                _add_el(cg, "text", {"x": _fmt(px0 - 8), "y": _fmt(ty + 3.5), "text-anchor": "end", "font-family": font_family, "font-size": "10", "fill": palette["muted_ink"]}, f"{tv:g}")
+
+            _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(py0), "x2": _fmt(px0), "y2": _fmt(py0 + ph), "stroke": palette["ink"], "stroke-width": "1.3"})
+            _add_el(cg, "line", {"x1": _fmt(px0), "y1": _fmt(py0 + ph), "x2": _fmt(px0 + pw), "y2": _fmt(py0 + ph), "stroke": palette["ink"], "stroke-width": "1.3"})
 
         n_cats = max(1, len(categories))
         slot_w = pw / n_cats
@@ -1526,7 +1690,6 @@ def _render_chart_panel(
         if chart_type in ("bar", "grouped_bar", "stacked_bar"):
             for ci, cat in enumerate(categories):
                 cx_mid = px0 + ci * slot_w + slot_w / 2.0
-                # Wrap long category names into 2 lines so labels never overlap!
                 cat_lines = wrap_text(cat, slot_w * 0.92, 10.0, bold=False, max_lines=2)
                 for li, cln in enumerate(cat_lines):
                     _add_el(cg, "text", {
@@ -1539,8 +1702,8 @@ def _render_chart_panel(
                     acc = 0.0
                     for si, yc in enumerate(y_cols):
                         v = series_vals[yc][ci]
-                        y_top = y_to_px(acc + v)
-                        y_bot = y_to_px(acc)
+                        y_top = y_to_px_for(0, acc + v)
+                        y_bot = y_to_px_for(0, acc)
                         col = series_colors[si % len(series_colors)]
                         _add_el(cg, "rect", {
                             "x": _fmt(cx_mid - bar_w / 2.0), "y": _fmt(y_top),
@@ -1551,43 +1714,42 @@ def _render_chart_panel(
                         acc += v
                     if show_values:
                         _add_el(cg, "text", {
-                            "x": _fmt(cx_mid), "y": _fmt(y_to_px(acc) - 5),
+                            "x": _fmt(cx_mid), "y": _fmt(y_to_px_for(0, acc) - 5),
                             "text-anchor": "middle", "font-family": font_family, "font-size": "9.5", "fill": palette["ink"],
                         }, f"{acc:g}")
                 else:
                     n_ser = len(y_cols)
-                    group_w = min(slot_w * 0.76, n_ser * 34.0)
+                    group_w = min(slot_w * 0.74, n_ser * 34.0)
                     bar_w = group_w / max(1, n_ser)
                     gx0 = cx_mid - group_w / 2.0
-                    y_zero = y_to_px(0.0)
                     for si, yc in enumerate(y_cols):
                         v = series_vals[yc][ci]
                         ev = series_errs[yc][ci]
                         bx = gx0 + si * bar_w
-                        yv = y_to_px(v)
-                        bh = max(1.0, abs(y_zero - yv))
+                        y_zero = y_to_px_for(si, 0.0)
+                        yv = y_to_px_for(si, v)
+                        bh = max(2.0, abs(y_zero - yv))
                         col = series_colors[si % len(series_colors)]
                         _add_el(cg, "rect", {
-                            "x": _fmt(bx + 1.5), "y": _fmt(min(yv, y_zero)),
-                            "width": _fmt(max(4.0, bar_w - 3.0)), "height": _fmt(bh),
+                            "x": _fmt(bx + 1.8), "y": _fmt(min(yv, y_zero)),
+                            "width": _fmt(max(4.0, bar_w - 3.6)), "height": _fmt(bh),
                             "rx": "2", "fill": col,
                             "data-series": yc, "data-category": cat, "data-value": str(v),
                         })
                         if ev > 0:
-                            ye_hi = y_to_px(v + ev)
-                            ye_lo = y_to_px(v - ev)
+                            ye_hi = y_to_px_for(si, v + ev)
+                            ye_lo = y_to_px_for(si, v - ev)
                             ex_c = bx + bar_w / 2.0
                             _add_el(cg, "line", {"x1": _fmt(ex_c), "y1": _fmt(ye_hi), "x2": _fmt(ex_c), "y2": _fmt(ye_lo), "stroke": palette["ink"], "stroke-width": "1.2"})
                             _add_el(cg, "line", {"x1": _fmt(ex_c - 3.5), "y1": _fmt(ye_hi), "x2": _fmt(ex_c + 3.5), "y2": _fmt(ye_hi), "stroke": palette["ink"], "stroke-width": "1.2"})
                             _add_el(cg, "line", {"x1": _fmt(ex_c - 3.5), "y1": _fmt(ye_lo), "x2": _fmt(ex_c + 3.5), "y2": _fmt(ye_lo), "stroke": palette["ink"], "stroke-width": "1.2"})
                         if show_values and n_ser <= 3:
-                            label_y = y_to_px(v + ev) - 5 if v >= 0 else y_to_px(v - ev) + 12
+                            label_y = y_to_px_for(si, v + ev) - 5 if v >= 0 else y_to_px_for(si, v - ev) + 12
                             _add_el(cg, "text", {
                                 "x": _fmt(bx + bar_w / 2.0), "y": _fmt(label_y),
                                 "text-anchor": "middle", "font-family": font_family, "font-size": "9.0", "fill": palette["ink"],
                             }, f"{v:g}")
         else:
-            # line / multi_line / scatter / dot_plot
             xs = [px0 + (slot_w * 0.5 + ci * slot_w) for ci in range(n_cats)]
             for ci, cat in enumerate(categories):
                 cat_lines = wrap_text(cat, slot_w * 0.92, 10.0, bold=False, max_lines=2)
@@ -1599,7 +1761,7 @@ def _render_chart_panel(
             for si, yc in enumerate(y_cols):
                 col = series_colors[si % len(series_colors)]
                 mshape = marker_shapes[si % len(marker_shapes)]
-                pts = [(xs[ci], y_to_px(series_vals[yc][ci])) for ci in range(n_cats)]
+                pts = [(xs[ci], y_to_px_for(si, series_vals[yc][ci])) for ci in range(n_cats)]
                 if chart_type in ("line", "multi_line") and len(pts) >= 2:
                     d_line = "M " + " L ".join(f"{_fmt(px)} {_fmt(py)}" for px, py in pts)
                     _add_el(cg, "path", {
@@ -1611,24 +1773,40 @@ def _render_chart_panel(
                     ev = series_errs[yc][ci]
                     if ev > 0:
                         v = series_vals[yc][ci]
-                        _add_el(cg, "line", {"x1": _fmt(ptx), "y1": _fmt(y_to_px(v + ev)), "x2": _fmt(ptx), "y2": _fmt(y_to_px(v - ev)), "stroke": col, "stroke-width": "1.2"})
+                        _add_el(cg, "line", {"x1": _fmt(ptx), "y1": _fmt(y_to_px_for(si, v + ev)), "x2": _fmt(ptx), "y2": _fmt(y_to_px_for(si, v - ev)), "stroke": col, "stroke-width": "1.2"})
                     _draw_chart_marker(cg, mshape, ptx, pty, 4.5, col)
 
-        # Axis titles
+        # Axis titles (dual color-matched left+right titles when dual_y_axis!)
         _add_el(cg, "text", {
             "x": _fmt(px0 + pw / 2.0), "y": _fmt(py0 + ph + 46),
             "text-anchor": "middle", "font-family": font_family, "font-size": "11", "font-weight": "600", "fill": palette["ink"],
         }, x_label)
-        _add_el(cg, "text", {
-            "x": _fmt(origin_x + 18), "y": _fmt(py0 + ph / 2.0),
-            "text-anchor": "middle", "font-family": font_family, "font-size": "11", "font-weight": "600", "fill": palette["ink"],
-            "transform": f"rotate(-90 {_fmt(origin_x + 18)} {_fmt(py0 + ph / 2.0)})",
-        }, y_label)
+        if is_dual:
+            _add_el(cg, "text", {
+                "x": _fmt(origin_x + 17), "y": _fmt(py0 + ph / 2.0),
+                "text-anchor": "middle", "font-family": font_family, "font-size": "10.5", "font-weight": "700", "fill": series_colors[0],
+                "transform": f"rotate(-90 {_fmt(origin_x + 17)} {_fmt(py0 + ph / 2.0)})",
+            }, y_cols[0])
+            rx_lbl = origin_x + panel_w - 15.0
+            _add_el(cg, "text", {
+                "x": _fmt(rx_lbl), "y": _fmt(py0 + ph / 2.0),
+                "text-anchor": "middle", "font-family": font_family, "font-size": "10.5", "font-weight": "700", "fill": series_colors[1],
+                "transform": f"rotate(90 {_fmt(rx_lbl)} {_fmt(py0 + ph / 2.0)})",
+            }, y_cols[1])
+        else:
+            _add_el(cg, "text", {
+                "x": _fmt(origin_x + 18), "y": _fmt(py0 + ph / 2.0),
+                "text-anchor": "middle", "font-family": font_family, "font-size": "11", "font-weight": "600", "fill": palette["ink"],
+                "transform": f"rotate(-90 {_fmt(origin_x + 18)} {_fmt(py0 + ph / 2.0)})",
+            }, y_label)
 
     return {
         "status": "ok",
         "panel_id": panel["id"],
         "chart_type": chart_type,
+        "axis_mode": axis_mode,
+        "distinct_units": sorted(uniq_units),
+        "scale_ratio": round(scale_ratio, 2),
         "data_source": str(data_source),
         "data_source_sha256": data_sha,
         "row_count": len(rows),
@@ -1751,6 +1929,53 @@ def _render_legend_bar(
 # CREATE MODE Main Entrypoint
 # ---------------------------------------------------------------------------
 
+def _choose_zone_header_rects(
+    zone_boxes: Dict[str, Dict[str, Any]],
+    node_boxes: Dict[str, Dict[str, float]],
+    edges: List[Dict[str, Any]],
+) -> None:
+    """Pick header pill placement (top-left/top-right/bottom-left/bottom-right) minimizing arrow crossings."""
+    segs: List[Tuple[float, float, float, float]] = []
+    for e in edges:
+        s, t = e.get("source", ""), e.get("target", "")
+        if s in node_boxes and t in node_boxes and s != t:
+            sb, tb = node_boxes[s], node_boxes[t]
+            segs.append((sb["x"] + sb["w"] / 2.0, sb["y"] + sb["h"] / 2.0, tb["x"] + tb["w"] / 2.0, tb["y"] + tb["h"] / 2.0))
+
+    n_rects = list(node_boxes.values())
+    for zid, zb in zone_boxes.items():
+        z = zb.get("zone", {})
+        zstyle = str(z.get("zone_style") or "").lower()
+        x, y, w, h = zb["x"], zb["y"], zb["w"], zb["h"]
+        z_lbl = str(z.get("label", zid))
+        pw = min(w - 24.0, estimate_text_width(z_lbl, 10.6, bold=True) + 20.0)
+        ph = 20.5
+        top_y = y + 8.0
+        bot_y = y + h - (38.0 if zstyle == "membrane_bilayer" else 28.0)
+        candidates = [
+            ("top_left", 0.0, {"x": x + 12.0, "y": top_y, "w": pw, "h": ph}),
+            ("top_right", 0.3, {"x": x + w - pw - 12.0, "y": top_y, "w": pw, "h": ph}),
+            ("bottom_left", 0.8, {"x": x + 12.0, "y": bot_y, "w": pw, "h": ph}),
+            ("bottom_right", 1.0, {"x": x + w - pw - 12.0, "y": bot_y, "w": pw, "h": ph}),
+        ]
+        best_rect = candidates[0][2]
+        best_score = float("inf")
+        for _, pref_pen, rect in candidates:
+            sc = pref_pen
+            for sx, sy, ex, ey in segs:
+                if _seg_intersects_rect(sx, sy, ex, ey, rect, margin=6.0):
+                    sc += 100.0
+            r_tup = (rect["x"], rect["y"], rect["x"] + rect["w"], rect["y"] + rect["h"])
+            for nb in n_rects:
+                n_tup = (nb["x"], nb["y"], nb["x"] + nb["w"], nb["y"] + nb["h"])
+                if _rect_overlaps(r_tup, n_tup, pad=3.0):
+                    sc += 500.0
+            if sc < best_score:
+                best_score = sc
+                best_rect = rect
+        zb["header_rect"] = best_rect
+
+
 def _draw_zone_compartment(
     zg: ET.Element,
     zb: Dict[str, Any],
@@ -1758,15 +1983,14 @@ def _draw_zone_compartment(
     z_pal: Dict[str, str],
     font_family: str,
 ) -> None:
-    """Render a compartment/zone container, supporting BioRender-grade biological styles."""
+    """Render a compartment/zone container with publication-grade biological organelles."""
     zstyle = str(z.get("zone_style") or "").lower()
     x, y, w, h = zb["x"], zb["y"], zb["w"], zb["h"]
 
-    # Style-specific default colors when not explicitly overridden by user
     bio_defaults = {
-        "membrane_bilayer": {"fill": "#FEF8E8", "stroke": "#C68B17", "title_bg": "#FBE8B8", "title_ink": "#6B4400"},
-        "nucleus": {"fill": "#F4F1FA", "stroke": "#7C63B8", "title_bg": "#E6DDF7", "title_ink": "#3B2870"},
-        "mitochondrion": {"fill": "#FDF3F4", "stroke": "#C44D5E", "title_bg": "#FADCE0", "title_ink": "#7A1F2E"},
+        "membrane_bilayer": {"fill": "#FAFBFD", "stroke": "#C68B17", "title_bg": "#FBE8B8", "title_ink": "#6B4400"},
+        "nucleus": {"fill": "#F4F0FA", "stroke": "#7358B5", "title_bg": "#E7DEF8", "title_ink": "#3B2870"},
+        "mitochondrion": {"fill": "#FDF2F3", "stroke": "#BA4656", "title_bg": "#FADCE0", "title_ink": "#7A1F2E"},
         "extracellular": {"fill": "#F2F8FD", "stroke": "#5B9BD5", "title_bg": "#D9ECF9", "title_ink": "#1A4D7C"},
         "cytoplasm": {"fill": "#F7FAF8", "stroke": "#6EA38B", "title_bg": "#DCF0E6", "title_ink": "#1C543E"},
     }
@@ -1777,59 +2001,71 @@ def _draw_zone_compartment(
     z_title_ink = str(z.get("title_ink") or pal_eff["title_ink"])
 
     if zstyle == "membrane_bilayer":
-        # Clean phospholipid bilayer band: soft membrane fill + crisp hydrophilic head & tail rim along top/bottom!
+        # Clean upper compartment + authentic horizontal phospholipid bilayer ribbon along lower boundary!
+        strip_h = 18.0
+        sy = y + h - strip_h
         _add_el(zg, "rect", {
-            "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h),
-            "rx": "10", "ry": "10", "fill": z_fill, "stroke": z_stroke, "stroke-width": "1.5",
+            "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h - strip_h / 2.0),
+            "rx": "10", "ry": "10", "fill": z_fill, "stroke": "#D8C28B", "stroke-width": "1.1", "stroke-dasharray": "5,3",
         })
-        bilayer_g = _add_el(zg, "g", {"data-bio-accent": "phospholipid-bilayer", "opacity": "0.85"})
-        step = 13.0
-        px = x + 14.0
-        while px <= x + w - 14.0:
-            # Top leaflet heads & inward tails
-            _add_el(bilayer_g, "line", {"x1": _fmt(px - 1.4), "y1": _fmt(y + 5.2), "x2": _fmt(px - 1.8), "y2": _fmt(y + 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
-            _add_el(bilayer_g, "line", {"x1": _fmt(px + 1.4), "y1": _fmt(y + 5.2), "x2": _fmt(px + 1.8), "y2": _fmt(y + 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
-            _add_el(bilayer_g, "circle", {"cx": _fmt(px), "cy": _fmt(y + 3.2), "r": "2.9", "fill": "#F3C653", "stroke": z_stroke, "stroke-width": "0.75"})
-            # Bottom leaflet heads & inward tails
-            _add_el(bilayer_g, "line", {"x1": _fmt(px - 1.4), "y1": _fmt(y + h - 5.2), "x2": _fmt(px - 1.8), "y2": _fmt(y + h - 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
-            _add_el(bilayer_g, "line", {"x1": _fmt(px + 1.4), "y1": _fmt(y + h - 5.2), "x2": _fmt(px + 1.8), "y2": _fmt(y + h - 11.0), "stroke": z_stroke, "stroke-width": "0.9"})
-            _add_el(bilayer_g, "circle", {"cx": _fmt(px), "cy": _fmt(y + h - 3.2), "r": "2.9", "fill": "#F3C653", "stroke": z_stroke, "stroke-width": "0.75"})
+        # Horizontal lipid bilayer strip across the compartment boundary
+        _add_el(zg, "rect", {
+            "x": _fmt(x), "y": _fmt(sy + 2.0), "width": _fmt(w), "height": _fmt(strip_h - 4.0),
+            "rx": "5", "fill": "#FDF3D7", "stroke": z_stroke, "stroke-width": "0.9",
+        })
+        bilayer_g = _add_el(zg, "g", {"data-bio-accent": "phospholipid-bilayer", "opacity": "0.92"})
+        mid_by = sy + strip_h / 2.0
+        step = 10.0
+        px = x + 7.0
+        while px <= x + w - 7.0:
+            _add_el(bilayer_g, "line", {"x1": _fmt(px - 1.3), "y1": _fmt(sy + 4.5), "x2": _fmt(px - 1.6), "y2": _fmt(mid_by - 0.8), "stroke": z_stroke, "stroke-width": "0.85"})
+            _add_el(bilayer_g, "line", {"x1": _fmt(px + 1.3), "y1": _fmt(sy + 4.5), "x2": _fmt(px + 1.6), "y2": _fmt(mid_by - 0.8), "stroke": z_stroke, "stroke-width": "0.85"})
+            _add_el(bilayer_g, "circle", {"cx": _fmt(px), "cy": _fmt(sy + 2.8), "r": "2.8", "fill": "#F3C653", "stroke": z_stroke, "stroke-width": "0.7"})
+            _add_el(bilayer_g, "line", {"x1": _fmt(px - 1.3), "y1": _fmt(sy + strip_h - 4.5), "x2": _fmt(px - 1.6), "y2": _fmt(mid_by + 0.8), "stroke": z_stroke, "stroke-width": "0.85"})
+            _add_el(bilayer_g, "line", {"x1": _fmt(px + 1.3), "y1": _fmt(sy + strip_h - 4.5), "x2": _fmt(px + 1.6), "y2": _fmt(mid_by + 0.8), "stroke": z_stroke, "stroke-width": "0.85"})
+            _add_el(bilayer_g, "circle", {"cx": _fmt(px), "cy": _fmt(sy + strip_h - 2.8), "r": "2.8", "fill": "#F3C653", "stroke": z_stroke, "stroke-width": "0.7"})
             px += step
     elif zstyle == "nucleus":
-        # Double-membrane nuclear envelope with subtle nuclear pore gaps!
+        # True double-membrane nuclear envelope with crisp nuclear pore gaps
+        rx_n = min(h * 0.28, 30.0)
         _add_el(zg, "rect", {
             "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h),
-            "rx": "16", "ry": "16", "fill": z_fill, "stroke": z_stroke,
-            "stroke-width": "1.8", "stroke-dasharray": "20,5",
+            "rx": _fmt(rx_n), "ry": _fmt(rx_n), "fill": z_fill, "stroke": z_stroke,
+            "stroke-width": "2.0", "stroke-dasharray": "22,6",
         })
         _add_el(zg, "rect", {
-            "x": _fmt(x + 4.2), "y": _fmt(y + 4.2), "width": _fmt(max(10.0, w - 8.4)), "height": _fmt(max(10.0, h - 8.4)),
-            "rx": "12", "ry": "12", "fill": "none", "stroke": z_stroke,
-            "stroke-width": "1.1", "stroke-dasharray": "20,5", "stroke-opacity": "0.75",
+            "x": _fmt(x + 4.8), "y": _fmt(y + 4.8), "width": _fmt(max(10.0, w - 9.6)), "height": _fmt(max(10.0, h - 9.6)),
+            "rx": _fmt(max(10.0, rx_n - 4.8)), "ry": _fmt(max(10.0, rx_n - 4.8)), "fill": "none", "stroke": z_stroke,
+            "stroke-width": "1.2", "stroke-dasharray": "22,6", "stroke-opacity": "0.78",
             "data-bio-accent": "nuclear-inner-envelope",
         })
     elif zstyle == "mitochondrion":
-        # Rounded oval-like outer membrane + delicate inner cristae folds along left/right inner rim
+        # True rounded double-membrane mitochondrion capsule + symmetrical interior cristae folds!
+        rx_m = min(h * 0.38, 42.0)
         _add_el(zg, "rect", {
             "x": _fmt(x), "y": _fmt(y), "width": _fmt(w), "height": _fmt(h),
-            "rx": "22", "ry": "22", "fill": z_fill, "stroke": z_stroke, "stroke-width": "1.8",
+            "rx": _fmt(rx_m), "ry": _fmt(rx_m), "fill": z_fill, "stroke": z_stroke, "stroke-width": "2.0",
         })
+        pad = 6.5
+        ix, iy, iw, ih = x + pad, y + pad, max(12.0, w - 2 * pad), max(12.0, h - 2 * pad)
+        rx_in = max(12.0, rx_m - pad)
         _add_el(zg, "rect", {
-            "x": _fmt(x + 5.0), "y": _fmt(y + 5.0), "width": _fmt(max(10.0, w - 10.0)), "height": _fmt(max(10.0, h - 10.0)),
-            "rx": "17", "ry": "17", "fill": "none", "stroke": z_stroke, "stroke-width": "1.0", "stroke-opacity": "0.55",
+            "x": _fmt(ix), "y": _fmt(iy), "width": _fmt(iw), "height": _fmt(ih),
+            "rx": _fmt(rx_in), "ry": _fmt(rx_in), "fill": "#FCE7EA", "fill-opacity": "0.48",
+            "stroke": z_stroke, "stroke-width": "1.2", "stroke-opacity": "0.70",
             "data-bio-accent": "mitochondrial-inner-membrane",
         })
-        # Subtle cristae invaginations along right edge where nodes have clearance
-        cr_x = x + w - 6.0
-        cr_parts = []
-        cy = y + 36.0
-        while cy < y + h - 24.0:
-            cr_parts.append(f"M {_fmt(cr_x)} {_fmt(cy)} C {_fmt(cr_x - 16)} {_fmt(cy + 2)}, {_fmt(cr_x - 16)} {_fmt(cy + 12)}, {_fmt(cr_x)} {_fmt(cy + 14)}")
+        cr_parts: List[str] = []
+        cy = iy + max(24.0, rx_in * 0.65)
+        while cy < iy + ih - max(24.0, rx_in * 0.65) - 10.0:
+            cr_parts.append(f"M {_fmt(ix + 1.0)} {_fmt(cy)} C {_fmt(ix + 18.0)} {_fmt(cy + 1.5)}, {_fmt(ix + 18.0)} {_fmt(cy + 10.5)}, {_fmt(ix + 1.0)} {_fmt(cy + 12.0)}")
+            cr_parts.append(f"M {_fmt(ix + iw - 1.0)} {_fmt(cy)} C {_fmt(ix + iw - 18.0)} {_fmt(cy + 1.5)}, {_fmt(ix + iw - 18.0)} {_fmt(cy + 10.5)}, {_fmt(ix + iw - 1.0)} {_fmt(cy + 12.0)}")
             cy += 22.0
         if cr_parts:
             _add_el(zg, "path", {
-                "d": " ".join(cr_parts), "fill": "none", "stroke": z_stroke,
-                "stroke-width": "1.1", "stroke-opacity": "0.35", "data-bio-accent": "mitochondrial-cristae",
+                "d": " ".join(cr_parts), "fill": z_fill, "fill-opacity": "0.70",
+                "stroke": z_stroke, "stroke-width": "1.1", "stroke-opacity": "0.52",
+                "data-bio-accent": "mitochondrial-cristae",
             })
     else:
         r_attr = {
@@ -1840,19 +2076,34 @@ def _draw_zone_compartment(
             r_attr["stroke-dasharray"] = "6,3"
         _add_el(zg, "rect", r_attr)
 
-    # Header pill tab inside zone top-left (nudged slightly down on bilayer so it clears lipid heads!)
+    # Header pill placed at optimal non-crossing corner computed by _choose_zone_header_rects!
     z_lbl = str(z.get("label", zb.get("zone", {}).get("id", "")))
-    pill_w = min(w - 20.0, estimate_text_width(z_lbl, 10.8, bold=True) + 20.0)
-    pill_y = y + (13.0 if zstyle == "membrane_bilayer" else 8.0)
+    hr = zb.get("header_rect") or {
+        "x": x + 12.0, "y": y + 8.0,
+        "w": min(w - 24.0, estimate_text_width(z_lbl, 10.6, bold=True) + 20.0), "h": 20.5,
+    }
     _add_el(zg, "rect", {
-        "x": _fmt(x + 11.0), "y": _fmt(pill_y),
-        "width": _fmt(pill_w), "height": "21", "rx": "5",
+        "x": _fmt(hr["x"]), "y": _fmt(hr["y"]),
+        "width": _fmt(hr["w"]), "height": _fmt(hr["h"]), "rx": "5",
         "fill": z_title_bg, "stroke": z_stroke, "stroke-width": "0.85",
+        "data-zone-header": "true",
     })
     _add_el(zg, "text", {
-        "x": _fmt(x + 21.0), "y": _fmt(pill_y + 14.2),
-        "font-family": font_family, "font-size": "10.8", "font-weight": "700", "fill": z_title_ink,
+        "x": _fmt(hr["x"] + hr["w"] / 2.0), "y": _fmt(hr["y"] + 13.8),
+        "text-anchor": "middle", "font-family": font_family, "font-size": "10.6", "font-weight": "700", "fill": z_title_ink,
     }, z_lbl)
+
+
+def _ptm_badges_total_width(ptm_raw: Any) -> float:
+    if not ptm_raw:
+        return 0.0
+    badges = [str(p).strip() for p in (ptm_raw if isinstance(ptm_raw, (list, tuple)) else [ptm_raw]) if str(p).strip()]
+    if not badges:
+        return 0.0
+    total = 4.0
+    for btxt in badges[:3]:
+        total += max(20.0, estimate_text_width(btxt, 8.8, bold=True) + 11.0) + 4.0
+    return total
 
 
 def _draw_ptm_badges(
@@ -2095,6 +2346,9 @@ def build_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[st
                     zb["x"] = round(zb["x"] + extra_x, 1)
                     zb["y"] = round(zb["y"] + extra_y, 1)
 
+            # Choose header-safe zone pill placement BEFORE drawing zones & routing edges!
+            _choose_zone_header_rects(lay["zone_boxes"], lay["node_boxes"], p.get("edges", []))
+
             # Draw zones (parent zones first so child zones sit cleanly on top)
             zone_items = sorted(lay["zone_boxes"].items(), key=lambda kv: (0 if kv[1].get("is_parent") else 1, kv[0]))
             for zi, (zid, zb) in enumerate(zone_items):
@@ -2120,6 +2374,7 @@ def build_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[st
             for n in p.get("nodes", []):
                 if n.get("ptm_badge") and n["id"] in lay["node_boxes"]:
                     lay["node_boxes"][n["id"]]["has_ptm"] = True
+                    lay["node_boxes"][n["id"]]["ptm_span_w"] = _ptm_badges_total_width(n["ptm_badge"])
 
             # Draw connectors (behind nodes)
             routed = _route_and_draw_edges(
@@ -2787,7 +3042,23 @@ def edit_svg_from_spec(spec_raw: Dict[str, Any], out_svg_path: Path) -> Dict[str
                     zid_k = el.attrib["data-zone-id"]
                     zb = _estimate_elem_bbox(el)
                     if zb:
-                        zboxes_edit[zid_k] = {"x": zb[0], "y": zb[1], "w": zb[2] - zb[0], "h": zb[3] - zb[1], "zone": {"label": ""}}
+                        z_hdr = None
+                        for sub in el.iter():
+                            if strip_ns(sub.tag) == "rect" and sub.attrib.get("data-zone-header") == "true":
+                                try:
+                                    z_hdr = {
+                                        "x": float(sub.attrib.get("x", 0)),
+                                        "y": float(sub.attrib.get("y", 0)),
+                                        "w": float(sub.attrib.get("width", 0)),
+                                        "h": float(sub.attrib.get("height", 0)),
+                                    }
+                                except ValueError:
+                                    pass
+                                break
+                        zboxes_edit[zid_k] = {
+                            "x": zb[0], "y": zb[1], "w": zb[2] - zb[0], "h": zb[3] - zb[1],
+                            "zone": {"label": ""}, "header_rect": z_hdr,
+                        }
             vb = [float(v) for v in re.split(r"[\s,]+", root.attrib.get("viewBox", "0 0 1000 600").strip())[:4]]
             _route_and_draw_edges(
                 layer_conn,

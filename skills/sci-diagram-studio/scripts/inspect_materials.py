@@ -37,6 +37,7 @@ from common_utils import (
     extract_pdf_pages,
     has_cjk,
     load_tabular_file,
+    parse_float_safe,
     read_json,
     sha256_file,
     strip_ns,
@@ -66,8 +67,37 @@ def _get_elem_style_or_attr(elem: ET.Element, key: str, default: str = "") -> st
     return st.get(key.lower(), default)
 
 
-def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
-    """Inspect an existing SVG file for structure, editability, fingerprints, and defects."""
+def _summarize_table_columns(tinfo: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute exact numeric summary stats (min/max/mean/count/unit) and mixed-scale alerts."""
+    stats: Dict[str, Any] = {}
+    maxes: Dict[str, float] = {}
+    for col in tinfo.get("columns", []):
+        vals = [v for r in tinfo.get("rows", []) if (v := parse_float_safe(r.get(col))) is not None]
+        if vals:
+            mn, mx = min(vals), max(vals)
+            stats[col] = {
+                "count": len(vals),
+                "min": round(mn, 6),
+                "max": round(mx, 6),
+                "mean": round(sum(vals) / len(vals), 6),
+                "unit": tinfo.get("column_units", {}).get(col, ""),
+            }
+            if mx > 0 and not any(k in col.lower() for k in ("sd", "sem", "err", "std")):
+                maxes[col] = mx
+    # Detect incompatible units or >5x scale mismatch across plottable numeric columns (same-unit % shares 0-100% axis)
+    units_seen = {tinfo.get("column_units", {}).get(c, "") for c in maxes if tinfo.get("column_units", {}).get(c, "")}
+    all_percent = len(units_seen) == 1 and next(iter(units_seen)).strip().lower() in ("%", "percent", "pct")
+    scale_ratio = (max(maxes.values()) / min(maxes.values())) if len(maxes) >= 2 and min(maxes.values()) > 0 else 1.0
+    return {
+        "column_stats": stats,
+        "distinct_units": sorted(units_seen),
+        "max_scale_ratio": round(scale_ratio, 2),
+        "needs_dual_axis_or_facet": len(units_seen) > 1 or (scale_ratio > 5.0 and not all_percent),
+    }
+
+
+def inspect_svg_file(svg_path: Path, out_inventory_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Inspect an existing SVG file for full DOM forensic inventory, editability, fingerprints, and defects."""
     info: Dict[str, Any] = {
         "path": str(svg_path),
         "filename": svg_path.name,
@@ -77,17 +107,26 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
         "width": None,
         "height": None,
         "top_level_groups": [],
+        "all_groups": [],
         "text_elements": [],
+        "tspan_elements": [],
+        "path_and_line_elements": [],
+        "markers": [],
+        "style_classes": [],
         "node_groups": [],
         "edge_groups": [],
         "element_counts": {},
         "fonts_used": [],
         "diagnostics": [],
+        "inventory_file": None,
         "error": None,
     }
     if not svg_path.exists():
         info["status"] = "missing"
         info["error"] = f"SVG not found: {svg_path}"
+        if out_inventory_path is not None:
+            atomic_write_json(out_inventory_path, info)
+            info["inventory_file"] = str(out_inventory_path)
         return info
 
     info["sha256"] = sha256_file(svg_path)
@@ -102,11 +141,17 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
             "severity": "blocker",
             "detail": str(exc),
         })
+        if out_inventory_path is not None:
+            atomic_write_json(out_inventory_path, info)
+            info["inventory_file"] = str(out_inventory_path)
         return info
 
     if strip_ns(root.tag) != "svg":
         info["status"] = "corrupt"
         info["error"] = f"Root tag is <{strip_ns(root.tag)}>, expected <svg>"
+        if out_inventory_path is not None:
+            atomic_write_json(out_inventory_path, info)
+            info["inventory_file"] = str(out_inventory_path)
         return info
 
     vb_str = root.attrib.get("viewBox") or root.attrib.get("viewbox")
@@ -148,12 +193,41 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
 
     text_boxes: List[Tuple[str, float, float, float, float, str]] = []
     text_idx = 0
+    path_idx = 0
+    style_classes_seen = set()
     for elem in root.iter():
         tag = strip_ns(elem.tag)
         counts[tag] = counts.get(tag, 0) + 1
 
+        if tag == "style" and (elem.text or "").strip():
+            for cm in re.finditer(r"(\.[A-Za-z0-9_-]+)\s*\{([^}]+)\}", elem.text):
+                cls_name = cm.group(1)
+                if cls_name not in style_classes_seen:
+                    style_classes_seen.add(cls_name)
+                    info["style_classes"].append({"selector": cls_name, "rules": " ".join(cm.group(2).split())[:180]})
+
+        if tag == "marker":
+            info["markers"].append({
+                "id": elem.attrib.get("id", ""),
+                "viewBox": elem.attrib.get("viewBox", ""),
+                "orient": elem.attrib.get("orient", ""),
+                "markerWidth": elem.attrib.get("markerWidth", ""),
+                "markerHeight": elem.attrib.get("markerHeight", ""),
+            })
+
         if tag == "g":
             gid = elem.attrib.get("id", "")
+            if gid:
+                par = parent_map.get(elem)
+                par_id = par.attrib.get("id", "") if (par is not None and strip_ns(par.tag) == "g") else "root"
+                info["all_groups"].append({
+                    "id": gid,
+                    "parent_id": par_id,
+                    "class": elem.attrib.get("class", ""),
+                    "transform": elem.attrib.get("transform", ""),
+                    "child_count": len(list(elem)),
+                    "canonical_hash": canonical_xml_hash(elem),
+                })
             if elem.attrib.get("data-node-id") or gid.startswith("node-"):
                 info["node_groups"].append({
                     "id": gid,
@@ -173,6 +247,33 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
                     "canonical_hash": canonical_xml_hash(elem),
                 })
 
+        if tag in ("path", "line", "polyline", "polygon"):
+            path_idx += 1
+            anc_gid = ""
+            cur = parent_map.get(elem)
+            while cur is not None:
+                if strip_ns(cur.tag) == "g" and cur.attrib.get("id"):
+                    anc_gid = cur.attrib["id"]
+                    break
+                cur = parent_map.get(cur)
+            p_rec: Dict[str, Any] = {
+                "tag": tag,
+                "id": elem.attrib.get("id") or f"{tag}_{path_idx}",
+                "parent_group_id": anc_gid,
+                "stroke": _get_elem_style_or_attr(elem, "stroke", ""),
+                "fill": _get_elem_style_or_attr(elem, "fill", ""),
+                "stroke_width": _get_elem_style_or_attr(elem, "stroke-width", ""),
+                "stroke_dasharray": _get_elem_style_or_attr(elem, "stroke-dasharray", ""),
+                "marker_end": _get_elem_style_or_attr(elem, "marker-end", ""),
+                "marker_start": _get_elem_style_or_attr(elem, "marker-start", ""),
+            }
+            if tag == "path":
+                p_rec["d_prefix"] = (elem.attrib.get("d", ""))[:90]
+            elif tag == "line":
+                p_rec["coords"] = [elem.attrib.get("x1"), elem.attrib.get("y1"), elem.attrib.get("x2"), elem.attrib.get("y2")]
+            if len(info["path_and_line_elements"]) < 300:
+                info["path_and_line_elements"].append(p_rec)
+
         if tag == "text":
             text_idx += 1
             txt = "".join(elem.itertext()).strip()
@@ -184,6 +285,7 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
             fs_str = _get_elem_style_or_attr(elem, "font-size", "12")
             fs = _parse_number_attr(fs_str) or 12.0
             ff = _get_elem_style_or_attr(elem, "font-family", "")
+            fill_c = _get_elem_style_or_attr(elem, "fill", "")
             if ff:
                 for f in ff.split(","):
                     fc = f.strip().strip("'\"")
@@ -218,9 +320,24 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
                 "y": round(y, 2),
                 "font_size": round(fs, 2),
                 "font_family": ff,
+                "fill": fill_c,
+                "class": elem.attrib.get("class", ""),
                 "text_anchor": anchor,
                 "bbox": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
             })
+            for tsi, ts in enumerate(list(elem)):
+                if strip_ns(ts.tag) == "tspan" and (ts.text or "").strip():
+                    info["tspan_elements"].append({
+                        "parent_text_id": tid,
+                        "parent_group_id": anc_gid,
+                        "index": tsi,
+                        "text": (ts.text or "").strip(),
+                        "x": ts.attrib.get("x", elem.attrib.get("x", "")),
+                        "y": ts.attrib.get("y", elem.attrib.get("y", "")),
+                        "dy": ts.attrib.get("dy", ""),
+                        "fill": _get_elem_style_or_attr(ts, "fill", fill_c),
+                        "font_size": _get_elem_style_or_attr(ts, "font-size", fs_str),
+                    })
             text_boxes.append((tid, x0, y0, x1, y1, txt))
 
             if fs < 7.0:
@@ -272,6 +389,10 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
             "severity": "warning",
             "detail": "No top-level semantic <g> layers found.",
         })
+
+    if out_inventory_path is not None:
+        atomic_write_json(out_inventory_path, info)
+        info["inventory_file"] = str(out_inventory_path)
 
     return info
 
@@ -722,8 +843,9 @@ def inspect_workspace(
                         cell_str = f"{val} {unit}".strip()
                         all_gt_tokens.extend(extract_numeric_tokens(cell_str))
                         all_gt_tokens.extend(extract_numeric_tokens(str(val)))
-                # Store compact preview in report
+                # Store compact preview + exact numeric summary stats in report
                 tinfo_summary = dict(tinfo)
+                tinfo_summary.update(_summarize_table_columns(tinfo))
                 tinfo_summary["sample_rows"] = tinfo["rows"][:5]
                 tinfo_summary.pop("rows", None)
                 tables.append(tinfo_summary)
@@ -754,7 +876,8 @@ def inspect_workspace(
                 })
 
         elif ext == ".svg":
-            sinfo = inspect_svg_file(fp)
+            inv_path = out_dir / f"{fp.stem}_svg_inventory.json"
+            sinfo = inspect_svg_file(fp, out_inventory_path=inv_path)
             if sinfo["status"] != "ok":
                 warnings.append(f"SVG '{fp.name}' status={sinfo['status']}: {sinfo.get('error')}")
             svgs.append(sinfo)
@@ -804,6 +927,24 @@ def inspect_workspace(
         "text_docs": text_docs,
         "tables": tables,
         "svgs": svgs,
+        "svg_inventory": [
+            {
+                "filename": s.get("filename"),
+                "path": s.get("path"),
+                "inventory_file": s.get("inventory_file"),
+                "viewBox": s.get("viewBox"),
+                "top_level_groups": [g["id"] for g in s.get("top_level_groups", [])],
+                "all_group_ids": [g["id"] for g in s.get("all_groups", [])[:80]],
+                "text_count": len(s.get("text_elements", [])),
+                "tspan_count": len(s.get("tspan_elements", [])),
+                "path_line_count": len(s.get("path_and_line_elements", [])),
+                "markers": [m["id"] for m in s.get("markers", []) if m.get("id")],
+                "style_classes": [c["selector"] for c in s.get("style_classes", [])[:40]],
+                "fonts_used": s.get("fonts_used", []),
+                "diagnostics": s.get("diagnostics", []),
+            }
+            for s in svgs
+        ],
         "reference_images": images,
         "source_ground_truth": {
             "figure_table_refs": all_gt_refs,

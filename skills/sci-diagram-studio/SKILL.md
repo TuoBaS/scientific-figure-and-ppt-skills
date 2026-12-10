@@ -1,96 +1,97 @@
 ---
 name: sci-diagram-studio
-description: Generate and surgically edit verifiable, publication-grade layered editable scientific diagrams (.svg) plus vector PDF and high-DPI PNG exports from papers (PDF), manuscripts (MD/TXT/LaTeX), data tables (CSV/TSV/JSON/XLSX), and existing SVGs. Enforces activation vs red inhibition T-bar grammar, BioRender-grade compartments & PTM badges, 1:1 data-to-legend binding, crossing-free routing, canonical SHA-256 non-destructive editing, figure gold standards, 14-point QA, and zero-null Harbor result.json contracts.
+description: Generate and surgically edit verifiable, publication-grade layered editable scientific diagrams (.svg) plus vector PDF and high-DPI PNG exports from papers (PDF), manuscripts (MD/TXT/LaTeX), data tables (CSV/TSV/JSON/XLSX), and existing SVGs. Combines a declarative schematic+dual-axis chart engine (Mode A), a composable BioRender-grade Python SVG kit (Mode B: svg_kit.py), and a forensic external SVG surgical editor with 100% C14N untouched-group preservation (Mode C: svg_surgical.py), backed by Turn-1 DOM/data inspection, visual craft diagnostics, figure gold standards, and zero-null Harbor result.json contracts.
 ---
 
 # Scientific Diagram Studio (`sci-diagram-studio`)
 
-Generate layered editable scientific schematics & hybrid schematic+chart figures (`create`) **or** perform non-destructive surgical edits on existing `.svg` diagrams (`edit`) with provenance maps, `figure_gold_standard.json/.md`, vector PDF + 300 DPI PNG exports, and zero-`null` Harbor `result.json`.
+Dual-engine publication scientific diagram toolkit delivering layered editable `.svg`, vector `.pdf`, 300 DPI `.png`, provenance maps, `figure_gold_standard.json/.md`, C14N `svg_diff.json/.md`, and zero-`null` Harbor `result.json`.
 
 **Repo**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/sci-diagram-studio  
-**Scope**: Biological pathways, mechanisms, workflows, architectures, nested compartments, data-bound charts + synchronized legends, surgical SVG edits, export compliance. Not for statistical modeling, poster/cover design, or prose writing.
+**Scope**: Biological pathways, cellular compartments, experimental workflows, architectures, source-data-bound dual-axis/faceted vector charts with 1:1 legends, and surgical edits on external `.svg` files. Not for statistical modeling, poster/cover design, or prose writing.
 
 ---
 
-## 1. Non-Negotiable Scientific, Visual & Contract Rules
+## 1. Scientific & Visual Craft Rules (Non-Negotiable)
 
-1. **Primary Sources Only**: Inspect `/input/case.json`, `/input/task.md`, and extracted text/tables/SVGs first. Never fabricate genes, proteins, concentrations, timepoints, units, or data curves.
-2. **Exact Polarity & Hierarchy**: Never draw inhibition/repression (`inhibit`/`block`/`repress`/`抑制`/`阻断`) with an activation arrow—always use `"relation_type": "inhibition"` (`-|` red T-bar) or `"indirect_inhibition"` (`--|` dashed T-bar). Encode containment/compartments via `zones`, never flattened sibling boxes.
-3. **Nature / BioRender Visual Craft**: Maintain generous whitespace, soft compartment tints (`zone_style`: `membrane_bilayer`, `nucleus`, `mitochondrion`, `extracellular`, `cytoplasm`), node `ptm_badge` (`"+P Ser555"`, `"Ub"`), crisp activation arrows (`->`) vs red T-bars (`-|`), 1:1 data-bound legends, zero overlapping edge labels, and high contrast.
-4. **Schematic-vs-Data Integrity**: Set `"schematic_not_experimental_data": true` on conceptual schematics. Bind quantitative panels (`"kind": "chart"`) directly to real CSV/TSV/JSON/XLSX `"data_source"` files so geometry, axis units, and `<g id="layer-legend">` stay 1:1 synchronized.
-5. **Non-Destructive Editing**: In `edit` mode, modify only intended elements; verify `untouched_groups_preserved == true` and `collateral_damage == false` in `svg_diff.json`.
-6. **Zero-`null` Contract & Budget (64 req / 900s)**: Run the 3-command golden pipeline below to save a valid `--round 1` checkpoint early. Close any `[CONTRACT_GAP]` via `/app/work/extra_contract_fields.json` (auto-loaded by `run_pipeline.py`) and re-run `--round 2`.
+1. **Primary Sources Only**: Read `/input/case.json`, `/input/task.md`, `inspection_report.json`, `*_indexed_text.txt`, CSV stats, and `*_svg_inventory.json` first. Never fabricate genes, proteins, concentrations, units, or data curves.
+2. **Exact Polarity & Compartment Grammar**: Never draw inhibition/repression (`inhibit`/`block`/`repress`/`抑制`/`阻断`) with an activation arrow—ALWAYS use `inhibition` (`-|` red T-bar) or `indirect_inhibition` (`--|` dashed T-bar). Encode organelles/containment cleanly (bilayer ribbon, double-membrane mitochondrion/nucleus, nested `zones`).
+3. **Header-Safe Routing & Mixed-Unit Chart Integrity**: Never route arrows through compartment header badges or other edge labels. Never plot incompatible units (e.g. `fold` vs `%`) or `> 5x` scales on one y-axis—use automatic **dual y-axes** (left/right color-matched) or **faceted subplots** bound 1:1 to real CSV/TSV/JSON/XLSX files.
+4. **Source-Preserving Edits**: When revising an existing `.svg`, mutate ONLY target elements; verify `untouched_groups_preserved == true`, `collateral_damage == false`, and `untouched_xml_preservation_pct == 100` in `svg_diff.json`.
+5. **Zero-`null` Contract & 2-Pass Loop (64 req / 900s)**: Complete Pass 1 early, inspect `qa_report.json` (`visual_craft_metrics`) and rendered `.png`, close any `[CONTRACT_GAP]` via `/app/work/extra_contract_fields.json` (auto-loaded), and polish in Pass 2.
 
 ---
 
-## 2. Single Golden Path: 3-Command Harbor Protocol (`python -B`)
+## 2. Step 1 — Turn-1 Forensic Inspection (Always Run First, `python -B`)
 
-### Step 1 — Preflight Inspection & Pre-Wired Skeleton
 ```bash
 python -B /skills/weekly-skill/scripts/inspect_materials.py \
   --case-json /input/case.json --input-dir /input \
   --out-dir /app/work/inspect --render-pages --ocr-if-scanned --emit-skeleton
 ```
-Read `/app/work/inspect/inspection_report.json`, `*_indexed_text.txt` (up to 100 PDF pages), and `draft_diagram_spec.json` (`recommended_mode`, `starting_svg`, `tables[]`, `svgs[].diagnostics`, `source_ground_truth`).
+Inspect `/app/work/inspect/inspection_report.json`:
+- `papers[]` & `*_indexed_text.txt` (up to 100 PDF pages extracted)
+- `tables[]` (`column_stats`, `distinct_units`, `needs_dual_axis_or_facet`)
+- `svg_inventory[]` & `*_svg_inventory.json` (every `<g>` id/hash, `<text>`/`<tspan>` coords/fill, `<path>`/`<line>`/`<marker>`, `<style>` classes)
 
-### Step 2 — Author Verified Spec & Run 1-Command Pipeline
-Refine `/app/work/inspect/draft_diagram_spec.json` into `/app/work/diagram_spec.json`:
+---
 
-```json
-{
-  "mode": "create", "title": "...", "subtitle": "...", "palette": "bio_pathway",
-  "journal_preset": "nature_double_col", "panel_layout": "horizontal",
-  "schematic_not_experimental_data": false, "source_citation": "Paper Sec. 2.1, Fig. 3",
-  "panels": [
-    {
-      "id": "panel_a", "panel_label": "(a)", "title": "Signaling Mechanism", "kind": "schematic",
-      "layout": "top_to_bottom",
-      "zones": [
-        {"id": "z_mem", "label": "Plasma Membrane", "zone_style": "membrane_bilayer", "source_ref": "Sec. 2.1"},
-        {"id": "z_nuc", "label": "Nucleus", "zone_style": "nucleus", "source_ref": "Sec. 2.2"}
-      ],
-      "nodes": [
-        {"id": "n1", "label": "AMPKα", "subtitle": "2 mM, 24 h", "role": "enzyme",
-         "shape": "hexagon", "zone_id": "z_mem", "ptm_badge": "+P Thr172", "rank": 0, "source_ref": "Fig. 3a"}
-      ],
-      "edges": [
-        {"id": "e1", "source": "n1", "target": "n2", "relation_type": "inhibition",
-         "label": "blocks", "feedback": false, "source_ref": "Fig. 3a"}
-      ]
-    },
-    {
-      "id": "panel_b", "panel_label": "(b)", "title": "Measured Readout", "kind": "chart",
-      "chart_type": "grouped_bar", "data_source": "/input/data.csv",
-      "x_column": "Treatment", "y_columns": ["MetricA", "MetricB"],
-      "error_columns": {"MetricA": "SD_A"}, "x_label": "...", "y_label": "...", "y_unit": "%"
-    }
-  ]
-}
-```
-- **Enums**: `palette`: `nature_clean`|`bio_pathway`|`okabe_ito_colorblind`|`science_slate`|`monochrome_print`; `zone_style`: `default`|`extracellular`|`membrane_bilayer`|`cytoplasm`|`nucleus`|`mitochondrion`; `shape`: `rounded_rect`|`pill`|`hexagon`|`diamond`|`cylinder`|`parallelogram`|`ellipse`|`stacked_cards`|`callout_box`; `relation_type`: `activation`|`inhibition`|`indirect_activation`|`indirect_inhibition`|`bidirectional`|`binding`|`catalysis`|`transport`|`flow`|`feedback`|`association`; `chart_type`: `grouped_bar`|`bar`|`stacked_bar`|`horizontal_bar`|`multi_line`|`scatter`|`heatmap`.
-- **Edit mode**: `{"mode": "edit", "starting_svg": "/input/fig.svg", "edit_operations": [{"op_id": "op1", "action": "relabel_node|replace_text|update_style|apply_palette|change_relation_type|reverse_edge|add_node|add_edge|remove_element|move_element|reflow_labels|update_legend|sync_legend_with_data|add_annotation|update_title|normalize_export_compliance", "target_id": "...", "new_value": "...", "new_relation_type": "inhibition", "dx": 0, "dy": 0, "reason": "...", "source_ref": "..."}]}`.
+## 3. Step 2 — Choose Mode A, Mode B, or Mode C
 
+### Mode A — Declarative JSON Spec (Fast Structured Schematics & Data-Bound Charts)
+Refine `draft_diagram_spec.json` -> `/app/work/diagram_spec.json` (supports `panels[]`, `zones[]` with `zone_style`: `extracellular`|`membrane_bilayer`|`cytoplasm`|`nucleus`|`mitochondrion`, `nodes[]` with `ptm_badge`, `edges[]` with header-safe routing, and `kind: "chart"` with auto dual-axis/faceted mixed-unit protection), then run:
 ```bash
 python -B /skills/weekly-skill/scripts/run_pipeline.py \
   --spec /app/work/diagram_spec.json --work-dir /app/work --out-dir /app/output \
   --case-json /input/case.json --svg-name diagram.svg --dpi 300 --round 1
 ```
 
-### Step 3 — Verify Deliverables, Inspect PNG & Refine
-```bash
-python -B /skills/weekly-skill/scripts/self_check.py --out-dir /app/output --case-json /input/case.json
+### Mode B — Composable `svg_kit.py` + `--audit-existing` (**RECOMMENDED for Complex Bio Papers / `figure03` / Custom Layouts**)
+Import `svg_kit.py` directly in a short `/app/work/build_figure.py` for exact publication layout control with authentic organelles, custom waypoints, dual-axis CSV subplots, and automatic provenance:
+```python
+import sys; sys.path.insert(0, "/skills/weekly-skill/scripts")
+from svg_kit import DiagramCanvas
+c = DiagramCanvas(1160, 680, title="...", subtitle="...", palette="bio_pathway", source_citation="Paper Fig. 3")
+c.add_panel_frame("a", 28, 72, 610, 500, "(a)", "Signaling Mechanism")
+c.draw_bilayer_strip("mem", 48, 175, 570, 20, "Plasma Membrane", slots=[(140, 220)], source_ref="Sec. 2.1")
+c.draw_mitochondrion_capsule("mito", 48, 225, 570, 155, "Mitochondrion", label_align="right", source_ref="Sec. 2.2")
+c.draw_nucleus_envelope("nuc", 48, 405, 570, 145, "Nucleus", label_align="right", source_ref="Sec. 2.3")
+n1 = c.draw_node("pink1", 90, 275, 165, 62, "PINK1 / Parkin", "E3 ligase", role="process", ptm_badges=["+P Ser65", "Ub"], source_ref="Fig. 3")
+n2 = c.draw_node("usp30", 345, 275, 165, 62, "USP30", "Deubiquitinase", role="inhibitor", shape="pill", source_ref="Fig. 3")
+c.draw_edge("e1", n2["x"], n2["cy"], n1["x"]+n1["w"], n1["cy"], kind="inhibition", label="inhibits Ub", from_id="usp30", to_id="pink1", source_ref="Fig. 3")
+c.add_panel_frame("b", 660, 72, 472, 500, "(b)", "Source-Data Quantification")
+c.draw_data_subplot("b", 668, 108, 456, 452, "/input/data.csv", "Condition", ["Index (fold)", "Translocation (%)"], error_columns={"Index (fold)": "SD1"}, dual_axis="auto")
+c.draw_legend(28, 586); c.draw_footer(664); c.save("/app/output/diagram.svg", "/app/work/prov.json")
 ```
-Inspect `/app/output/qa_report.json` and `/app/output/<stem>.png`; close `[CONTRACT_GAP]` via `/app/work/extra_contract_fields.json`, fix any `hard_blocker`, and re-run `--round 2`. Roll back regressed edits via `--rollback-to v1_edit`.
+Then render, audit, and package with full QA + gold standard + zero-`null` `result.json`:
+```bash
+python -B /skills/weekly-skill/scripts/run_pipeline.py \
+  --audit-existing --svg /app/output/diagram.svg --provenance-json /app/work/prov.json \
+  --work-dir /app/work --out-dir /app/output --case-json /input/case.json --dpi 300 --round 1
+```
+
+### Mode C — Forensic External SVG Surgical Edit (**RECOMMENDED for Existing Organizer `.svg` Edits / `figure02`**)
+Use `svg_inventory` from Step 1 to target exact element IDs/texts/colors with `svg_surgical.py` (Python API `SurgicalSVGEditor` or CLI `--ops-json`), preserving 100% untouched XML:
+```bash
+python -B /skills/weekly-skill/scripts/svg_surgical.py \
+  --in-svg /input/source.svg --out-svg /app/output/diagram.svg \
+  --ops-json /app/work/ops.json --diff-out /app/work/svg_diff.json --change-records-out /app/work/changes.json
+python -B /skills/weekly-skill/scripts/run_pipeline.py \
+  --audit-existing --svg /app/output/diagram.svg --starting-svg /input/source.svg \
+  --svg-diff-json /app/work/svg_diff.json --change-records-json /app/work/changes.json \
+  --work-dir /app/work --out-dir /app/output --case-json /input/case.json --dpi 300 --round 1
+```
 
 ---
 
-## 3. Exception Quick Table & References
+## 4. Step 3 — Mandatory 2-Pass Self-Critique & Final Verification
 
-| Exception | Action (`references/exception_playbook.md`) |
-|---|---|
-| **Encrypted / Corrupt PDF** | Never fabricate; log status in `uncertainty`, emit honest `partial`/`failed`. |
-| **Scanned Low-Text PDF** | Run `--render-pages --ocr-if-scanned`; inspect PNGs/OCR and note OCR uncertainty. |
-| **Broken / Raster-Only SVG** | Flag `corrupt_svg_xml`/`raster_only_svg`; never claim raster bitmap was vector-edited. |
-| **Missing Fonts / Renderer** | Auto-maps via `fc-list`; if no renderer exists, deliver verified `.svg` + maps + QA (`status: "partial"`). |
+```bash
+python -B /skills/weekly-skill/scripts/self_check.py --out-dir /app/output --case-json /input/case.json
+```
+1. **Check `qa_report.json`**: Confirm `hard_blocker_count == 0` AND inspect `visual_craft_metrics` (`arrow_through_header_collisions == 0`, `arrow_through_label_collisions == 0`, `mixed_unit_single_axis_warning == false`, `text_overlap_pairs == 0`, `untouched_xml_preservation_pct == 100`).
+2. **Inspect rendered `/app/output/<stem>.png`** & cross-check every entity, arrow polarity, unit, and number against `/input`.
+3. **Pass 2 Polish**: Fix any visual craft defect or `[CONTRACT_GAP]` (via `/app/work/extra_contract_fields.json`) and re-run `--round 2` until `self_check.py` returns `PASS`.
 
-**Refs**: `references/diagram_spec.schema.json`, `references/provenance_map.schema.json`, `references/scientific_visual_grammar.md`, `references/journal_presets.json`, `references/figure_gold_standard_template.md`, `references/benchmark_and_evaluation_suite.md`, `references/exception_playbook.md`, `examples/`.
+**Exception Handling (`references/exception_playbook.md`)**: Encrypted/corrupt PDF or unavailable renderer -> never fabricate data/exports; emit honest `partial`/`failed` with exact `uncertainty`.  
+**References**: `references/diagram_spec.schema.json`, `references/provenance_map.schema.json`, `references/scientific_visual_grammar.md`, `references/journal_presets.json`, `references/figure_gold_standard_template.md`, `references/benchmark_and_evaluation_suite.md`, `examples/`.

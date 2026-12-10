@@ -494,6 +494,178 @@ def _elem_box_from_node_g(g: ET.Element) -> Optional[Tuple[float, float, float, 
     return None
 
 
+def _sample_svg_path_points(d: str) -> List[Tuple[float, float]]:
+    """Lightweight pure-Python sampler for M/L/Q/C SVG path commands (for visual craft diagnostics)."""
+    tokens = re.findall(r"[MLQCmlqc]|[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", d or "")
+    pts: List[Tuple[float, float]] = []
+    cmd = ""
+    i = 0
+    cx, cy = 0.0, 0.0
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+            continue
+        try:
+            if cmd == "M" and i + 1 < len(tokens):
+                cx, cy = float(tokens[i]), float(tokens[i + 1])
+                pts.append((cx, cy))
+                i += 2
+                cmd = "L"
+            elif cmd == "L" and i + 1 < len(tokens):
+                nx, ny = float(tokens[i]), float(tokens[i + 1])
+                for k in range(1, 9):
+                    t = k / 8.0
+                    pts.append((cx + (nx - cx) * t, cy + (ny - cy) * t))
+                cx, cy = nx, ny
+                i += 2
+            elif cmd == "Q" and i + 3 < len(tokens):
+                qx, qy, nx, ny = float(tokens[i]), float(tokens[i + 1]), float(tokens[i + 2]), float(tokens[i + 3])
+                for k in range(1, 11):
+                    t = k / 10.0
+                    mt = 1.0 - t
+                    pts.append((mt * mt * cx + 2 * mt * t * qx + t * t * nx, mt * mt * cy + 2 * mt * t * qy + t * t * ny))
+                cx, cy = nx, ny
+                i += 4
+            elif cmd == "C" and i + 5 < len(tokens):
+                c1x, c1y, c2x, c2y, nx, ny = (float(tokens[i + k]) for k in range(6))
+                for k in range(1, 13):
+                    t = k / 12.0
+                    mt = 1.0 - t
+                    pts.append((
+                        mt ** 3 * cx + 3 * mt ** 2 * t * c1x + 3 * mt * t ** 2 * c2x + t ** 3 * nx,
+                        mt ** 3 * cy + 3 * mt ** 2 * t * c1y + 3 * mt * t ** 2 * c2y + t ** 3 * ny,
+                    ))
+                cx, cy = nx, ny
+                i += 6
+            else:
+                i += 1
+        except (ValueError, IndexError):
+            break
+    return pts
+
+
+def _compute_visual_craft_metrics(
+    root: ET.Element,
+    parent_map: Dict[ET.Element, ET.Element],
+    build_meta: Optional[Dict[str, Any]],
+    svg_diff: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Compute non-blocking visual craft diagnostics for self-critique refinement."""
+    def _tr(el: ET.Element) -> Tuple[float, float]:
+        dx, dy = 0.0, 0.0
+        cur: Optional[ET.Element] = el
+        while cur is not None:
+            tstr = cur.attrib.get("transform", "")
+            for m in re.finditer(r"translate\(\s*([+-]?\d+(?:\.\d+)?)(?:[\s,]+([+-]?\d+(?:\.\d+)?))?\s*\)", tstr):
+                dx += float(m.group(1))
+                dy += float(m.group(2) or 0.0)
+            cur = parent_map.get(cur)
+        return dx, dy
+
+    # 1. Zone header rects & edge label rects
+    header_rects: List[Tuple[float, float, float, float]] = []
+    label_rects: List[Tuple[str, Tuple[float, float, float, float]]] = []
+    for el in root.iter():
+        tag = strip_ns(el.tag)
+        if tag == "rect" and el.attrib.get("data-zone-header") == "true":
+            try:
+                dx, dy = _tr(el)
+                x, y = float(el.attrib["x"]) + dx, float(el.attrib["y"]) + dy
+                w, h = float(el.attrib["width"]), float(el.attrib["height"])
+                header_rects.append((x, y, x + w, y + h))
+            except (KeyError, ValueError):
+                pass
+        elif tag == "g" and el.attrib.get("data-edge-label") == "true":
+            feid = el.attrib.get("data-for-edge-id", "")
+            r = next((ch for ch in list(el) if strip_ns(ch.tag) == "rect"), None)
+            if r is not None:
+                try:
+                    dx, dy = _tr(r)
+                    x, y = float(r.attrib["x"]) + dx, float(r.attrib["y"]) + dy
+                    w, h = float(r.attrib["width"]), float(r.attrib["height"])
+                    label_rects.append((feid, (x, y, x + w, y + h)))
+                except (KeyError, ValueError):
+                    pass
+
+    # 2. Sample edge paths & count collisions through headers or non-parent edge labels
+    arrow_hdr_hits = 0
+    arrow_lbl_hits = 0
+    for g in root.iter():
+        if strip_ns(g.tag) == "g" and g.attrib.get("data-edge-id"):
+            eid = g.attrib["data-edge-id"]
+            p = next((ch for ch in list(g) if ch.attrib.get("data-edge-path") == "true" or strip_ns(ch.tag) == "path"), None)
+            if p is None or not p.attrib.get("d"):
+                continue
+            pts = _sample_svg_path_points(p.attrib["d"])
+            interior = pts[1:-1] if len(pts) > 2 else pts
+            if any(hr[0] + 1.0 <= px <= hr[2] - 1.0 and hr[1] + 1.0 <= py <= hr[3] - 1.0 for hr in header_rects for px, py in interior):
+                arrow_hdr_hits += 1
+            if any(
+                feid != eid and lr[0] + 1.0 <= px <= lr[2] - 1.0 and lr[1] + 1.0 <= py <= lr[3] - 1.0
+                for feid, lr in label_rects for px, py in interior
+            ):
+                arrow_lbl_hits += 1
+
+    # 3. Pairwise text overlaps (skip rotated text)
+    t_boxes: List[Tuple[float, float, float, float]] = []
+    for te in root.iter():
+        if strip_ns(te.tag) != "text":
+            continue
+        if "rotate" in (te.attrib.get("transform", "")):
+            continue
+        txt = "".join(te.itertext()).strip()
+        if not txt:
+            continue
+        try:
+            dx, dy = _tr(te)
+            x = float(te.attrib.get("x", 0)) + dx
+            y = float(te.attrib.get("y", 0)) + dy
+            fs_m = re.match(r"[\d.]+", te.attrib.get("font-size", "12"))
+            fs = float(fs_m.group(0)) if fs_m else 12.0
+            tspans = [ch for ch in list(te) if strip_ns(ch.tag) == "tspan" and (ch.text or "").strip()]
+            w = max(estimate_text_width((ts.text or "").strip(), fs) for ts in tspans) if tspans else estimate_text_width(txt, fs)
+            anc = te.attrib.get("text-anchor", "start")
+            x0 = x - w / 2.0 if anc == "middle" else (x - w if anc == "end" else x)
+            t_boxes.append((x0, y - fs * 0.85, x0 + w, y + fs * 0.25))
+        except ValueError:
+            pass
+    text_overlaps = 0
+    for i in range(len(t_boxes)):
+        a0, b0, a1, b1 = t_boxes[i]
+        for j in range(i + 1, len(t_boxes)):
+            c0, d0, c1, d1 = t_boxes[j]
+            if min(a1, c1) - max(a0, c0) > 4.0 and min(b1, d1) - max(b0, d0) > 3.0:
+                text_overlaps += 1
+
+    # 4. Mixed-unit single-axis check on bound charts (same-unit % series share a 0-100% axis)
+    mixed_unit_single = False
+    for cb in (build_meta or {}).get("chart_bindings", []):
+        if cb.get("status") == "ok" and cb.get("axis_mode", "single_axis") == "single_axis":
+            dunits = cb.get("distinct_units", [])
+            all_pct = len(dunits) == 1 and str(dunits[0]).strip().lower() in ("%", "percent", "pct")
+            if len(dunits) > 1 or (float(cb.get("scale_ratio", 1.0)) > 5.0 and not all_pct):
+                mixed_unit_single = True
+
+    # 5. Untouched XML preservation percentage
+    pres_pct = 100.0
+    if svg_diff:
+        if "untouched_xml_preservation_pct" in svg_diff:
+            pres_pct = float(svg_diff["untouched_xml_preservation_pct"])
+        else:
+            unt = len(svg_diff.get("untouched_groups", []))
+            unexp = len(svg_diff.get("unexpected_mutations", []))
+            pres_pct = round(100.0 * unt / max(1, unt + unexp), 2) if (unt + unexp) > 0 else 100.0
+
+    return {
+        "arrow_through_header_collisions": arrow_hdr_hits,
+        "arrow_through_label_collisions": arrow_lbl_hits,
+        "mixed_unit_single_axis_warning": mixed_unit_single,
+        "text_overlap_pairs": text_overlaps,
+        "untouched_xml_preservation_pct": pres_pct,
+    }
+
+
 def audit_diagram(
     svg_path: Path,
     render_report: Dict[str, Any],
@@ -866,6 +1038,16 @@ def audit_diagram(
     metrics["edge_count"] = edge_count
     metrics["small_font_count"] = small_fonts
 
+    # 12. Non-blocking Visual Craft Diagnostics (for Pass-2 visual self-critique!)
+    vcraft = _compute_visual_craft_metrics(root, parent_map, build_meta, svg_diff)
+    metrics["visual_craft_metrics"] = vcraft
+    if vcraft["arrow_through_header_collisions"] > 0:
+        add_warn("arrow_through_header_advisory", f"{vcraft['arrow_through_header_collisions']} connector(s) cross a zone header badge; consider adjusting layout or waypoints.")
+    if vcraft["arrow_through_label_collisions"] > 0:
+        add_warn("arrow_through_label_advisory", f"{vcraft['arrow_through_label_collisions']} connector(s) pass through another edge's label pill.")
+    if vcraft["mixed_unit_single_axis_warning"]:
+        add_warn("mixed_unit_single_axis_advisory", "Chart plots mixed units or >5x scale ratio on a single axis; enable dual_axis='auto' or faceted subplots.")
+
     return {
         "schema_version": "1.0",
         "svg_path": str(svg_path),
@@ -873,6 +1055,7 @@ def audit_diagram(
         "warning_count": len(warnings),
         "hard_blockers": hard_blockers,
         "warnings": warnings,
+        "visual_craft_metrics": vcraft,
         "metrics": metrics,
         "passed": len(hard_blockers) == 0,
     }
@@ -998,6 +1181,7 @@ def assemble_result_json(
             "passed": qa_report.get("passed", False),
             "hard_blocker_count": len(hard_blockers),
             "warning_count": len(warnings),
+            "visual_craft_metrics": qa_report.get("visual_craft_metrics", {}),
             "hard_blockers": hard_blockers,
             "warnings": warnings,
         },

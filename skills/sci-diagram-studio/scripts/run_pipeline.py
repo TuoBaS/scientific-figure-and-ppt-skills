@@ -302,6 +302,8 @@ def _introspect_existing_svg(
         unt = sorted(gid for gid, h in pre_h.items() if gid in post_h and post_h[gid] == h)
         add = sorted(gid for gid in post_h if gid not in pre_h)
         rem = sorted(gid for gid in pre_h if gid not in post_h)
+        non_mod_base = max(1, len(pre_h) - len(mod))
+        pres_pct = round(100.0 * len(unt) / non_mod_base, 2) if pre_h else 100.0
         diff_report = {
             "schema_version": "1.0",
             "starting_svg": str(starting_svg),
@@ -315,6 +317,7 @@ def _introspect_existing_svg(
             "removed_groups": rem,
             "untouched_groups": unt,
             "untouched_group_count": len(unt),
+            "untouched_xml_preservation_pct": min(100.0, pres_pct),
             "unexpected_mutations": [],
             "untouched_groups_preserved": True,
             "collateral_damage": False,
@@ -384,6 +387,7 @@ def run_audit_existing_pipeline(
     starting_svg_path: Optional[Path] = None,
     provenance_json_path: Optional[Path] = None,
     change_records_json_path: Optional[Path] = None,
+    svg_diff_json_path: Optional[Path] = None,
     svg_name: Optional[str] = None,
     title: str = "",
     dpi: int = 300,
@@ -419,6 +423,12 @@ def run_audit_existing_pipeline(
         case_id=case_id,
         title=title or str(case_data.get("title") or ""),
     )
+    if svg_diff_json_path and svg_diff_json_path.exists():
+        ext_diff = read_json(svg_diff_json_path)
+        if isinstance(ext_diff, dict):
+            build_meta["svg_diff"] = ext_diff
+            if ext_diff.get("change_records") and not cr_ov:
+                build_meta["change_records"] = ext_diff["change_records"]
 
     artifact_paths = write_provenance_and_gold_standard(build_meta, spec_stub, out_dir)
     build_meta["artifact_paths"] = artifact_paths
@@ -488,6 +498,7 @@ def main() -> int:
     parser.add_argument("--starting-svg", type=str, default=None, help="Path B optional: original starting SVG for SHA-256 svg_diff")
     parser.add_argument("--provenance-json", type=str, default=None, help="Path B optional: custom provenance JSON (entities/edges/chart_bindings)")
     parser.add_argument("--change-records-json", type=str, default=None, help="Path B optional: custom change_records JSON list")
+    parser.add_argument("--svg-diff-json", type=str, default=None, help="Mode C optional: precomputed svg_diff.json from svg_surgical.py")
     parser.add_argument("--title", type=str, default="", help="Path B optional: figure title for gold standard")
     parser.add_argument("--work-dir", type=str, required=True, help="Scratch directory (e.g. /app/work)")
     parser.add_argument("--out-dir", type=str, required=True, help="Output directory (e.g. /app/output)")
@@ -522,6 +533,7 @@ def main() -> int:
             starting_svg_path=Path(args.starting_svg) if args.starting_svg else None,
             provenance_json_path=Path(args.provenance_json) if args.provenance_json else None,
             change_records_json_path=Path(args.change_records_json) if args.change_records_json else None,
+            svg_diff_json_path=Path(args.svg_diff_json) if args.svg_diff_json else None,
             svg_name=args.svg_name if args.svg_name != "diagram.svg" else Path(args.svg).name,
             title=args.title,
             dpi=args.dpi,
