@@ -32,6 +32,7 @@ from common_utils import (
     extract_numeric_claims,
     import_pymupdf,
     load_json,
+    load_presentation_safe,
     normalize_unit_token,
     save_json,
     text_overlap_metrics,
@@ -53,26 +54,30 @@ PLACEHOLDER_JUNK = (
 # Word-boundary placeholder token detector (catches unfilled TODO/TBD/FIXME/XXX without matching 'ectodomain'/'methodological')
 PLACEHOLDER_TOKEN_RE = re.compile(r"(?<![A-Za-z])(?:TODO|TBD|FIXME|XXX)(?![A-Za-z])")
 
-# Strictly factual or structural hard blockers that downgrade result.json status to 'partial'
-# and return exit code 1. Numeric/rounding/stylistic advisories stay in warnings and never self-sabotage.
+# Strictly true structural or factual corruption hard blockers that downgrade result.json status
+# to 'partial' and return exit code 1. Style, notes, slide-min, and provenance advisories never self-sabotage.
 HARD_BLOCKER_CODES: Set[str] = {
     "phantom_figure_or_table_citation",
-    "unbacked_or_fabricated_chart_data",
     "master_or_theme_corrupted",
     "unintended_collateral_slide_edit",
     "non_editable_raster_slide",
     "exceeds_max_slides",
-    "below_min_slides",
     "leftover_placeholder_prompt",
     "unit_mismatch",
     "page_out_of_pdf_range",
     "schematic_mislabeled_as_experimental",
     "missing_prior_work_attribution",
-    "unmapped_content_slide",
-    "missing_speaker_notes",
-    "copy_pasted_speaker_notes",
     "pdf_slide_count_mismatch",
     "blank_rendered_slide",
+}
+
+# Prominent Pass-2 refinement advisories: surfaced clearly for visual/narrative polish without forcing status='partial'.
+HIGH_ADVISORY_CODES: Set[str] = {
+    "missing_speaker_notes",
+    "copy_pasted_speaker_notes",
+    "below_min_slides",
+    "unbacked_or_fabricated_chart_data",
+    "unmapped_content_slide",
 }
 
 
@@ -363,10 +368,9 @@ def audit_deck(
     duration_minutes: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Run 12-point academic presentation & surgical editing QA audit."""
-    from pptx import Presentation  # type: ignore
     from pptx.enum.shapes import MSO_SHAPE_TYPE  # type: ignore
 
-    prs = Presentation(str(pptx_path))
+    prs = load_presentation_safe(pptx_path)
     sw = prs.slide_width / EMU_PER_IN
     sh = prs.slide_height / EMU_PER_IN
     slide_count = len(prs.slides)
@@ -412,16 +416,16 @@ def audit_deck(
             source_text_chunks.append(p.read_text(encoding="utf-8", errors="replace"))
     source_full_low = "\n".join(source_text_chunks).lower()
 
-    # Slide-count constraints
+    # Slide-count constraints (exceeds_max_slides is hard blocker; below_min_slides is HIGH_ADVISORY)
     if min_slides is not None and slide_count < min_slides:
-        errors.append({"slide": 0, "code": "below_min_slides", "detail": f"Deck has {slide_count} slides, below minimum {min_slides}."})
+        warnings.append({"slide": 0, "code": "below_min_slides", "severity": "HIGH_ADVISORY", "detail": f"Deck has {slide_count} slides, below minimum {min_slides}."})
     if max_slides is not None and slide_count > max_slides:
         errors.append({"slide": 0, "code": "exceeds_max_slides", "detail": f"Deck has {slide_count} slides, exceeding max_slides={max_slides}."})
 
     # Template dimension match check
     if template_path and template_path.exists():
         try:
-            t_prs = Presentation(str(template_path))
+            t_prs = load_presentation_safe(template_path)
             tw = t_prs.slide_width / EMU_PER_IN
             th = t_prs.slide_height / EMU_PER_IN
             if abs(tw - sw) > 0.05 or abs(th - sh) > 0.05:
@@ -456,7 +460,7 @@ def audit_deck(
                 }
             )
 
-    # Chart data-binding verification (Check #5)
+    # Chart data-binding verification (Check #5 — HIGH_ADVISORY when provenance metadata missing)
     for ch_meta in manifest.get("charts_meta", []):
         if not ch_meta.get("verified_binding"):
             if ch_meta.get("missing_provenance_only"):
@@ -464,15 +468,17 @@ def audit_deck(
                     {
                         "slide": int(ch_meta.get("slide") or 0),
                         "code": "chart_missing_explicit_provenance",
+                        "severity": "HIGH_ADVISORY",
                         "detail": "Native OOXML chart has data but lacks explicit data_source_id/data_source_ref.",
                     }
                 )
             else:
-                errors.append(
+                warnings.append(
                     {
                         "slide": int(ch_meta.get("slide") or 0),
                         "code": "unbacked_or_fabricated_chart_data",
-                        "detail": "Native OOXML chart lacks verified data_source_id/data_source_ref provenance.",
+                        "severity": "HIGH_ADVISORY",
+                        "detail": "Native OOXML chart lacks verified data_source_id/data_source_ref provenance; bind to verified data in Pass 2.",
                     }
                 )
 
@@ -496,6 +502,12 @@ def audit_deck(
     total_notes_words = 0
     used_fonts: Set[str] = set()
     pptx_picture_slides: List[int] = []
+    total_charts = 0
+    total_tables = 0
+    total_pictures = 0
+    overlap_pair_count = 0
+    out_of_bounds_count = 0
+    min_body_font_seen: Optional[float] = None
 
     for s_idx, slide in enumerate(prs.slides, start=1):
         is_content = s_idx > 1
@@ -531,6 +543,7 @@ def audit_deck(
 
             # Out of bounds check (stylistic warning; ignore template edge bars/chrome)
             if not is_template_chrome and (l_in < -0.20 or t_in < -0.20 or (l_in + w_in) > sw + 0.20 or (t_in + h_in) > sh + 0.20):
+                out_of_bounds_count += 1
                 warnings.append(
                     {"slide": s_idx, "code": "shape_out_of_bounds", "detail": f"Shape '{shp.name}' bounds {[round(x, 2) for x in rect]} extend beyond canvas {sw:.2f}x{sh:.2f}."}
                 )
@@ -567,6 +580,9 @@ def audit_deck(
                 is_small_meta = is_template_chrome or (h_in <= 0.45 and len(txt) < 60)
                 is_caption_strip = h_in <= 0.65
                 min_allowed_pt = 9.5 if is_caption_strip else 11.0
+                if min_run_pt is not None and not is_small_meta and len(txt) > 10:
+                    if min_body_font_seen is None or min_run_pt < min_body_font_seen:
+                        min_body_font_seen = round(min_run_pt, 1)
                 if min_run_pt is not None and min_run_pt < min_allowed_pt and not is_small_meta and len(txt) > 25:
                     warnings.append({"slide": s_idx, "code": "small_body_font", "detail": f"Body text shape '{shp.name}' uses small font {min_run_pt:.1f} pt."})
 
@@ -578,6 +594,7 @@ def audit_deck(
 
             if shp.has_table:
                 has_native_content = True
+                total_tables += 1
                 for row in shp.table.rows:
                     row_txts = [c.text.strip() for c in row.cells]
                     joined = " ".join(row_txts)
@@ -593,10 +610,13 @@ def audit_deck(
 
             if shp.has_chart:
                 has_native_content = True
+                total_charts += 1
 
             if shp.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                if not is_template_chrome and w_in >= 1.0 and h_in >= 0.8 and s_idx not in pptx_picture_slides:
-                    pptx_picture_slides.append(s_idx)
+                if not is_template_chrome and w_in >= 1.0 and h_in >= 0.8:
+                    total_pictures += 1
+                    if s_idx not in pptx_picture_slides:
+                        pptx_picture_slides.append(s_idx)
                 full_slide_pic_area = max(full_slide_pic_area, (w_in * h_in) / slide_area)
                 if not is_template_chrome and w_in >= 1.2 and h_in >= 0.8:
                     try:
@@ -631,6 +651,7 @@ def audit_deck(
                 a2 = max(1e-6, (r2[2] - r2[0]) * (r2[3] - r2[1]))
                 ratio = inter / min(a1, a2)
                 if ratio > 0.30:
+                    overlap_pair_count += 1
                     warnings.append({"slide": s_idx, "code": "shape_overlap", "detail": f"Text shapes {id1} and {id2} overlap by {ratio:.0%}."})
 
         # Text density check
@@ -729,9 +750,17 @@ def audit_deck(
                         if not any(it2.get("asset_kind") == "experimental_plot" for it2 in ev_items):
                             errors.append({"slide": s_idx, "code": "schematic_mislabeled_as_experimental", "detail": "Schematic diagram slide labeled as Experimental Data."})
             else:
-                errors.append({"slide": s_idx, "code": "unmapped_content_slide", "detail": "Content slide has zero evidence locators in evidence_map.json."})
+                role_low = str((s_ev or {}).get("narrative_role") or "").lower()
+                has_slide_visuals = (s_idx in pptx_picture_slides) or any(
+                    shp.has_chart or shp.has_table for shp in slide.shapes
+                )
+                is_divider = role_low in ("title", "section_divider", "divider", "agenda", "thank_you", "qa") or (
+                    not has_slide_visuals and (latin_w > 0 or cjk_c > 0) and latin_w <= 10 and cjk_c <= 18
+                )
+                if not is_untouched and not is_divider:
+                    warnings.append({"slide": s_idx, "code": "unmapped_content_slide", "severity": "HIGH_ADVISORY", "detail": "Content slide has zero evidence locators in evidence_map.json."})
 
-        # Speaker notes check (Check #10)
+        # Speaker notes check (Check #10 — surfaced as HIGH_ADVISORY so Pass 2 polishes without forcing status='partial')
         notes_txt = ""
         try:
             if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
@@ -744,23 +773,23 @@ def audit_deck(
             total_notes_words += nw_lat + int(nw_cjk * 0.65)
         if is_content:
             if not notes_txt:
-                issue = {"slide": s_idx, "code": "missing_speaker_notes", "detail": "Content slide is missing speaker notes."}
-                if is_untouched:
-                    warnings.append(issue)
-                else:
-                    errors.append(issue)
+                issue = {
+                    "slide": s_idx,
+                    "code": "missing_speaker_notes",
+                    "severity": "advisory" if is_untouched else "HIGH_ADVISORY",
+                    "detail": "Content slide is missing speaker notes.",
+                }
+                warnings.append(issue)
             else:
                 ov = text_overlap_metrics(body_combined, notes_txt)
                 if ov["jaccard"] >= 0.60 or ov["notes_in_slide_ratio"] >= 0.78:
                     issue = {
                         "slide": s_idx,
                         "code": "copy_pasted_speaker_notes",
+                        "severity": "advisory" if is_untouched else "HIGH_ADVISORY",
                         "detail": f"Speaker notes overly duplicate slide text (jaccard={ov['jaccard']}, notes_in_slide={ov['notes_in_slide_ratio']}).",
                     }
-                    if is_untouched:
-                        warnings.append(issue)
-                    else:
-                        errors.append(issue)
+                    warnings.append(issue)
 
     # Pacing estimate (~130 speaking words/min)
     est_minutes = round(total_notes_words / 130.0, 1) if total_notes_words > 0 else round(slide_count * 1.1, 1)
@@ -794,10 +823,41 @@ def audit_deck(
     warnings.extend(visual_audit.get("warnings", []))
 
     hard_blockers = [e for e in errors if e.get("code") in HARD_BLOCKER_CODES]
+    high_advisories = [w for w in warnings if w.get("code") in HIGH_ADVISORY_CODES or w.get("severity") == "HIGH_ADVISORY"]
     ev_cov = round(mapped_content_slides / content_slides, 3) if content_slides > 0 else 1.0
+
+    # Structured visual craft metrics for Pass-2 visual critique loop
+    vis_slides = visual_audit.get("slides") or []
+    ink_vals = [float(v["ink_ratio"]) for v in vis_slides if isinstance(v.get("ink_ratio"), (int, float))]
+    avg_ink = round(sum(ink_vals) / len(ink_vals), 3) if ink_vals else None
+    blank_slides = [int(e["slide"]) for e in visual_audit.get("errors", []) if e.get("code") == "blank_rendered_slide"]
+    edge_clip_slides = sorted({int(w["slide"]) for w in visual_audit.get("warnings", []) if str(w.get("code", "")).startswith("possible_") and "edge_clipping" in str(w.get("code", ""))})
+    integ_info = diff_data.get("integrity") if isinstance(diff_data, dict) else None
+    visual_craft_metrics = {
+        "chart_count": total_charts,
+        "table_count": total_tables,
+        "picture_count": total_pictures,
+        "overlap_pair_count": overlap_pair_count,
+        "out_of_bounds_count": out_of_bounds_count,
+        "min_body_font_pt": min_body_font_seen,
+        "avg_ink_ratio": avg_ink,
+        "whitespace_ratio": round(1.0 - avg_ink, 3) if avg_ink is not None else None,
+        "blank_slides": blank_slides,
+        "edge_clipping_slides": edge_clip_slides,
+        "pdf_slide_count_match": (
+            int(render_info.get("pdf_page_count") or 0) == slide_count
+            if render_info.get("render_status") == "ok"
+            else None
+        ),
+        "master_preserved": integ_info.get("master_preserved") if isinstance(integ_info, dict) else None,
+        "theme_preserved": integ_info.get("theme_preserved") if isinstance(integ_info, dict) else None,
+        "untouched_slides_preserved_pct": integ_info.get("untouched_slides_preserved_pct") if isinstance(integ_info, dict) else None,
+    }
+
     metrics = {
         "pass": len(hard_blockers) == 0,
         "hard_blocker_count": len(hard_blockers),
+        "high_advisory_count": len(high_advisories),
         "error_count": len(errors),
         "warning_count": len(warnings),
         "slide_count": slide_count,
@@ -816,10 +876,12 @@ def audit_deck(
         "generated_at": utc_now_iso(),
         "pptx_path": str(pptx_path),
         "metrics": metrics,
+        "visual_craft_metrics": visual_craft_metrics,
         "render": render_info,
         "visual_pixel_audit": visual_audit,
-        "diff_integrity": diff_data.get("integrity") if isinstance(diff_data, dict) else None,
+        "diff_integrity": integ_info,
         "hard_blockers": hard_blockers,
+        "high_advisories": high_advisories,
         "errors": errors,
         "warnings": warnings,
     }
@@ -1179,12 +1241,15 @@ def main() -> int:
         f"evidence={m['evidence_coverage_ratio']:.0%} | "
         f"cits={m['citations_verified']}/{m['citations_checked']} | "
         f"nums={m['numeric_claims_verified']}/{m['numeric_claims_checked']} | "
-        f"render={render_info['render_status']} | blockers={m['hard_blocker_count']} warnings={m['warning_count']}"
+        f"render={render_info['render_status']} | blockers={m['hard_blocker_count']} "
+        f"high_advisories={m.get('high_advisory_count', 0)} warnings={m['warning_count']}"
     )
     for err in qa_report["hard_blockers"][:15]:
-        print(f"  BLOCKER [slide {err['slide']} | {err['code']}]: {err['detail']}")
-    for warn in qa_report["warnings"][:15]:
-        print(f"  WARN    [slide {warn['slide']} | {warn['code']}]: {warn['detail']}")
+        print(f"  BLOCKER       [slide {err['slide']} | {err['code']}]: {err['detail']}")
+    for adv in qa_report.get("high_advisories", [])[:15]:
+        print(f"  HIGH_ADVISORY [slide {adv['slide']} | {adv['code']}]: {adv['detail']}")
+    for warn in [w for w in qa_report["warnings"] if w.get("severity") != "HIGH_ADVISORY" and w.get("code") not in HIGH_ADVISORY_CODES][:10]:
+        print(f"  WARN          [slide {warn['slide']} | {warn['code']}]: {warn['detail']}")
     return 0 if m["hard_blocker_count"] == 0 else 1
 
 

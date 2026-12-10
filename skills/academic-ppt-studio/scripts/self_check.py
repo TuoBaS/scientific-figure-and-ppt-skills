@@ -20,7 +20,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common_utils import load_json
+from common_utils import load_json, load_presentation_safe
 
 
 def _extract_contract_keys(case_data: Dict[str, Any]) -> List[str]:
@@ -83,9 +83,7 @@ def main() -> int:
         issues.append(f"Editable .pptx missing: {pptx_str}")
     else:
         try:
-            from pptx import Presentation  # type: ignore
-
-            n_slides = len(Presentation(str(pptx_str)).slides)
+            n_slides = len(load_presentation_safe(pptx_str).slides)
             if n_slides < 1:
                 issues.append("Editable .pptx contains 0 slides")
         except Exception as exc:

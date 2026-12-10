@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import math
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -33,6 +34,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from common_utils import (
+    OKABE_ITO_PALETTE,
     choose_fitted_font_size,
     contains_cjk,
     contrast_ratio,
@@ -41,6 +43,7 @@ from common_utils import (
     extract_numeric_claims,
     hex_to_rgb,
     load_json,
+    load_presentation_safe,
     relative_luminance,
     resolve_font_family,
     rgb_to_hex,
@@ -218,13 +221,7 @@ _LEGACY_OFFICE_ACCENT1 = {"#4F81BD", "#5B9BD5", "#4472C4"}
 _LEGACY_OFFICE_ACCENT2 = {"#C0504D", "#ED7D31"}
 _MUDDY_OFFICE_CARD_BG = {"#EEECE1", "#E7E6E6", "#ECEAE0", "#F3F1E8"}
 
-NATURE_CHART_PALETTE: List[str] = [
-    "#1B365D",  # Deep Nature Navy
-    "#0F766E",  # Academic Teal
-    "#D97706",  # Warm Okabe-Ito Amber
-    "#2563EB",  # Crisp Royal Blue
-    "#7C3AED",  # Scholarly Violet
-]
+NATURE_CHART_PALETTE: List[str] = list(OKABE_ITO_PALETTE)
 
 
 def _extract_palette(source_pptx: Optional[Path], plan_theme: Optional[Dict[str, Any]]) -> Dict[str, str]:
@@ -440,7 +437,7 @@ def _set_run_font(
     color_hex: Optional[str] = None,
     ea_font: Optional[str] = None,
 ) -> None:
-    """Set explicit <a:latin> AND <a:ea> dual-slot OOXML typography for crisp mixed Latin+CJK rendering."""
+    """Set explicit <a:latin> typography and attach <a:ea> ONLY when run text contains CJK (keeps English +/- razor-sharp)."""
     from pptx.oxml.xmlchemy import OxmlElement  # type: ignore
     from pptx.util import Pt  # type: ignore
 
@@ -451,17 +448,19 @@ def _set_run_font(
     if color_hex:
         run.font.color.rgb = _rgb(color_hex)
 
-    ea_target = ea_font or _ACTIVE_EA_FONT or font_name
-    try:
-        rPr = run._r.get_or_add_rPr()
-        ea_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}ea"
-        ea_el = rPr.find(ea_tag)
-        if ea_el is None:
-            ea_el = OxmlElement("a:ea")
-            rPr.append(ea_el)
-        ea_el.set("typeface", ea_target)
-    except Exception:
-        pass
+    run_text = run.text or ""
+    if contains_cjk(run_text):
+        ea_target = ea_font or _ACTIVE_EA_FONT or font_name
+        try:
+            rPr = run._r.get_or_add_rPr()
+            ea_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}ea"
+            ea_el = rPr.find(ea_tag)
+            if ea_el is None:
+                ea_el = OxmlElement("a:ea")
+                rPr.append(ea_el)
+            ea_el.set("typeface", ea_target)
+        except Exception:
+            pass
 
 
 def _inspect_slide_template_header(slide: Any, slide_w_in: float, slide_h_in: float) -> Dict[str, Any]:
@@ -529,7 +528,7 @@ def _add_kpi_strip(
     ids: List[int] = []
     gap = 0.22
     card_w = (width_in - gap * (len(items) - 1)) / len(items)
-    kpi_accents = [palette["primary"], palette["accent"], "#D97706", "#2563EB"]
+    kpi_accents = [palette["primary"], OKABE_ITO_PALETTE[1], OKABE_ITO_PALETTE[2], OKABE_ITO_PALETTE[3]]
     for idx, kpi in enumerate(items):
         cx = left_in + idx * (card_w + gap)
         acc = kpi_accents[idx % len(kpi_accents)]
@@ -619,7 +618,7 @@ def _populate_bullets_frame(
         p.line_spacing = 1.20
         if include_prefix:
             r_dot = p.add_run()
-            r_dot.text = "▸ "
+            r_dot.text = "• "
             _set_run_font(r_dot, font_name, chosen_pt, bold=True, color_hex=palette["primary"])
         if lead:
             r_lead = p.add_run()
@@ -941,7 +940,7 @@ def _add_native_chart_panel(
 ) -> Tuple[List[int], Dict[str, Any]]:
     """Build a genuine native editable OOXML chart bound to verified tabular data."""
     from pptx.chart.data import CategoryChartData  # type: ignore
-    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION  # type: ignore
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION  # type: ignore
     from pptx.util import Pt  # type: ignore
 
     ids: List[int] = []
@@ -1115,9 +1114,14 @@ def _add_native_chart_panel(
         all_vals = [float(v) for sr in series_list for v in sr["values"]]
         if all_vals and min(all_vals) >= 0 and bool(chart_spec.get("show_data_labels", True)):
             vmax = max(all_vals)
-            if 85.0 <= vmax <= 100.0:
-                val_axis.maximum_scale = 110.0
-                val_axis.minimum_scale = 0.0
+            val_axis.minimum_scale = 0.0
+            if 80.0 <= vmax <= 100.0:
+                val_axis.maximum_scale = 112.0
+            elif vmax > 0:
+                raw_top = vmax * 1.18
+                mag = 10 ** math.floor(math.log10(raw_top))
+                step = mag / 2.0 if (raw_top / mag) <= 2.5 else mag
+                val_axis.maximum_scale = round(math.ceil(raw_top / step) * step, 6)
         if chart_spec.get("y_axis_label"):
             val_axis.has_title = True
             val_axis.axis_title.text_frame.text = str(chart_spec["y_axis_label"])
@@ -1141,10 +1145,22 @@ def _add_native_chart_panel(
         plot = chart.plots[0]
         plot.has_data_labels = bool(chart_spec.get("show_data_labels", True))
         if plot.has_data_labels:
-            plot.data_labels.font.name = body_font
-            plot.data_labels.font.size = Pt(9.5)
-            plot.data_labels.font.bold = True
-            plot.data_labels.font.color.rgb = _rgb("#0F172A")
+            dl = plot.data_labels
+            dl.show_value = True
+            dl.show_category_name = False
+            dl.show_series_name = False
+            try:
+                dl.position = (
+                    XL_LABEL_POSITION.ABOVE
+                    if xl_type in (XL_CHART_TYPE.LINE_MARKERS, XL_CHART_TYPE.LINE)
+                    else XL_LABEL_POSITION.OUTSIDE_END
+                )
+            except Exception:
+                pass
+            dl.font.name = body_font
+            dl.font.size = Pt(9.5)
+            dl.font.bold = True
+            dl.font.color.rgb = _rgb("#0F172A")
     except Exception:
         pass
 
@@ -2601,14 +2617,14 @@ def main() -> int:
         if not starting_deck_path or not starting_deck_path.exists():
             print("[deck_engine] ERROR: edit mode requires an existing --starting-deck .pptx", file=sys.stderr)
             return 2
-        prs = Presentation(str(starting_deck_path))
+        prs = load_presentation_safe(starting_deck_path)
         ops = plan.get("edit_operations") or []
         change_records, intended_slide_ids, charts_meta = _apply_edit_operations(
             prs, ops, assets_by_id, datasets_by_id, palette, title_font, body_font, is_zh, args.round, warnings_out
         )
     else:
         if template_path and template_path.exists():
-            prs = Presentation(str(template_path))
+            prs = load_presentation_safe(template_path)
             # Clear template sample slides while preserving master, layouts, and theme 100% intact
             for i in range(len(prs.slides) - 1, -1, -1):
                 _delete_slide(prs, i)

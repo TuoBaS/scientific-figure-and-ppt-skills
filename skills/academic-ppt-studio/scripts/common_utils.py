@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import re
 import shutil
@@ -139,6 +140,68 @@ DEFAULT_CJK_FALLBACKS: List[str] = [
     "Noto Serif CJK SC",
     "SimSun",
 ]
+
+# Publication-grade Okabe-Ito / Nature colorblind-safe chart palette (deep-navy anchored)
+OKABE_ITO_PALETTE: List[str] = [
+    "#1B365D",  # Deep academic navy (baseline / primary)
+    "#009E73",  # Okabe-Ito bluish-green (proposed / highlight)
+    "#E69F00",  # Okabe-Ito amber-orange
+    "#0072B2",  # Okabe-Ito strong blue
+    "#D55E00",  # Okabe-Ito vermillion
+    "#CC79A7",  # Okabe-Ito reddish purple
+    "#56B4E9",  # Okabe-Ito sky blue
+]
+
+
+_POTX_CONTENT_TYPE_PATTERNS: Tuple[Tuple[bytes, bytes], ...] = (
+    (
+        b"application/vnd.openxmlformats-officedocument.presentationml.template.main+xml",
+        b"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+    ),
+    (
+        b"application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml",
+        b"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+    ),
+    (
+        b"application/vnd.ms-powerpoint.template.macroEnabled.main+xml",
+        b"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+    ),
+    (
+        b"application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml",
+        b"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+    ),
+)
+
+
+def normalize_potx_to_bytesio(path: str | Path) -> io.BytesIO:
+    """Convert a .potx/.ppsx/.pptm OOXML package into an in-memory .pptx buffer preserving all masters/themes/layouts."""
+    p = Path(path)
+    out_buf = io.BytesIO()
+    with zipfile.ZipFile(p, "r") as zin, zipfile.ZipFile(out_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "[Content_Types].xml":
+                for old_ct, new_ct in _POTX_CONTENT_TYPE_PATTERNS:
+                    data = data.replace(old_ct, new_ct)
+            zout.writestr(item, data)
+    out_buf.seek(0)
+    return out_buf
+
+
+def load_presentation_safe(path: str | Path) -> Any:
+    """Safely open .pptx, .potx, .ppsx, or .pptm with python-pptx (fixes python-pptx .potx ValueError)."""
+    from pptx import Presentation  # type: ignore
+
+    p = Path(path)
+    if p.suffix.lower() in (".potx", ".ppsx", ".pptm", ".potm"):
+        return Presentation(normalize_potx_to_bytesio(p))
+    try:
+        return Presentation(str(p))
+    except ValueError as exc:
+        msg = str(exc).lower()
+        if "content type" in msg or "template.main" in msg or "slideshow.main" in msg or "not a powerpoint" in msg:
+            return Presentation(normalize_potx_to_bytesio(p))
+        raise
 
 
 def utc_now_iso() -> str:
@@ -338,6 +401,7 @@ def detect_python_packages() -> Dict[str, bool]:
         "pypdf": ("pypdf",),
         "python_pptx": ("pptx",),
         "pillow": ("PIL",),
+        "openpyxl": ("openpyxl",),
         "lxml": ("lxml",),
         "jsonschema": ("jsonschema",),
     }

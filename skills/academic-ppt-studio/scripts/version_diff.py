@@ -27,6 +27,7 @@ from common_utils import (
     extract_numeric_claims,
     fingerprint_pptx_parts,
     load_json,
+    load_presentation_safe,
     save_json,
     save_text,
     sha256_bytes,
@@ -39,10 +40,9 @@ EMU_PER_IN = 914400.0
 
 def _extract_slide_snapshot(pptx_path: Path) -> Dict[str, Any]:
     """Extract normalized per-slide semantic snapshot keyed by persistent OOXML slide_id."""
-    from pptx import Presentation  # type: ignore
     from pptx.enum.shapes import MSO_SHAPE_TYPE  # type: ignore
 
-    prs = Presentation(str(pptx_path))
+    prs = load_presentation_safe(pptx_path)
     slides: List[Dict[str, Any]] = []
     for idx, slide in enumerate(prs.slides, start=1):
         title = ""
@@ -158,20 +158,26 @@ def compute_deck_diff(
     b_sem = bfp.get("semantics") or {}
     a_sem = afp.get("semantics") or {}
 
-    master_c14n_exact = bfp["masters"] == afp["masters"]
-    theme_c14n_exact = bfp["themes"] == afp["themes"]
-    layouts_c14n_exact = bfp["layouts"] == afp["layouts"]
+    master_c14n_exact = bool(bfp["masters"]) and (bfp["masters"] == afp["masters"])
+    # Check every original baseline theme part is preserved intact (python-pptx legitimately creates an auxiliary
+    # ppt/theme/theme2.xml for notesMaster1.xml when speaker notes are added to a deck that originally had none).
+    theme_c14n_exact = bool(bfp["themes"]) and all(afp["themes"].get(k) == v for k, v in bfp["themes"].items())
+    layouts_c14n_exact = bool(bfp["layouts"]) and (bfp["layouts"] == afp["layouts"])
 
     master_sem_ok = (
         bool(b_sem)
         and b_sem.get("master_count") == a_sem.get("master_count")
         and b_sem.get("layout_names") == a_sem.get("layout_names")
     )
+    b_t_colors = b_sem.get("theme_color_schemes") or {}
+    a_t_colors = a_sem.get("theme_color_schemes") or {}
+    b_t_fonts = b_sem.get("theme_font_schemes") or {}
+    a_t_fonts = a_sem.get("theme_font_schemes") or {}
     theme_sem_ok = (
-        bool(b_sem)
-        and b_sem.get("theme_count") == a_sem.get("theme_count")
-        and b_sem.get("theme_color_schemes") == a_sem.get("theme_color_schemes")
-        and b_sem.get("theme_font_schemes") == a_sem.get("theme_font_schemes")
+        bool(b_t_colors)
+        and int(a_sem.get("theme_count") or 0) >= int(b_sem.get("theme_count") or 0)
+        and all(a_t_colors.get(k) == v for k, v in b_t_colors.items())
+        and all(a_t_fonts.get(k) == v for k, v in b_t_fonts.items())
     )
     layouts_sem_ok = bool(b_sem) and b_sem.get("layout_names") == a_sem.get("layout_names")
 
@@ -321,6 +327,19 @@ def compute_deck_diff(
 
     collateral_damage = (not master_preserved) or (not theme_preserved) or bool(unintended_mods)
 
+    # Quantify untouched baseline slide preservation percentage (100.0% when 0 unintended modifications)
+    if intended_slide_ids is not None:
+        expected_untouched = [s for s in b_snap["slides"] if s["slide_id"] not in intended_slide_ids and s["slide_id"] in a_by_id]
+        preserved_untouched = sum(
+            1 for s in expected_untouched if a_by_id[s["slide_id"]]["semantic_hash"] == s["semantic_hash"]
+        )
+        untouched_expected = len(expected_untouched)
+        untouched_pct = round(100.0 * preserved_untouched / untouched_expected, 2) if untouched_expected > 0 else 100.0
+    else:
+        preserved_untouched = counts["unchanged"] + counts["reordered_unchanged"]
+        untouched_expected = preserved_untouched + len(unintended_mods)
+        untouched_pct = 100.0 if not unintended_mods else round(100.0 * preserved_untouched / max(1, untouched_expected), 2)
+
     diff_obj: Dict[str, Any] = {
         "generated_at": utc_now_iso(),
         "before_pptx": str(before_path),
@@ -344,6 +363,9 @@ def compute_deck_diff(
                 "themes": theme_sem_ok,
                 "layouts": layouts_sem_ok,
             },
+            "untouched_slides_preserved": preserved_untouched,
+            "untouched_slides_expected": untouched_expected,
+            "untouched_slides_preserved_pct": untouched_pct,
             "collateral_damage": collateral_damage,
             "unintended_slide_modifications": unintended_mods,
         },
@@ -449,9 +471,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     shutil.copy2(src, dst)
 
     fp = fingerprint_pptx_parts(dst)
-    from pptx import Presentation  # type: ignore
-
-    slide_count = len(Presentation(str(dst)).slides)
+    slide_count = len(load_presentation_safe(dst).slides)
 
     changes_summary: List[Dict[str, Any]] = []
     if args.manifest and Path(args.manifest).exists():

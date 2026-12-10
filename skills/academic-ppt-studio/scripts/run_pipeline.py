@@ -22,7 +22,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common_utils import extract_citations, extract_numeric_claims, load_json, save_json, save_text, utc_now_iso
+from common_utils import extract_citations, extract_numeric_claims, load_json, load_presentation_safe, save_json, save_text, utc_now_iso
 
 
 def _run_step(script_name: str, args: List[str], allow_rc1: bool = False) -> int:
@@ -47,15 +47,18 @@ def _synthesize_metadata_from_existing_pptx(
     starting_deck_path: Optional[Path],
     template_path: Optional[Path],
     round_num: int,
+    provenance: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Extract live evidence_map, page_gold_standard, speaker_notes, and build_manifest from a bespoke .pptx."""
-    from pptx import Presentation  # type: ignore
-
-    prs = Presentation(str(pptx_path))
+    """Extract live evidence_map, page_gold_standard, speaker_notes, and build_manifest from a Mode B/C .pptx."""
+    prs = load_presentation_safe(pptx_path)
+    prov = provenance if isinstance(provenance, dict) else {}
+    prov_slides_by_num: Dict[int, Dict[str, Any]] = {
+        int(s["slide_number"]): s for s in (prov.get("slides") or []) if isinstance(s, dict) and s.get("slide_number")
+    }
     source_mats: List[str] = [p["path"] for p in insp.get("papers", []) if p.get("path")] + [
         t["path"] for t in insp.get("text_materials", []) if t.get("path")
     ]
-    first_pdf = insp["papers"][0]["path"] if insp.get("papers") else None
+    first_pdf = prov.get("source_pdf") or (insp["papers"][0]["path"] if insp.get("papers") else None)
 
     ev_slides: List[Dict[str, Any]] = []
     gold_slides: List[Dict[str, Any]] = []
@@ -72,9 +75,10 @@ def _synthesize_metadata_from_existing_pptx(
         "|---:|---|---|---|---|---|",
     ]
     notes_lines = [f"# Speaker Notes — {pptx_path.stem}", ""]
-    change_records: List[Dict[str, Any]] = []
+    change_records: List[Dict[str, Any]] = list(prov.get("change_records") or [])
 
     for idx, slide in enumerate(prs.slides, start=1):
+        p_rec = prov_slides_by_num.get(idx) or {}
         title = ""
         if slide.shapes.title and slide.shapes.title.has_text_frame:
             title = slide.shapes.title.text.strip()
@@ -93,8 +97,8 @@ def _synthesize_metadata_from_existing_pptx(
                 has_chart = True
             if "PICTURE" in str(shp.shape_type):
                 has_pic = True
-        if not title and texts:
-            title = texts[0].splitlines()[0][:120]
+        if not title:
+            title = str(p_rec.get("title") or "").strip() or (texts[0].splitlines()[0][:120] if texts else "")
         full_txt = "\n".join(texts)
 
         notes = ""
@@ -106,19 +110,19 @@ def _synthesize_metadata_from_existing_pptx(
 
         cits = extract_citations(full_txt)
         nums = extract_numeric_claims(full_txt)
-        role = "title" if idx == 1 else "content"
+        role = str(p_rec.get("narrative_role") or ("title" if idx == 1 else "content"))
 
-        ev_items: List[Dict[str, Any]] = []
-        if idx > 1:
+        ev_items: List[Dict[str, Any]] = list(p_rec.get("evidence_items") or [])
+        if idx > 1 and not ev_items:
             for c in cits[:4]:
                 ev_items.append({"label": c["canonical"], "section": "Verified from source", "attribution": "this_paper"})
             if not ev_items:
                 ev_items.append(
                     {
-                        "label": "Source Material",
-                        "section": "Bespoke slide content",
+                        "label": "Starting Deck Baseline" if starting_deck_path else "Source Material",
+                        "section": "Preserved from starting deck" if starting_deck_path else "Slide content",
                         "quote_or_value": ", ".join(n["raw"] for n in nums[:4]) or title[:80],
-                        "attribution": "this_paper",
+                        "attribution": "preserved_from_starting_deck" if starting_deck_path else "this_paper",
                     }
                 )
 
@@ -128,7 +132,7 @@ def _synthesize_metadata_from_existing_pptx(
                 "slide_id": slide.slide_id,
                 "narrative_role": role,
                 "title": title or f"Slide {idx}",
-                "claim": title or f"Slide {idx}",
+                "claim": str(p_rec.get("claim") or title or f"Slide {idx}"),
                 "evidence_items": ev_items,
                 "has_speaker_notes": bool(notes),
             }
@@ -138,13 +142,13 @@ def _synthesize_metadata_from_existing_pptx(
             else ("native_editable_table" if has_table else ("quote_original_only" if has_pic else "native_text"))
         )
         facts = [n["raw"] for n in nums[:6]]
-        locs = [e["label"] for e in ev_items]
+        locs = [e.get("label") or e.get("section") or "" for e in ev_items]
         gold_slides.append(
             {
                 "slide_number": idx,
                 "slide_id": slide.slide_id,
                 "narrative_role": role,
-                "core_claim": title or f"Slide {idx}",
+                "core_claim": str(p_rec.get("claim") or title or f"Slide {idx}"),
                 "required_facts_and_units": facts,
                 "visual_and_redraw_policy": vis_policy,
                 "evidence_locators": locs,
@@ -164,19 +168,21 @@ def _synthesize_metadata_from_existing_pptx(
         notes_lines.append(f"## Slide {idx}: {title or f'Slide {idx}'}")
         notes_lines.append(notes if notes else "_(No speaker notes)_")
         notes_lines.append("")
-        change_records.append(
-            {
-                "round": round_num,
-                "op_index": idx,
-                "op": "bespoke_python_pptx_slide",
-                "slide_number": idx,
-                "target": f"slide_id={slide.slide_id}",
-                "reason": "Bespoke python-pptx deliverable audited via Path B",
-                "status": "applied",
-            }
-        )
+        if not prov.get("change_records"):
+            change_records.append(
+                {
+                    "round": round_num,
+                    "op_index": idx,
+                    "op": "deck_kit_slide",
+                    "slide_number": idx,
+                    "target": f"slide_id={slide.slide_id}",
+                    "reason": "Mode B/C deck audited via run_pipeline --audit-existing",
+                    "status": "applied",
+                }
+            )
 
-    if not out_ev_json.exists():
+    force_write = bool(prov)
+    if force_write or not out_ev_json.exists():
         save_json(
             out_ev_json,
             {
@@ -188,9 +194,9 @@ def _synthesize_metadata_from_existing_pptx(
                 "slides": ev_slides,
             },
         )
-    if not out_ev_md.exists():
+    if force_write or not out_ev_md.exists():
         save_text(out_ev_md, "\n".join(ev_md_lines) + "\n")
-    if not out_gold_json.exists():
+    if force_write or not out_gold_json.exists():
         save_json(
             out_gold_json,
             {
@@ -200,32 +206,34 @@ def _synthesize_metadata_from_existing_pptx(
                 "slides": gold_slides,
             },
         )
-    if not out_gold_md.exists():
+    if force_write or not out_gold_md.exists():
         save_text(out_gold_md, "\n".join(gold_md_lines) + "\n")
-    if not out_notes_md.exists():
+    if force_write or not out_notes_md.exists():
         save_text(out_notes_md, "\n".join(notes_lines) + "\n")
-    if not out_manifest.exists():
-        save_json(
-            out_manifest,
-            {
-                "generated_at": utc_now_iso(),
-                "mode": "edit" if starting_deck_path else "create",
-                "path_b_bespoke": True,
-                "round": round_num,
-                "out_pptx": str(pptx_path),
-                "template_path": str(template_path) if template_path else None,
-                "starting_deck_path": str(starting_deck_path) if starting_deck_path else None,
-                "evidence_map_json": str(out_ev_json),
-                "evidence_map_md": str(out_ev_md),
-                "page_gold_standard_json": str(out_gold_json),
-                "page_gold_standard_md": str(out_gold_md),
-                "speaker_notes_md": str(out_notes_md),
-                "slide_count": len(ev_slides),
-                "charts_meta": [],
-                "change_records": change_records,
-                "warnings": [],
-            },
-        )
+    intended_ids = prov.get("intended_modified_slide_ids")
+    manifest_obj: Dict[str, Any] = {
+        "generated_at": utc_now_iso(),
+        "mode": prov.get("mode") or ("edit" if starting_deck_path else "create"),
+        "path_b_bespoke": True,
+        "deck_kit_provenance_loaded": bool(prov),
+        "round": round_num,
+        "out_pptx": str(pptx_path),
+        "template_path": prov.get("template_path") or (str(template_path) if template_path else None),
+        "starting_deck_path": prov.get("starting_deck_path") or (str(starting_deck_path) if starting_deck_path else None),
+        "evidence_map_json": str(out_ev_json),
+        "evidence_map_md": str(out_ev_md),
+        "page_gold_standard_json": str(out_gold_json),
+        "page_gold_standard_md": str(out_gold_md),
+        "speaker_notes_md": str(out_notes_md),
+        "slide_count": len(ev_slides),
+        "charts_meta": list(prov.get("charts_meta") or []),
+        "change_records": change_records,
+        "warnings": [],
+    }
+    if isinstance(intended_ids, list) and intended_ids:
+        manifest_obj["intended_modified_slide_ids"] = [int(x) for x in intended_ids]
+    if force_write or not out_manifest.exists():
+        save_json(out_manifest, manifest_obj)
 
 
 def main() -> int:
@@ -236,6 +244,7 @@ def main() -> int:
     parser.add_argument("--audit-existing", action="store_true", help="Path B: audit, diff, render, and package an existing bespoke .pptx directly.")
     parser.add_argument("--pptx", type=str, default=None, help="Existing .pptx path for --audit-existing (default: <out-dir>/<pptx-name>).")
     parser.add_argument("--evidence-map", type=str, default=None, help="Optional pre-authored evidence_map.json for --audit-existing.")
+    parser.add_argument("--provenance", type=str, default=None, help="Optional deck_kit_provenance.json (auto-loaded from <work-dir>/deck_kit_provenance.json).")
     parser.add_argument("--work-dir", type=str, default="/app/work", help="Working directory (default: /app/work).")
     parser.add_argument("--out-dir", type=str, default="/app/output", help="Deliverables directory (default: /app/output).")
     parser.add_argument("--case-json", type=str, default=None, help="Path to /input/case.json (auto-checked if present).")
@@ -295,10 +304,21 @@ def main() -> int:
         if not out_pptx.exists():
             print(f"[run_pipeline] ERROR: --audit-existing requires existing PPTX at {out_pptx}", file=sys.stderr)
             return 2
-        mode = "edit" if (starting_deck_path and starting_deck_path.exists()) else "create"
-        # Ensure baseline snapshot exists when starting_deck is present
+        prov_path = Path(args.provenance) if args.provenance else (work_dir / "deck_kit_provenance.json")
+        provenance_data: Optional[Dict[str, Any]] = load_json(prov_path) if prov_path.exists() else None
+        if isinstance(provenance_data, dict):
+            if not template_path and provenance_data.get("template_path"):
+                template_path = Path(provenance_data["template_path"])
+            if not starting_deck_path and provenance_data.get("starting_deck_path"):
+                starting_deck_path = Path(provenance_data["starting_deck_path"])
+        mode = (
+            str(provenance_data.get("mode")).lower()
+            if (isinstance(provenance_data, dict) and provenance_data.get("mode"))
+            else ("edit" if (starting_deck_path and starting_deck_path.exists()) else "create")
+        )
         baseline_vid: Optional[str] = None
-        if starting_deck_path and starting_deck_path.exists():
+        baseline_is_template = False
+        if mode == "edit" and starting_deck_path and starting_deck_path.exists():
             baseline_vid = "v0_baseline"
             if not (version_store / "snapshots" / "v0_baseline.pptx").exists():
                 _run_step(
@@ -309,10 +329,24 @@ def main() -> int:
                         "--pptx", str(starting_deck_path),
                         "--version-id", "v0_baseline",
                         "--label", "Original starting deck",
-                        "--rationale", "Auto-captured baseline before Path B bespoke edit",
+                        "--rationale", "Auto-captured baseline before Mode C surgical edit",
                     ],
                 )
-        # Ensure bespoke PPTX is present under out_dir if caller passed external path
+        elif template_path and template_path.exists():
+            baseline_vid = "v0_template"
+            baseline_is_template = True
+            if not (version_store / "snapshots" / "v0_template.pptx").exists():
+                _run_step(
+                    "version_diff.py",
+                    [
+                        "snapshot",
+                        "--store", str(version_store),
+                        "--pptx", str(template_path),
+                        "--version-id", "v0_template",
+                        "--label", "Original organizer template",
+                        "--rationale", "Auto-captured template baseline for C14N master/theme proof",
+                    ],
+                )
         target_out_pptx = out_dir / args.pptx_name
         if out_pptx.resolve() != target_out_pptx.resolve():
             shutil.copy2(out_pptx, target_out_pptx)
@@ -329,6 +363,7 @@ def main() -> int:
             starting_deck_path=starting_deck_path,
             template_path=template_path,
             round_num=args.round,
+            provenance=provenance_data,
         )
     else:
         if not args.plan or not Path(args.plan).exists():
@@ -339,6 +374,7 @@ def main() -> int:
         mode = str(plan.get("mode") or ("edit" if starting_deck_path else "create")).lower()
 
         baseline_vid = None
+        baseline_is_template = False
         if mode == "edit" and starting_deck_path and starting_deck_path.exists():
             baseline_vid = "v0_baseline"
             if not (version_store / "snapshots" / "v0_baseline.pptx").exists():
@@ -357,6 +393,21 @@ def main() -> int:
             prev_hist = load_json(version_store / "version_history.json")
             if prev_hist.get("delivery_version"):
                 baseline_vid = str(prev_hist["delivery_version"])
+        elif template_path and template_path.exists():
+            baseline_vid = "v0_template"
+            baseline_is_template = True
+            if not (version_store / "snapshots" / "v0_template.pptx").exists():
+                _run_step(
+                    "version_diff.py",
+                    [
+                        "snapshot",
+                        "--store", str(version_store),
+                        "--pptx", str(template_path),
+                        "--version-id", "v0_template",
+                        "--label", "Original organizer template",
+                        "--rationale", "Auto-captured template baseline for C14N master/theme proof",
+                    ],
+                )
 
         engine_args = [
             "--plan", str(plan_path),
@@ -413,8 +464,10 @@ def main() -> int:
             "--out-json", str(out_diff_json),
             "--out-md", str(out_diff_md),
         ]
-        if not args.audit_existing and out_manifest.exists():
-            diff_args.extend(["--build-manifest", str(out_manifest)])
+        if (not baseline_is_template) and out_manifest.exists():
+            man_chk = load_json(out_manifest)
+            if (not args.audit_existing) or isinstance(man_chk.get("intended_modified_slide_ids"), list):
+                diff_args.extend(["--build-manifest", str(out_manifest)])
         rc_diff = _run_step("version_diff.py", diff_args)
         have_diff = rc_diff == 0 and out_diff_json.exists()
 
