@@ -817,6 +817,47 @@ def tokenize_for_similarity(text: str) -> List[str]:
     return [t for t in latin_tokens if t not in stopwords and len(t) > 1] + cjk_tokens
 
 
+def load_presentation_safe(path: str | Path) -> Any:
+    """Open .pptx, .potx, .pptm, or .potm cleanly via python-pptx using in-memory content-type normalization."""
+    import io
+    import zipfile
+    from pptx import Presentation  # type: ignore
+
+    p = Path(path)
+    raw = p.read_bytes()
+    # Fast path for standard .pptx unless content types actually declare template/macro main part
+    needs_rewrite = p.suffix.lower() in (".potx", ".potm", ".pptm")
+    if not needs_rewrite:
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                ct = zf.read("[Content_Types].xml").decode("utf-8", errors="ignore")
+                if "template.main+xml" in ct or "macroEnabled.main+xml" in ct:
+                    needs_rewrite = True
+        except Exception:
+            pass
+    if not needs_rewrite:
+        return Presentation(str(p))
+
+    target_ct = "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"
+    replacements = (
+        "application/vnd.openxmlformats-officedocument.presentationml.template.main+xml",
+        "application/vnd.ms-powerpoint.template.macroEnabled.main+xml",
+        "application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml",
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "[Content_Types].xml":
+                ct_txt = data.decode("utf-8", errors="replace")
+                for old_ct in replacements:
+                    ct_txt = ct_txt.replace(old_ct, target_ct)
+                data = ct_txt.encode("utf-8")
+            zout.writestr(item, data)
+    buf.seek(0)
+    return Presentation(buf)
+
+
 def text_overlap_metrics(slide_text: str, notes_text: str) -> Dict[str, float]:
     """Compute Jaccard similarity and containment between slide text and speaker notes."""
     s_toks = set(tokenize_for_similarity(slide_text))

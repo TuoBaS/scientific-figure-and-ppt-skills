@@ -24,7 +24,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common_utils import extract_citations, load_json, save_json, save_text
+from common_utils import extract_citations, load_json, load_presentation_safe, save_json, save_text
 
 EMU_PER_IN = 914400.0
 
@@ -56,9 +56,7 @@ def _bootstrap_existing_deck_metadata(
     out_manifest: Path,
 ) -> None:
     """For Path B (--audit-existing), ensure speaker_notes.md, build_manifest.json, and evidence_map exist."""
-    from pptx import Presentation  # type: ignore
-
-    prs = Presentation(str(pptx_path))
+    prs = load_presentation_safe(pptx_path)
     n_slides = len(prs.slides)
 
     # 1. Extract speaker_notes.md directly from the PPTX if missing
@@ -273,7 +271,7 @@ def main() -> int:
     if args.input_dir and not tpl_path and not start_path:
         inp = Path(args.input_dir)
         if inp.exists():
-            pptxs = sorted(inp.rglob("*.pptx"))
+            pptxs = sorted(list(inp.rglob("*.pptx")) + list(inp.rglob("*.potx")))
             for p in pptxs:
                 low = p.name.lower()
                 if any(k in low for k in ("template", "master", "theme", "模板")):
@@ -363,6 +361,8 @@ def main() -> int:
         audit_args += ["--inspect-report", str(inspect_path)]
     if tpl_path:
         audit_args += ["--template", str(tpl_path)]
+    if start_path:
+        audit_args += ["--starting-deck", str(start_path)]
     if case_path:
         audit_args += ["--case-json", str(case_path)]
     if extra_fields_path:

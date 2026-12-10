@@ -30,6 +30,7 @@ from common_utils import (
     extract_citations,
     hex_to_rgb,
     load_json,
+    load_presentation_safe,
     relative_luminance,
     resolve_font_family,
     rgb_to_hex,
@@ -366,18 +367,19 @@ def _set_run_font(
     if color_hex:
         run.font.color.rgb = _rgb(color_hex)
 
-    # Set explicit <a:ea typeface="..."> dual-slot font so mixed Latin+CJK renders cleanly cross-platform
-    ea_target = ea_font or _ACTIVE_EA_FONT or font_name
-    try:
-        rPr = run._r.get_or_add_rPr()
-        ea_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}ea"
-        ea_el = rPr.find(ea_tag)
-        if ea_el is None:
-            ea_el = OxmlElement("a:ea")
-            rPr.append(ea_el)
-        ea_el.set("typeface", ea_target)
-    except Exception:
-        pass
+    # Conditionally attach <a:ea> ONLY when run text contains CJK glyphs (prevents Latin symbol '±' widening!)
+    if contains_cjk(run.text or ""):
+        ea_target = ea_font or _ACTIVE_EA_FONT or font_name
+        try:
+            rPr = run._r.get_or_add_rPr()
+            ea_tag = "{http://schemas.openxmlformats.org/drawingml/2006/main}ea"
+            ea_el = rPr.find(ea_tag)
+            if ea_el is None:
+                ea_el = OxmlElement("a:ea")
+                rPr.append(ea_el)
+            ea_el.set("typeface", ea_target)
+        except Exception:
+            pass
 
 
 def _normalize_evidence_list(raw_ev: Any) -> List[Dict[str, Any]]:
@@ -604,7 +606,7 @@ def _format_bullet_paragraphs(
                 body = raw
 
         p.level = max(0, min(2, level))
-        prefix = "  ◦ " if level > 0 else bullet_prefix
+        prefix = "  – " if level > 0 else bullet_prefix
         r_pref = p.add_run()
         r_pref.text = prefix
         _set_run_font(r_pref, font_name, font_size_pt, bold=True, color_hex=accent_color)
@@ -1298,7 +1300,7 @@ def _render_native_chart(
     """Render a native data-bound OOXML chart (column, bar, or line) using python-pptx."""
     try:
         from pptx.chart.data import CategoryChartData  # type: ignore
-        from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION  # type: ignore
+        from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION  # type: ignore
         from pptx.util import Pt  # type: ignore
     except Exception as exc:
         warnings.append(f"Slide {slide_num}: native chart skipped ({exc}).")
@@ -1309,12 +1311,13 @@ def _render_native_chart(
     if not categories or not series_list:
         return
 
+    kind = str(chart_spec.get("chart_type") or "column").lower()
     ctype_map = {
         "column": XL_CHART_TYPE.COLUMN_CLUSTERED,
         "bar": XL_CHART_TYPE.BAR_CLUSTERED,
         "line": XL_CHART_TYPE.LINE_MARKERS,
     }
-    ctype = ctype_map.get(str(chart_spec.get("chart_type") or "column").lower(), XL_CHART_TYPE.COLUMN_CLUSTERED)
+    ctype = ctype_map.get(kind, XL_CHART_TYPE.COLUMN_CLUSTERED)
 
     cdata = CategoryChartData()
     cdata.categories = categories
@@ -1338,10 +1341,36 @@ def _render_native_chart(
         chart.chart_title.text_frame.text = str(chart_spec["title"])
         for p in chart.chart_title.text_frame.paragraphs:
             for r in p.runs:
-                _set_run_font(r, body_font, 12.0, bold=True, color_hex=palette["text"])
+                _set_run_font(r, body_font, 12.5, bold=True, color_hex=palette["text"])
 
-    # Crisp Nature / Okabe-Ito colorblind-safe publication palette (never default flat MS Office blue)
-    series_colors = ["#1B365D", "#0F766E", "#D97706", "#2563EB", "#7C3AED", "#DC2626"]
+    # Clean numeric Y-axis ticks & subtle horizontal gridlines
+    try:
+        va = chart.value_axis
+        va.has_major_gridlines = True
+        va.has_minor_gridlines = False
+        va.major_gridlines.format.line.color.rgb = _rgb("#E2E8F0")
+        va.major_gridlines.format.line.width = Pt(0.75)
+        va.tick_labels.font.name = body_font
+        va.tick_labels.font.size = Pt(10.0)
+        va.tick_labels.font.color.rgb = _rgb("#475569")
+        if chart_spec.get("y_min") is not None:
+            va.minimum_scale = float(chart_spec["y_min"])
+        if chart_spec.get("y_max") is not None:
+            va.maximum_scale = float(chart_spec["y_max"])
+    except Exception:
+        pass
+
+    try:
+        ca = chart.category_axis
+        ca.has_major_gridlines = False
+        ca.tick_labels.font.name = body_font
+        ca.tick_labels.font.size = Pt(10.5)
+        ca.tick_labels.font.color.rgb = _rgb("#1E293B")
+    except Exception:
+        pass
+
+    # Okabe-Ito colorblind-safe publication palette + explicit bold bar-top value labels
+    series_colors = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"]
     for idx, ser in enumerate(chart.series):
         col_hex = series_colors[idx % len(series_colors)]
         try:
@@ -1351,12 +1380,19 @@ def _render_native_chart(
             pass
         try:
             ser.format.line.color.rgb = _rgb(col_hex)
+            if kind == "line":
+                ser.format.line.width = Pt(2.25)
         except Exception:
             pass
         try:
             ser.has_data_labels = True
-            ser.data_labels.font.name = body_font
-            ser.data_labels.font.size = Pt(10.0)
+            dl = ser.data_labels
+            dl.show_value = True
+            dl.position = XL_LABEL_POSITION.ABOVE if kind == "line" else XL_LABEL_POSITION.OUTSIDE_END
+            dl.font.name = body_font
+            dl.font.size = Pt(10.5)
+            dl.font.bold = True
+            dl.font.color.rgb = _rgb("#1E293B")
         except Exception:
             pass
 
@@ -2447,14 +2483,14 @@ def main() -> int:
     built_slides: List[Dict[str, Any]] = []
 
     if mode == "edit" and starting_path and starting_path.exists():
-        prs = Presentation(str(starting_path))
+        prs = load_presentation_safe(starting_path)
         ops = plan.get("edit_operations") or []
         change_records = _apply_edit_operations(
             prs, ops, assets_by_id, title_font, body_font, palette, use_zh, warnings
         )
     else:
         if template_path and template_path.exists():
-            prs = Presentation(str(template_path))
+            prs = load_presentation_safe(template_path)
             if plan.get("clear_template_sample_slides", True):
                 removed = len(prs.slides)
                 for i in range(removed - 1, -1, -1):

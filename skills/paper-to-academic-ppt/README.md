@@ -25,12 +25,13 @@ submission/
 ├── SUBMISSION.md                        # Contest summary (好任务 / 好作品 / 好效果)
 ├── README.md                            # Usage, dependencies, architecture & self-check guide
 ├── scripts/
-│   ├── common_utils.py                  # Pure-stdlib font resolver, CJK/Latin wrap model, citation/number parsers
-│   ├── inspect_paper_and_template.py    # Unified PDF + template + starting-deck inspector + draft_deck_plan.json scaffolder
+│   ├── common_utils.py                  # Pure-stdlib .potx loader, font resolver, CJK/Latin wrap, citation/unit parsers
+│   ├── deck_kit.py                      # Lean Mode B/C helper kit (load_presentation_safe, Okabe-Ito charts, KPIs, surgical edits)
+│   ├── inspect_paper_and_template.py    # Unified PDF + .pptx/.potx inventory + tabular stats + draft_deck_plan.json scaffolder
 │   ├── extract_figures.py               # Caption-guided & bbox high-DPI figure/equation extractor with semantic tagging
-│   ├── build_academic_deck.py           # Dual-mode (create & edit) native OOXML PPTX, KPIs, charts & dual-slot CJK/Latin fonts
-│   ├── render_and_audit.py              # LibreOffice/pdftoppm renderer, PDF parity + 10-point QA, page gold standard & result.json
-│   ├── run_pipeline.py                  # One-command runner: build -> gold standard -> render -> QA -> result.json
+│   ├── build_academic_deck.py           # Dual-mode (create & edit) native OOXML PPTX, KPIs, Okabe-Ito charts & conditional <a:ea>
+│   ├── render_and_audit.py              # LibreOffice/pdftoppm renderer, C14N XML preservation, 10-point QA, gold standard & result.json
+│   ├── run_pipeline.py                  # One-command runner: Mode A build & Mode B/C --audit-existing -> QA -> result.json
 │   └── self_check.py                    # Zero-fixture standalone health & smoke-build verification script
 ├── references/
 │   ├── deck_plan.schema.json             # JSON Schema for declarative deck_plan.json (create & edit modes)

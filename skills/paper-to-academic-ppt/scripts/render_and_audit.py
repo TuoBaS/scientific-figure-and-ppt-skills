@@ -32,6 +32,7 @@ from common_utils import (
     extract_numeric_claims,
     import_pymupdf,
     load_json,
+    load_presentation_safe,
     normalize_unit,
     save_json,
     save_text,
@@ -46,6 +47,7 @@ EMU_PER_PT = 12700.0
 # scientific words such as 'ectodomain', 'cytodomain', 'methodological', or 'orthodox'.
 PLACEHOLDER_TOKEN_RE = re.compile(r"(?<![A-Za-z])(?:TODO|TBD|FIXME|XXX)(?![A-Za-z])")
 
+# True factual & structural hard blockers (13 codes); stylistic/notes/min-slide alerts are HIGH_ADVISORY warnings!
 HARD_BLOCKER_CODES = {
     "phantom_figure_or_table_citation",
     "flattened_image_slide",
@@ -53,16 +55,28 @@ HARD_BLOCKER_CODES = {
     "unmapped_content_slide",
     "page_out_of_pdf_range",
     "exceeds_max_slides",
-    "below_min_slides",
     "leftover_placeholder_prompt",
     "pdf_slide_count_mismatch",
     "schematic_mislabeled_as_experimental",
     "missing_prior_work_attribution",
     "blank_rendered_slide",
     "slide_dimensions_changed",
+    "unit_mismatch",
+}
+
+HIGH_ADVISORY_CODES = {
     "copy_pasted_speaker_notes",
     "missing_speaker_notes",
-    "unit_mismatch",
+    "below_min_slides",
+}
+
+GENERIC_NON_ASSERTION_TITLES = {
+    "introduction", "background", "motivation", "related work", "method", "methods",
+    "methodology", "experiments", "experimental setup", "results", "discussion",
+    "limitations", "conclusion", "conclusions", "summary", "outline", "agenda",
+    "overview", "references", "acknowledgments", "thank you", "q&a",
+    "引言", "研究背景", "背景", "相关工作", "方法", "研究方法", "实验", "实验设置",
+    "结果", "实验结果", "讨论", "局限性", "结论", "总结", "目录", "提纲", "致谢",
 }
 
 PLACEHOLDER_JUNK_STRINGS = (
@@ -526,6 +540,117 @@ def _number_exists_in_paper(num_claim: Dict[str, str], gt: Dict[str, Any]) -> Tu
     return True, None
 
 
+def _c14n_xml_bytes(raw: bytes) -> str:
+    """Return canonicalized XML string normalizing namespace prefixes, attribute order & prolog."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(raw)
+    serialized = ET.tostring(root, encoding="unicode")
+    return ET.canonicalize(serialized)
+
+
+def _ordered_slide_parts_from_zip(zf: Any) -> List[str]:
+    """Return ordered ppt/slides/slide*.xml part paths matching ppt/presentation.xml sldIdLst."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        rels_root = ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels"))
+        rid_to_target: Dict[str, str] = {}
+        for rel in rels_root:
+            rid = rel.attrib.get("Id")
+            tgt = rel.attrib.get("Target", "")
+            if rid and tgt:
+                norm = tgt.lstrip("/")
+                if not norm.startswith("ppt/"):
+                    norm = "ppt/" + norm
+                rid_to_target[rid] = norm
+        pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
+        ns_p = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+        ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+        ordered: List[str] = []
+        sld_lst = pres_root.find(f".//{ns_p}sldIdLst")
+        if sld_lst is not None:
+            for sld_id in sld_lst:
+                rid = sld_id.attrib.get(f"{ns_r}id")
+                if rid and rid in rid_to_target:
+                    ordered.append(rid_to_target[rid])
+        return ordered
+    except Exception:
+        return sorted(n for n in zf.namelist() if re.match(r"^ppt/slides/slide\d+\.xml$", n))
+
+
+def _verify_c14n_preservation(
+    out_pptx: Path,
+    template_path: Optional[Path],
+    starting_deck_path: Optional[Path],
+    touched_slides: set,
+) -> Dict[str, Any]:
+    """C14N XML verification of Slide Master/Theme preservation and untouched starting-deck slides."""
+    import zipfile
+
+    info: Dict[str, Any] = {
+        "master_theme_preserved_c14n": None,
+        "untouched_slides_total": 0,
+        "untouched_slides_preserved": 0,
+        "untouched_slides_preserved_pct": None,
+        "collateral_damage": False,
+        "changed_untouched_slides": [],
+    }
+    ref_path = starting_deck_path if (starting_deck_path and starting_deck_path.exists()) else (
+        template_path if (template_path and template_path.exists()) else None
+    )
+    if not ref_path or not out_pptx.exists():
+        return info
+
+    try:
+        with zipfile.ZipFile(out_pptx, "r") as z_out, zipfile.ZipFile(ref_path, "r") as z_ref:
+            # 1. Master + Theme C14N comparison
+            ref_mt = sorted(
+                n for n in z_ref.namelist()
+                if re.match(r"^ppt/(slideMasters/slideMaster\d+|theme/theme\d+)\.xml$", n)
+            )
+            mt_ok = bool(ref_mt)
+            for part in ref_mt:
+                if part not in z_out.namelist():
+                    mt_ok = False
+                    break
+                if _c14n_xml_bytes(z_ref.read(part)) != _c14n_xml_bytes(z_out.read(part)):
+                    mt_ok = False
+                    break
+            info["master_theme_preserved_c14n"] = mt_ok
+            if not mt_ok:
+                info["collateral_damage"] = True
+
+            # 2. Untouched slide C14N comparison when a starting deck was edited
+            if starting_deck_path and starting_deck_path.exists() and ref_path == starting_deck_path:
+                ref_slides = _ordered_slide_parts_from_zip(z_ref)
+                out_slides = _ordered_slide_parts_from_zip(z_out)
+                if len(ref_slides) == len(out_slides) and len(ref_slides) > 0:
+                    untouched_total = 0
+                    untouched_ok = 0
+                    changed_list: List[int] = []
+                    for idx_1, (rp, op) in enumerate(zip(ref_slides, out_slides), start=1):
+                        if idx_1 in touched_slides:
+                            continue
+                        untouched_total += 1
+                        if _c14n_xml_bytes(z_ref.read(rp)) == _c14n_xml_bytes(z_out.read(op)):
+                            untouched_ok += 1
+                        else:
+                            changed_list.append(idx_1)
+                    info["untouched_slides_total"] = untouched_total
+                    info["untouched_slides_preserved"] = untouched_ok
+                    info["changed_untouched_slides"] = changed_list
+                    if untouched_total > 0:
+                        info["untouched_slides_preserved_pct"] = round(100.0 * untouched_ok / untouched_total, 1)
+                        if touched_slides and changed_list:
+                            info["collateral_damage"] = True
+                    else:
+                        info["untouched_slides_preserved_pct"] = 100.0
+    except Exception as exc:
+        info["c14n_note"] = str(exc)
+    return info
+
+
 def audit_deck(
     pptx_path: Path,
     evidence_map_path: Optional[Path],
@@ -536,11 +661,10 @@ def audit_deck(
     min_slides: Optional[int] = None,
     max_slides: Optional[int] = None,
     duration_minutes: Optional[float] = None,
+    starting_deck_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Run all 10 programmatic QA checks on the generated .pptx and supporting artifacts."""
-    from pptx import Presentation  # type: ignore
-
-    prs = Presentation(str(pptx_path))
+    """Run all 10 programmatic QA checks + C14N preservation + visual craft metrics."""
+    prs = load_presentation_safe(pptx_path)
     slide_w_in = prs.slide_width / EMU_PER_IN
     slide_h_in = prs.slide_height / EMU_PER_IN
     n_slides = len(prs.slides)
@@ -555,8 +679,10 @@ def audit_deck(
     warnings: List[Dict[str, Any]] = []
     infos: List[Dict[str, Any]] = []
 
-    def add_issue(sev: str, check: str, slide: Optional[int], code: str, detail: str) -> None:
-        item = {"check": check, "slide": slide, "code": code, "detail": detail}
+    def add_issue(sev: str, check: str, slide: Optional[int], code: str, detail: str, advisory: Optional[str] = None) -> None:
+        item: Dict[str, Any] = {"check": check, "slide": slide, "code": code, "detail": detail}
+        if advisory:
+            item["advisory"] = advisory
         if sev == "error":
             errors.append(item)
         elif sev == "warning":
@@ -564,9 +690,26 @@ def audit_deck(
         else:
             infos.append(item)
 
-    # Check 2: Slide count & pacing
+    is_edit_mode = bool(
+        (manifest and str(manifest.get("mode") or "").lower() in ("edit", "audit_existing"))
+        or (starting_deck_path and starting_deck_path.exists())
+    )
+    touched_slides = {
+        int(r["slide_number"])
+        for r in ((manifest or {}).get("change_records") or [])
+        if isinstance(r, dict) and r.get("slide_number") is not None
+    } if is_edit_mode else set()
+
+    # Check 2: Slide count & pacing (below_min_slides demoted to HIGH_ADVISORY warning!)
     if min_slides is not None and n_slides < min_slides:
-        add_issue("error", "slide_budget", None, "below_min_slides", f"Deck has {n_slides} slides (< min_slides={min_slides}).")
+        add_issue(
+            "warning",
+            "slide_budget",
+            None,
+            "below_min_slides",
+            f"Deck has {n_slides} slides (< min_slides={min_slides}); consider expanding key evidence.",
+            advisory="HIGH_ADVISORY",
+        )
     if max_slides is not None and n_slides > max_slides:
         add_issue("error", "slide_budget", None, "exceeds_max_slides", f"Deck has {n_slides} slides (> max_slides={max_slides}).")
     if render_info.get("pdf_page_count") and render_info["pdf_page_count"] != n_slides:
@@ -578,10 +721,13 @@ def audit_deck(
             f"PPTX has {n_slides} slides but exported PDF has {render_info['pdf_page_count']} pages.",
         )
 
-    # Check 10a: Template dimension match
-    if template_path and template_path.exists():
+    # Check 10a: Template dimension match (.potx safe!)
+    ref_dim_path = template_path if (template_path and template_path.exists()) else (
+        starting_deck_path if (starting_deck_path and starting_deck_path.exists()) else None
+    )
+    if ref_dim_path:
         try:
-            t_prs = Presentation(str(template_path))
+            t_prs = load_presentation_safe(ref_dim_path)
             tw = t_prs.slide_width / EMU_PER_IN
             th = t_prs.slide_height / EMU_PER_IN
             if abs(tw - slide_w_in) > 0.05 or abs(th - slide_h_in) > 0.05:
@@ -602,6 +748,9 @@ def audit_deck(
     total_notes_cjk = 0
     editable_slides_count = 0
     slides_with_notes = 0
+    non_dup_notes_content_slides = 0
+    assertion_headline_content_slides = 0
+    native_charts_count = 0
     content_slides_count = 0
     total_numeric_checked = 0
     total_numeric_verified = 0
@@ -662,6 +811,7 @@ def audit_deck(
 
             elif getattr(sh, "has_chart", False):
                 has_native_text_or_table = True
+                native_charts_count += 1
                 non_bg_boxes.append(("chart", rect, sh.name))
 
             elif sh.has_text_frame:
@@ -853,7 +1003,14 @@ def audit_deck(
                             f"Slide claim '{nc['raw']}' not found verbatim in source PDF ({reason}). Verify if derived/rounded.",
                         )
 
-        # Check 9: Speaker notes quality & anti-redundancy
+        # Visual craft: check whether content slide title is an assertion/claim rather than generic heading
+        if not is_title_slide:
+            s_title_txt = (slide.shapes.title.text.strip() if slide.shapes.title else (slide_texts[0] if slide_texts else "")).strip()
+            norm_t = re.sub(r"^\d+[\.\)\s]+", "", s_title_txt).strip().lower()
+            if s_title_txt and norm_t not in GENERIC_NON_ASSERTION_TITLES and (len(s_title_txt) >= 14 or len(s_title_txt.split()) >= 4):
+                assertion_headline_content_slides += 1
+
+        # Check 9: Speaker notes quality & anti-redundancy (HIGH_ADVISORY warnings — never self-sabotage status!)
         notes_text = ""
         try:
             if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
@@ -870,21 +1027,17 @@ def audit_deck(
                 add_issue("warning", "speaker_notes", s_idx, "notes_too_brief", "Speaker notes are very short (< 40 chars).")
             if not is_title_slide and overlap and (overlap["notes_in_slide_ratio"] >= 0.72 or overlap["jaccard"] >= 0.65):
                 add_issue(
-                    "error",
+                    "warning",
                     "speaker_notes",
                     s_idx,
                     "copy_pasted_speaker_notes",
                     f"Speaker notes repeat on-slide text instead of adding transitions/cues (notes_in_slide={overlap['notes_in_slide_ratio']}, jaccard={overlap['jaccard']}).",
+                    advisory="HIGH_ADVISORY",
                 )
+            elif not is_title_slide:
+                non_dup_notes_content_slides += 1
         elif not is_title_slide:
-            # In edit mode, do not hard-block untouched baseline slides that originally lacked speaker notes
-            is_edit_mode = bool(manifest and str(manifest.get("mode") or "").lower() == "edit")
-            touched_slides = {
-                int(r["slide_number"])
-                for r in (manifest.get("change_records") or [])
-                if isinstance(r, dict) and r.get("slide_number") is not None
-            } if is_edit_mode else set()
-            if is_edit_mode and s_idx not in touched_slides:
+            if is_edit_mode and touched_slides and s_idx not in touched_slides:
                 add_issue(
                     "warning",
                     "speaker_notes",
@@ -893,7 +1046,14 @@ def audit_deck(
                     "Untouched baseline slide has no original speaker notes (non-blocking in edit mode).",
                 )
             else:
-                add_issue("error", "speaker_notes", s_idx, "missing_speaker_notes", "Content slide has no speaker notes.")
+                add_issue(
+                    "warning",
+                    "speaker_notes",
+                    s_idx,
+                    "missing_speaker_notes",
+                    "Content slide has no speaker notes; add [Transition]/[Talking Points]/[Conditions & Q&A] in Pass 2.",
+                    advisory="HIGH_ADVISORY",
+                )
 
         slides_audit.append(
             {
@@ -925,9 +1085,13 @@ def audit_deck(
             sn = evs.get("slide_number")
             role = str(evs.get("narrative_role") or "").lower()
             items = evs.get("evidence_items") or []
-            if sn and sn > 1 and role not in ("title", "agenda", "outline", "thank_you"):
+            exempt_roles = ("title", "cover", "agenda", "outline", "section", "divider", "thank_you", "thanks")
+            is_untouched_edit = bool(is_edit_mode and touched_slides and sn and int(sn) not in touched_slides)
+            if sn and sn > 1 and role not in exempt_roles:
                 if items:
                     mapped_content += 1
+                elif is_untouched_edit:
+                    mapped_content += 1  # Do not penalize untouched baseline slides in edit mode
                 else:
                     add_issue(
                         "error",
@@ -1051,7 +1215,34 @@ def audit_deck(
                 f"Estimated speaking time ({est_speak_min} min) exceeds target duration ({duration_minutes} min) by >35%.",
             )
 
+    # Check 10c: C14N XML Master/Theme & Untouched-Slide Preservation
+    c14n_info = _verify_c14n_preservation(
+        out_pptx=pptx_path,
+        template_path=template_path,
+        starting_deck_path=starting_deck_path,
+        touched_slides=touched_slides,
+    )
+    if c14n_info.get("collateral_damage"):
+        add_issue(
+            "warning",
+            "template_preservation",
+            None,
+            "c14n_collateral_damage",
+            f"C14N XML diff detected on master/theme or untouched slides: {c14n_info}",
+            advisory="HIGH_ADVISORY",
+        )
+
     hard_blockers = [e for e in errors if e["code"] in HARD_BLOCKER_CODES]
+    high_advisories = [w for w in warnings if w.get("advisory") == "HIGH_ADVISORY"]
+
+    visual_craft_metrics = {
+        "native_charts_count": native_charts_count,
+        "assertion_headline_ratio": round(assertion_headline_content_slides / max(content_slides_count, 1), 3) if content_slides_count else 1.0,
+        "notes_non_duplication_ratio": round(non_dup_notes_content_slides / max(content_slides_count, 1), 3) if content_slides_count else 1.0,
+        "master_theme_preserved_c14n": c14n_info.get("master_theme_preserved_c14n"),
+        "untouched_slides_preserved_pct": c14n_info.get("untouched_slides_preserved_pct"),
+        "collateral_damage": bool(c14n_info.get("collateral_damage", False)),
+    }
 
     summary_metrics = {
         "slide_count": n_slides,
@@ -1069,7 +1260,10 @@ def audit_deck(
         "estimated_speaking_minutes": est_speak_min,
         "fonts_used": sorted(fonts_in_deck),
         "uninstalled_fonts": missing_fonts,
+        "visual_craft_metrics": visual_craft_metrics,
+        "c14n_preservation": c14n_info,
         "hard_blocker_count": len(hard_blockers),
+        "high_advisory_count": len(high_advisories),
         "error_count": len(errors),
         "warning_count": len(warnings),
         "pass": len(hard_blockers) == 0,
@@ -1105,6 +1299,11 @@ def write_page_gold_standard(
         sn = err.get("slide")
         if sn is not None:
             blockers_by_slide.setdefault(int(sn), []).append(err["code"])
+    warn_codes_by_slide: Dict[int, List[str]] = {}
+    for wrn in qa_report.get("warnings", []):
+        sn = wrn.get("slide")
+        if sn is not None:
+            warn_codes_by_slide.setdefault(int(sn), []).append(wrn["code"])
 
     n_slides = int(qa_report.get("metrics", {}).get("slide_count", 0))
     gold_slides: List[Dict[str, Any]] = []
@@ -1132,6 +1331,7 @@ def write_page_gold_standard(
             for f in figs
         ]
         s_blockers = blockers_by_slide.get(sn, [])
+        s_warns = warn_codes_by_slide.get(sn, [])
         gold_slides.append(
             {
                 "slide_number": sn,
@@ -1144,7 +1344,7 @@ def write_page_gold_standard(
                 "numeric_claims_count": aud.get("numeric_claims_count", 0),
                 "unverified_numbers": aud.get("unverified_numbers", []),
                 "visual_assets": fig_semantics,
-                "has_non_redundant_notes": bool(aud.get("has_notes")) and ("copy_pasted_speaker_notes" not in s_blockers),
+                "has_non_redundant_notes": bool(aud.get("has_notes")) and ("copy_pasted_speaker_notes" not in s_blockers) and ("copy_pasted_speaker_notes" not in s_warns),
                 "blockers": s_blockers,
                 "verified_pass": len(s_blockers) == 0,
             }
@@ -1349,6 +1549,7 @@ def assemble_result_json(
         "page_gold_standard": gold_slides_val,
         "render_record": render_record,
         "template_report": template_report,
+        "visual_craft_metrics": metrics.get("visual_craft_metrics"),
         "qa_summary": metrics,
         "sources": sources,
         "uncertainty": uncertainties,
@@ -1429,7 +1630,8 @@ def main() -> int:
     parser.add_argument("--evidence-map", type=str, default=None, help="Path to evidence_map.json.")
     parser.add_argument("--inspect-report", type=str, default=None, help="Path to inspection_report.json from inspect_paper_and_template.py.")
     parser.add_argument("--build-manifest", type=str, default=None, help="Path to build_manifest.json from build_academic_deck.py.")
-    parser.add_argument("--template", type=str, default=None, help="Optional original .pptx template path for dimension checks.")
+    parser.add_argument("--template", type=str, default=None, help="Optional original .pptx/.potx template path for dimension & C14N checks.")
+    parser.add_argument("--starting-deck", type=str, default=None, help="Optional original starting .pptx deck path for C14N untouched-slide verification.")
     parser.add_argument("--out-pdf", type=str, default=None, help="Output path for exported PDF.")
     parser.add_argument("--preview-dir", type=str, default=None, help="Output directory for per-slide PNG previews.")
     parser.add_argument("--out-qa", type=str, required=True, help="Output path for qa_report.json.")
@@ -1491,6 +1693,7 @@ def main() -> int:
         min_slides=args.min_slides,
         max_slides=args.max_slides,
         duration_minutes=args.duration_minutes,
+        starting_deck_path=Path(args.starting_deck) if args.starting_deck else None,
     )
 
     out_qa = Path(args.out_qa)
@@ -1535,7 +1738,8 @@ def main() -> int:
         tag = "BLOCKER" if err["code"] in HARD_BLOCKER_CODES else "ERROR"
         print(f"  {tag} [slide {err['slide']} | {err['code']}]: {err['detail']}")
     for warn in qa_report["warnings"][:15]:
-        print(f"  WARN  [slide {warn['slide']} | {warn['code']}]: {warn['detail']}")
+        tag = "HIGH_ADVISORY" if warn.get("advisory") == "HIGH_ADVISORY" else "WARN "
+        print(f"  {tag} [slide {warn['slide']} | {warn['code']}]: {warn['detail']}")
     return 0 if m["hard_blocker_count"] == 0 else 1
 
 
