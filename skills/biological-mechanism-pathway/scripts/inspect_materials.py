@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import re
 import subprocess
 import sys
@@ -222,15 +223,23 @@ def inspect_table(table_path: Path) -> Dict[str, Any]:
         info["row_count"] = len(rows)
         info["sample_rows"] = rows[:10]
 
-        # Compute numeric column ranges
+        # Compute numeric column ranges + mean, sd, n (pure stdlib, zero NumPy!)
         for col in cols:
             nums = [_try_float(r.get(col)) for r in rows]
             valid = [x for x in nums if x is not None]
             if valid and len(valid) >= max(1, len(rows) // 2):
+                n = len(valid)
+                mean_v = sum(valid) / n
+                sd_v = math.sqrt(sum((x - mean_v) ** 2 for x in valid) / (n - 1)) if n > 1 else 0.0
+                unit_m = re.search(r"\(([^)]+)\)", col)
                 info["numeric_summary"][col] = {
+                    "n": n,
+                    "count": n,
                     "min": round(min(valid), 6),
                     "max": round(max(valid), 6),
-                    "count": len(valid),
+                    "mean": round(mean_v, 6),
+                    "sd": round(sd_v, 6),
+                    **({"unit": unit_m.group(1).strip()} if unit_m else {}),
                 }
 
         # Map first identifier-like column -> row dict
@@ -255,7 +264,24 @@ def inspect_table(table_path: Path) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Existing Editable SVG Pathway Inspection (for Edit Mode!)
 # ---------------------------------------------------------------------------
-def inspect_svg(svg_path: Path) -> Dict[str, Any]:
+def _parse_inline_style(style_str: str) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for item in (style_str or "").split(";"):
+        if ":" in item:
+            k, v = item.split(":", 1)
+            out[k.strip().lower()] = v.strip()
+    return out
+
+
+def _get_inkscape_label(el: ET.Element) -> str:
+    for k, v in el.attrib.items():
+        if k.endswith("}label") or k == "inkscape:label":
+            return v
+    return ""
+
+
+def inspect_svg(svg_path: Path, out_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Perform Turn-1 forensic DOM inventory of ANY external or generated SVG."""
     info: Dict[str, Any] = {
         "file": str(svg_path),
         "name": svg_path.name,
@@ -266,9 +292,14 @@ def inspect_svg(svg_path: Path) -> Dict[str, Any]:
         "editable_text_count": 0,
         "text_labels": [],
         "layers": [],
+        "groups": [],
+        "markers": [],
+        "css_classes": [],
+        "vector_count": 0,
         "semantic_nodes": [],
         "semantic_edges": [],
         "fonts": [],
+        "svg_inventory_file": None,
         "warnings": [],
         "error": None,
     }
@@ -279,45 +310,169 @@ def inspect_svg(svg_path: Path) -> Dict[str, Any]:
         info["height"] = root.attrib.get("height")
         info["viewBox"] = root.attrib.get("viewBox")
 
+        parent_map = {child: parent for parent in root.iter() for child in parent}
+
+        def _nearest_g_id(el: ET.Element) -> str:
+            cur = parent_map.get(el)
+            while cur is not None:
+                if cur.tag.split("}")[-1] == "g":
+                    return cur.attrib.get("id") or _get_inkscape_label(cur) or ""
+                cur = parent_map.get(cur)
+            return ""
+
         fonts: Set[str] = set()
+        css_blocks: List[str] = []
+        css_classes: Set[str] = set()
+        groups_inv: List[Dict[str, Any]] = []
+        texts_inv: List[Dict[str, Any]] = []
+        vectors_inv: List[Dict[str, Any]] = []
+        markers_inv: List[Dict[str, Any]] = []
+
         for el in root.iter():
             tag = el.tag.split("}")[-1] if "}" in el.tag else el.tag
             eid = el.attrib.get("id", "")
-            ff = el.attrib.get("font-family", "")
+            style_map = _parse_inline_style(el.attrib.get("style", ""))
+            ff = el.attrib.get("font-family") or style_map.get("font-family", "")
             if ff:
                 fonts.add(ff)
-            if tag == "g" and eid.startswith("layer-"):
-                info["layers"].append(eid)
-            if tag == "g" and (el.attrib.get("data-entity-id") or eid.startswith("node-")):
-                texts = ["".join(t.itertext()).strip() for t in el.iter() if (t.tag.split("}")[-1] == "text")]
-                info["semantic_nodes"].append({
-                    "svg_id": eid,
-                    "entity_id": el.attrib.get("data-entity-id") or eid.replace("node-", "", 1),
-                    "entity_type": el.attrib.get("data-entity-type", ""),
-                    "compartment": el.attrib.get("data-compartment", ""),
-                    "texts": [t for t in texts if t],
+            cls_attr = el.attrib.get("class", "")
+            for ctok in cls_attr.split():
+                if ctok.strip():
+                    css_classes.add(ctok.strip())
+
+            if tag == "style":
+                stxt = "".join(el.itertext()).strip()
+                if stxt:
+                    css_blocks.append(stxt)
+                    for cm in re.findall(r"\.([A-Za-z0-9_-]+)\s*\{", stxt):
+                        css_classes.add(cm)
+                    for fm in re.findall(r"font-family\s*:\s*([^;}\n]+)", stxt, flags=re.IGNORECASE):
+                        fonts.add(fm.strip())
+
+            elif tag == "marker":
+                markers_inv.append({
+                    "id": eid,
+                    "orient": el.attrib.get("orient", ""),
+                    "refX": el.attrib.get("refX", ""),
+                    "refY": el.attrib.get("refY", ""),
+                    "markerWidth": el.attrib.get("markerWidth", ""),
+                    "markerHeight": el.attrib.get("markerHeight", ""),
                 })
-            if tag == "g" and (el.attrib.get("data-interaction") or eid.startswith("edge-")):
-                info["semantic_edges"].append({
-                    "svg_id": eid,
-                    "edge_id": el.attrib.get("data-edge-id") or eid.replace("edge-", "", 1),
-                    "source": el.attrib.get("data-source", ""),
-                    "target": el.attrib.get("data-target", ""),
-                    "interaction": el.attrib.get("data-interaction", ""),
-                    "evidence_strength": el.attrib.get("data-evidence-strength", ""),
+
+            elif tag == "g":
+                ink_lbl = _get_inkscape_label(el)
+                if eid.startswith("layer-") or ink_lbl:
+                    info["layers"].append(eid or ink_lbl)
+                groups_inv.append({
+                    "id": eid,
+                    "inkscape_label": ink_lbl,
+                    "transform": el.attrib.get("transform", ""),
+                    "parent_g_id": _nearest_g_id(el),
+                    "class": cls_attr,
+                    "child_count": len(list(el)),
                 })
-            if tag == "text":
+                if el.attrib.get("data-entity-id") or eid.startswith("node-"):
+                    texts = ["".join(t.itertext()).strip() for t in el.iter() if (t.tag.split("}")[-1] == "text")]
+                    info["semantic_nodes"].append({
+                        "svg_id": eid,
+                        "entity_id": el.attrib.get("data-entity-id") or eid.replace("node-", "", 1),
+                        "entity_type": el.attrib.get("data-entity-type", ""),
+                        "compartment": el.attrib.get("data-compartment", ""),
+                        "texts": [t for t in texts if t],
+                    })
+                if el.attrib.get("data-interaction") or eid.startswith("edge-"):
+                    info["semantic_edges"].append({
+                        "svg_id": eid,
+                        "edge_id": el.attrib.get("data-edge-id") or eid.replace("edge-", "", 1),
+                        "source": el.attrib.get("data-source", ""),
+                        "target": el.attrib.get("data-target", ""),
+                        "interaction": el.attrib.get("data-interaction", ""),
+                        "evidence_strength": el.attrib.get("data-evidence-strength", ""),
+                    })
+
+            elif tag == "text":
                 txt = "".join(el.itertext()).strip()
                 if txt:
-                    info["text_labels"].append({
+                    tspans = [
+                        {
+                            "text": (ts.text or "").strip(),
+                            "x": ts.attrib.get("x"),
+                            "y": ts.attrib.get("y"),
+                            "dy": ts.attrib.get("dy"),
+                        }
+                        for ts in el
+                        if ts.tag.split("}")[-1] == "tspan" and (ts.text or "").strip()
+                    ]
+                    rec = {
                         "text": txt,
                         "id": eid,
                         "x": el.attrib.get("x"),
                         "y": el.attrib.get("y"),
-                        "font_style": el.attrib.get("font-style", "normal"),
-                    })
+                        "font_size": el.attrib.get("font-size") or style_map.get("font-size", ""),
+                        "font_family": ff,
+                        "font_style": el.attrib.get("font-style") or style_map.get("font-style", "normal"),
+                        "fill": el.attrib.get("fill") or style_map.get("fill", ""),
+                        "class": cls_attr,
+                        "parent_g_id": _nearest_g_id(el),
+                        **({"tspans": tspans} if tspans else {}),
+                    }
+                    info["text_labels"].append(rec)
+                    texts_inv.append(rec)
+
+            elif tag in ("path", "line", "polyline"):
+                stroke = el.attrib.get("stroke") or style_map.get("stroke", "")
+                sw = el.attrib.get("stroke-width") or style_map.get("stroke-width", "")
+                dash = el.attrib.get("stroke-dasharray") or style_map.get("stroke-dasharray", "")
+                mend = el.attrib.get("marker-end") or style_map.get("marker-end", "")
+                mstart = el.attrib.get("marker-start") or style_map.get("marker-start", "")
+                if tag == "path":
+                    geom = (el.attrib.get("d") or "")[:90]
+                elif tag == "line":
+                    geom = f"({el.attrib.get('x1')},{el.attrib.get('y1')})->({el.attrib.get('x2')},{el.attrib.get('y2')})"
+                else:
+                    geom = (el.attrib.get("points") or "")[:90]
+                vectors_inv.append({
+                    "tag": tag,
+                    "id": eid,
+                    "stroke": stroke,
+                    "stroke_width": sw,
+                    "stroke_dasharray": dash,
+                    "marker_end": mend,
+                    "marker_start": mstart,
+                    "fill": el.attrib.get("fill") or style_map.get("fill", ""),
+                    "class": cls_attr,
+                    "parent_g_id": _nearest_g_id(el),
+                    "geom": geom,
+                })
+
         info["editable_text_count"] = len(info["text_labels"])
         info["fonts"] = sorted(fonts)
+        info["markers"] = markers_inv
+        info["css_classes"] = sorted(css_classes)
+        info["groups"] = groups_inv[:80]
+        info["vector_count"] = len(vectors_inv)
+
+        if out_dir is not None:
+            inv_full = {
+                "file": str(svg_path),
+                "name": svg_path.name,
+                "width": info["width"],
+                "height": info["height"],
+                "viewBox": info["viewBox"],
+                "fonts": info["fonts"],
+                "css_classes": info["css_classes"],
+                "style_blocks": css_blocks,
+                "markers": markers_inv,
+                "groups": groups_inv,
+                "texts": texts_inv,
+                "vectors": vectors_inv[:400],
+                "semantic_nodes": info["semantic_nodes"],
+                "semantic_edges": info["semantic_edges"],
+            }
+            inv_path = out_dir / f"{svg_path.stem}_svg_inventory.json"
+            save_json(inv_path, inv_full)
+            info["svg_inventory_file"] = str(inv_path)
+
         if info["editable_text_count"] == 0:
             info["warnings"].append("SVG contains zero <text> elements (may be outlined paths or non-editable).")
     except Exception as e:
@@ -692,10 +847,10 @@ def main() -> int:
                 lines.append(" | ".join(f"{k}={v}" for k, v in row.items()))
             corpus_parts.append("\n".join(lines) + "\n")
 
-    # Inspect existing SVGs (edit mode)
+    # Inspect existing SVGs (forensic DOM inventory for Mode C edit!)
     svg_reports: List[Dict[str, Any]] = []
     for sp in svgs:
-        srep = inspect_svg(sp)
+        srep = inspect_svg(sp, out_dir=out_dir)
         svg_reports.append(srep)
         if srep.get("status") == "ok" and srep.get("text_labels"):
             lines = [f"===== [EXISTING SVG: {sp.name}] ====="]

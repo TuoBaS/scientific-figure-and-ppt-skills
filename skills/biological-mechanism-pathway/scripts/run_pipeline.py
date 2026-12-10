@@ -186,18 +186,29 @@ def run_audit_existing_mode(args: argparse.Namespace, work_dir: Path, out_dir: P
 
     svg_meta = _extract_svg_metadata(target_svg)
 
-    # Load optional case_json, spec, provenance_json, change_records_json
+    # Load optional case_json, spec, provenance_json (auto-loaded from work_dir/provenance.json!), change_records_json
     case_data = load_json(args.case_json) if (args.case_json and Path(args.case_json).exists()) else {}
     raw_spec: Dict[str, Any] = load_json(args.spec) if (args.spec and Path(args.spec).exists()) else {}
-    prov_data: Dict[str, Any] = load_json(args.provenance_json) if (args.provenance_json and Path(args.provenance_json).exists()) else {}
+    prov_path = Path(args.provenance_json) if args.provenance_json else (work_dir / "provenance.json")
+    prov_data: Dict[str, Any] = load_json(prov_path) if prov_path.exists() else {}
 
     change_records: List[Dict[str, Any]] = []
-    if args.change_records_json and Path(args.change_records_json).exists():
-        cr_raw = load_json(args.change_records_json)
+    surgical_diff_meta: Dict[str, Any] = {}
+    cr_path = Path(args.change_records_json) if args.change_records_json else None
+    if not cr_path:
+        for cand in (work_dir / "pathway_diff.json", work_dir / "change_records.json"):
+            if cand.exists():
+                cr_path = cand
+                break
+    if cr_path and cr_path.exists():
+        cr_raw = load_json(cr_path)
         if isinstance(cr_raw, list):
             change_records = cr_raw
         elif isinstance(cr_raw, dict):
             change_records = list(cr_raw.get("change_records") or cr_raw.get("changes") or [])
+            for mk in ("untouched_xml_preservation_pct", "collateral_damage_count", "collateral_damage", "untouched_groups_total", "untouched_groups_preserved"):
+                if mk in cr_raw:
+                    surgical_diff_meta[mk] = cr_raw[mk]
     elif args.starting_svg and Path(args.starting_svg).exists():
         change_records = _compute_svg_text_diff(Path(args.starting_svg), target_svg)
 
@@ -235,6 +246,19 @@ def run_audit_existing_mode(args: argparse.Namespace, work_dir: Path, out_dir: P
         "change_records": change_records,
     }
     prov_paths = write_provenance_and_gold_standard(spec, build_meta, out_dir)
+    # Enrich pathway_diff.json with C14N XML SHA-256 preservation metrics if present
+    if prov_paths.get("pathway_diff_json") and Path(prov_paths["pathway_diff_json"]).exists():
+        diff_obj = load_json(prov_paths["pathway_diff_json"])
+        if surgical_diff_meta:
+            diff_obj.update(surgical_diff_meta)
+        elif args.starting_svg and Path(args.starting_svg).exists():
+            from render_and_audit import _compare_untouched_svg_groups  # noqa: E402
+            ep = _compare_untouched_svg_groups(Path(args.starting_svg), target_svg, change_records=change_records)
+            if ep.get("checked"):
+                for mk in ("untouched_xml_preservation_pct", "collateral_damage_count", "collateral_damage", "untouched_groups_total", "untouched_groups_preserved"):
+                    if mk in ep:
+                        diff_obj[mk] = ep[mk]
+        save_json(prov_paths["pathway_diff_json"], diff_obj)
     manifest = {**build_meta, "artifacts": prov_paths}
     manifest_p = out_dir / "build_manifest.json"
     save_json(manifest_p, manifest)
@@ -280,10 +304,11 @@ def run_audit_existing_mode(args: argparse.Namespace, work_dir: Path, out_dir: P
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run full biological-mechanism-pathway pipeline (Path A declarative or Path B --audit-existing).")
     ap.add_argument("--spec", help="Path to pathway_spec.json (required for Path A; optional metadata for Path B)")
-    ap.add_argument("--audit-existing", action="store_true", help="Path B escape hatch: audit, render & package an existing bespoke/edited SVG")
-    ap.add_argument("--svg", help="Path to existing bespoke/edited SVG (required when --audit-existing is set)")
-    ap.add_argument("--provenance-json", help="Optional provenance JSON (entities/interactions/sources/uncertainty) for --audit-existing")
-    ap.add_argument("--change-records-json", help="Optional change_records JSON for --audit-existing edit tracking")
+    ap.add_argument("--audit-existing", action="store_true", help="Mode B/C: audit, render & package a pathway_kit.py bespoke SVG or surgically edited SVG")
+    ap.add_argument("--svg", help="Path to existing bespoke/edited SVG (for --audit-existing)")
+    ap.add_argument("--surgical-ops", help="Mode C shortcut: JSON file of surgical ops to apply to --starting-svg via svg_surgical.py before auditing")
+    ap.add_argument("--provenance-json", help="Optional provenance JSON (auto-loads work-dir/provenance.json if omitted)")
+    ap.add_argument("--change-records-json", help="Optional change_records/pathway_diff JSON (auto-loads work-dir/pathway_diff.json if omitted)")
     ap.add_argument("--work-dir", required=True, help="Scratch working directory (/app/work)")
     ap.add_argument("--out-dir", required=True, help="Final deliverable output directory (/app/output)")
     ap.add_argument("--case-json", help="Optional path to /input/case.json")
@@ -300,6 +325,28 @@ def main() -> int:
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     py = [sys.executable, "-B"]
+
+    if args.surgical_ops:
+        if not args.starting_svg or not Path(args.starting_svg).exists():
+            print(f"[PIPELINE_FAIL] --surgical-ops requires an existing --starting-svg (got: {args.starting_svg!r})")
+            return 2
+        edited_svg = out_dir / args.svg_name
+        diff_work = work_dir / "pathway_diff.json"
+        ch_work = work_dir / "change_records.json"
+        rc_surg = _run(py + [
+            str(SCRIPT_DIR / "svg_surgical.py"),
+            "--starting-svg", str(args.starting_svg),
+            "--ops", str(args.surgical_ops),
+            "--out-svg", str(edited_svg),
+            "--out-diff", str(diff_work),
+            "--out-changes", str(ch_work),
+        ])
+        if rc_surg != 0:
+            print(f"[PIPELINE_FAIL] svg_surgical.py exited with code {rc_surg}")
+            return rc_surg
+        args.svg = str(edited_svg)
+        args.change_records_json = str(diff_work)
+        return run_audit_existing_mode(args, work_dir, out_dir, py)
 
     if args.audit_existing:
         return run_audit_existing_mode(args, work_dir, out_dir, py)

@@ -915,18 +915,62 @@ def _rect_boundary_point(cx: float, cy: float, w: float, h: float, target_x: flo
     return (cx + dx * t, cy + dy * t)
 
 
+def _visual_node_bounds(entity: Dict[str, Any], pos: Dict[str, float]) -> Dict[str, float]:
+    """Return true drawn visual contour box so arrows land flush on receptors/genes/capsules."""
+    et = entity["entity_type"]
+    cx, cy, w, h = pos["cx"], pos["cy"], pos["w"], pos["h"]
+    if et == "receptor":
+        # Drawn cup runs from cy-38 to cy+40
+        vh = 78.0
+        return {"cx": cx, "cy": cy + 1.0, "w": max(52.0, w * 0.72), "h": vh, "x": cx - max(26.0, w * 0.36), "y": cy - 38.0}
+    if et == "receptor_gpcr":
+        vh = 72.0
+        return {"cx": cx, "cy": cy, "w": max(64.0, w * 0.78), "h": vh, "x": cx - max(32.0, w * 0.39), "y": cy - 36.0}
+    if et == "receptor_channel":
+        vh = 68.0
+        return {"cx": cx, "cy": cy, "w": max(58.0, w * 0.76), "h": vh, "x": cx - max(29.0, w * 0.38), "y": cy - 34.0}
+    if et == "receptor_rtk":
+        vh = 98.0
+        return {"cx": cx, "cy": cy + 1.0, "w": max(66.0, w * 0.76), "h": vh, "x": cx - max(33.0, w * 0.38), "y": cy - 49.0}
+    return pos
+
+
+def _has_top_left_data_badge(entity: Dict[str, Any], data_encoding: Dict[str, Any]) -> bool:
+    if entity["entity_type"] == "gene":
+        return False  # Gene data badges sit at top-right
+    nc = data_encoding.get("node_color")
+    sig = data_encoding.get("node_significance")
+    data = entity.get("data") or {}
+    if isinstance(nc, dict) and nc.get("field") and data.get(nc["field"]) is not None:
+        return True
+    if isinstance(sig, dict) and sig.get("field") and data.get(sig["field"]) is not None:
+        return True
+    return False
+
+
+def _clear_data_badge_corner(px: float, py: float, entity: Dict[str, Any], pos: Dict[str, float], data_encoding: Dict[str, Any]) -> Tuple[float, float]:
+    """Shift edge anchor slightly away from top-left data badge pill (-1.4, +2.1) so lines never clip badges."""
+    if not _has_top_left_data_badge(entity, data_encoding):
+        return (px, py)
+    badge_right = pos["x"] + min(pos["w"] * 0.48, 56.0)
+    badge_bottom = pos["y"] + 12.0
+    if px <= badge_right and py <= badge_bottom:
+        return (min(pos["x"] + pos["w"] - 14.0, max(pos["cx"], badge_right + 8.0)), py)
+    return (px, py)
+
+
 def _draw_endpoint_glyph(endpoint: str, ex: float, ey: float, angle_rad: float, color: str, stroke_w: float) -> str:
-    """Draw explicit geometric SVG endpoint (triangle, T-bar, open circle, chevron, cross) rotated to angle_rad."""
+    """Draw explicit geometric SVG endpoint (triangle, bold T-bar, open circle, chevron, cross) rotated to angle_rad."""
     ca, sa = math.cos(angle_rad), math.sin(angle_rad)
 
     def rot(lx: float, ly: float) -> Tuple[float, float]:
         return (ex + lx * ca - ly * sa, ey + lx * sa + ly * ca)
 
     if endpoint == "tbar":
-        # Crisp perpendicular T-bar (SBGN inhibition glyph)
-        p1 = rot(0.0, -9.0)
-        p2 = rot(0.0, 9.0)
-        return f'<line x1="{p1[0]:.1f}" y1="{p1[1]:.1f}" x2="{p2[0]:.1f}" y2="{p2[1]:.1f}" stroke="{color}" stroke-width="{max(2.8, stroke_w+0.9):.1f}" stroke-linecap="round" data-glyph="tbar"/>'
+        # Bold crisp perpendicular T-bar (SBGN inhibition glyph, 17px wide)
+        p1 = rot(0.0, -8.5)
+        p2 = rot(0.0, 8.5)
+        return f'<line x1="{p1[0]:.1f}" y1="{p1[1]:.1f}" x2="{p2[0]:.1f}" y2="{p2[1]:.1f}" stroke="{color}" stroke-width="{max(3.3, stroke_w+1.1):.1f}" stroke-linecap="round" data-glyph="tbar"/>'
     if endpoint == "open_circle":
         # SBGN catalysis open circle
         c = rot(-5.5, 0.0)
@@ -968,9 +1012,11 @@ def _edge_stroke_width(edge: Dict[str, Any], data_encoding: Dict[str, Any]) -> f
             vmin = float(ew.get("vmin", 0.0))
             vmax = float(ew.get("vmax", 1.0))
             t = max(0.0, min(1.0, (w - vmin) / max(1e-9, vmax - vmin)))
-            return round(1.6 + t * 3.0, 2)
+            return round(1.8 + t * 2.8, 2)
         except (TypeError, ValueError):
             pass
+    if edge.get("interaction") in ("inhibition", "dephosphorylation", "feedback_negative"):
+        return 2.5
     return 2.2
 
 
@@ -1085,14 +1131,18 @@ def _draw_edges(spec: Dict[str, Any], layout: Dict[str, Any], font_stack: str) -
                 c2x, c2y = sx + (ex - sx) * 0.6, ey
                 angle = math.atan2(ey - c2y, ex - c2x)
             else:
-                # Vertical / diagonal downstream flow
-                sx, sy = _rect_boundary_point(sp["cx"], sp["cy"], sp["w"], sp["h"], tp["cx"], tp["cy"], pad=2.5)
-                ex, ey = _rect_boundary_point(tp["cx"], tp["cy"], tp["w"], tp["h"], sp["cx"], sp["cy"], pad=4.5)
-                if dy > 45.0 and abs(dx) < 240.0:
-                    sx = sp["cx"] + max(-sp["w"] * 0.28, min(sp["w"] * 0.28, dx * 0.25))
-                    sy = sp["y"] + sp["h"] + 2.5
-                    ex = tp["cx"] - max(-tp["w"] * 0.28, min(tp["w"] * 0.28, dx * 0.25))
-                    ey = tp["y"] - 4.5
+                # Vertical / diagonal downstream flow anchored to true visual contours
+                vsp = _visual_node_bounds(entity_map[sid], sp)
+                vtp = _visual_node_bounds(entity_map[tid], tp)
+                sx, sy = _rect_boundary_point(vsp["cx"], vsp["cy"], vsp["w"], vsp["h"], vtp["cx"], vtp["cy"], pad=2.0)
+                ex, ey = _rect_boundary_point(vtp["cx"], vtp["cy"], vtp["w"], vtp["h"], vsp["cx"], vsp["cy"], pad=2.5)
+                if dy > 45.0 and abs(dx) < 260.0:
+                    sx = vsp["cx"] + max(-vsp["w"] * 0.28, min(vsp["w"] * 0.28, dx * 0.25))
+                    sy = vsp["y"] + vsp["h"] + 2.0
+                    ex = vtp["cx"] - max(-vtp["w"] * 0.28, min(vtp["w"] * 0.28, dx * 0.25))
+                    ey = vtp["y"] - 2.5
+                sx, sy = _clear_data_badge_corner(sx, sy, entity_map[sid], sp, data_encoding)
+                ex, ey = _clear_data_badge_corner(ex, ey, entity_map[tid], tp, data_encoding)
                 # Obstacle avoidance: collect any intermediate node along vertical span and bow cleanly around it!
                 blockers = []
                 for oid, op in node_pos.items():
@@ -1261,7 +1311,7 @@ def _draw_legend(spec: Dict[str, Any], layout: Dict[str, Any], font_stack: str) 
         legend_records.append({"category": "interaction", "key": itype, "label": lbl, "endpoint": ep, "dashed": bool(ispec.get("dashed"))})
         cur_y += 24.0
 
-    # Section 2: Biological Entity Shapes
+    # Section 2: Biological Entity Shapes (strictly deduplicated by visual icon class!)
     cur_y += 8.0
     sec2 = "生物实体图元 (Entities)" if lang == "zh" else "Biological Entities"
     els.append(f'<text x="{lx+14:.1f}" y="{cur_y:.1f}" font-family="{font_stack}" font-size="10.8" font-weight="bold" fill="#334155">{xml_escape(sec2)}</text>')
@@ -1269,9 +1319,26 @@ def _draw_legend(spec: Dict[str, Any], layout: Dict[str, Any], font_stack: str) 
     els.append(f'<line x1="{lx+14:.1f}" y1="{cur_y:.1f}" x2="{lx+lw-14:.1f}" y2="{cur_y:.1f}" stroke="#E2E8F0" stroke-width="1"/>')
     cur_y += 17.0
 
+    receptor_types_used = [et for et in used_etypes if et in ("receptor_rtk", "receptor_gpcr", "receptor_channel", "receptor")]
+    protein_types_used = [et for et in used_etypes if et in ("protein", "kinase")]
+    seen_legend_groups: Set[str] = set()
+
     for etype in used_etypes:
         em = ENTITY_TYPES.get(etype, ENTITY_TYPES["protein"])
         lbl = em["label_zh"] if lang == "zh" else em["label_en"]
+        icon_group = etype
+        if etype in ("receptor_rtk", "receptor_gpcr", "receptor_channel", "receptor"):
+            icon_group = "transmembrane_receptor_group"
+            if len(receptor_types_used) > 1:
+                lbl = "跨膜受体 (RTK / 膜受体)" if lang == "zh" else "Transmembrane Receptor"
+        elif etype in ("protein", "kinase"):
+            icon_group = "protein_kinase_group"
+            if len(protein_types_used) > 1:
+                lbl = "蛋白 / 信号激酶" if lang == "zh" else "Protein / Signaling Kinase"
+        if icon_group in seen_legend_groups:
+            continue
+        seen_legend_groups.add(icon_group)
+
         f_c, s_c = em["default_fill"], em["default_stroke"]
         ix = lx + 38.0
         els.append(f'<g data-legend-entity="{xml_escape(etype)}">')

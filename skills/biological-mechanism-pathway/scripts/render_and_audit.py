@@ -15,6 +15,7 @@ alias resolution and [CONTRACT_GAP] reporting.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -23,7 +24,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -35,6 +36,7 @@ from common_utils import (  # noqa: E402
     SKILL_VERSION,
     detect_cli_tools,
     detect_python_packages,
+    estimate_text_width,
     load_json,
     save_json,
 )
@@ -58,43 +60,103 @@ HARD_BLOCKER_CODES: Set[str] = {
 }
 
 
-def _canonicalize_xml_element(el: ET.Element) -> str:
-    """Canonicalize an XML subtree so attribute reordering never causes false diff mismatches."""
+def _canonicalize_xml_sha256(el: ET.Element) -> str:
+    """Compute SHA-256 of canonicalized XML subtree so attribute reordering never triggers false diffs."""
     raw = ET.tostring(el, encoding="unicode")
     try:
-        return ET.canonicalize(raw, strip_text=True)
+        canon = ET.canonicalize(raw, strip_text=True)
     except Exception:
-        return re.sub(r"\s+", " ", raw).strip()
+        canon = re.sub(r"\s+", " ", raw).strip()
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
-def _compare_untouched_svg_groups(orig_svg: Path, edited_svg: Path) -> Dict[str, Any]:
-    """Compare <g id=...> groups using canonicalized XML to track preserved vs modified groups accurately."""
+def _compare_untouched_svg_groups(
+    orig_svg: Path,
+    edited_svg: Path,
+    change_records: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Compare named <g> groups using C14N XML SHA-256 to measure untouched preservation & collateral damage."""
     try:
         orig_root = ET.parse(str(orig_svg)).getroot()
         edit_root = ET.parse(str(edited_svg)).getroot()
     except Exception:
         return {"checked": False}
-    orig_groups = {
-        el.attrib["id"]: _canonicalize_xml_element(el)
-        for el in orig_root.iter()
-        if el.tag.split("}")[-1] == "g" and el.attrib.get("id") and not el.attrib["id"].startswith("layer-")
-    }
-    edit_groups = {
-        el.attrib["id"]: _canonicalize_xml_element(el)
-        for el in edit_root.iter()
-        if el.tag.split("}")[-1] == "g" and el.attrib.get("id") and not el.attrib["id"].startswith("layer-")
-    }
-    preserved = sum(1 for gid, cxml in orig_groups.items() if edit_groups.get(gid) == cxml)
-    modified = [gid for gid, cxml in orig_groups.items() if gid in edit_groups and edit_groups[gid] != cxml]
+
+    def _g_key(el: ET.Element) -> str:
+        if el.attrib.get("id"):
+            return el.attrib["id"]
+        for k, v in el.attrib.items():
+            if k.endswith("}label") or k == "inkscape:label":
+                return v
+        return ""
+
+    orig_groups: Dict[str, str] = {}
+    orig_el_map: Dict[str, ET.Element] = {}
+    orig_parent = {ch: p for p in orig_root.iter() for ch in p}
+    for el in orig_root.iter():
+        if el.tag.split("}")[-1] == "g":
+            gk = _g_key(el)
+            if gk and not gk.startswith("layer-") and gk not in orig_groups:
+                orig_groups[gk] = _canonicalize_xml_sha256(el)
+                orig_el_map[gk] = el
+
+    edit_groups: Dict[str, str] = {}
+    for el in edit_root.iter():
+        if el.tag.split("}")[-1] == "g":
+            gk = _g_key(el)
+            if gk and not gk.startswith("layer-") and gk not in edit_groups:
+                edit_groups[gk] = _canonicalize_xml_sha256(el)
+
+    # Identify intentionally targeted group IDs from change_records (plus their direct group ancestors)
+    targeted: Set[str] = set()
+    for cr in (change_records or []):
+        t = str(cr.get("target") or "").strip()
+        if not t:
+            continue
+        for cand in (t, f"node-{t}", f"edge-{t}", f"ptm-{t}-0", t.replace("node-", "", 1)):
+            if cand in orig_groups:
+                targeted.add(cand)
+        # Also match groups by inkscape:label, ptm prefix, or text matching target/before
+        b_txt = str(cr.get("before") or "").strip()
+        for gk, gel in orig_el_map.items():
+            ink_lbl = next((v for k, v in gel.attrib.items() if k.endswith("}label") or k == "inkscape:label"), "")
+            if (
+                ink_lbl == t
+                or gk.startswith(f"ptm-{t}")
+                or (b_txt and any("".join(te.itertext()).strip() == b_txt for te in gel.iter() if te.tag.split("}")[-1] == "text"))
+            ):
+                targeted.add(gk)
+                cur = orig_parent.get(gel)
+                while cur is not None:
+                    if cur.tag.split("}")[-1] == "g":
+                        pgk = _g_key(cur)
+                        if pgk in orig_groups:
+                            targeted.add(pgk)
+                    cur = orig_parent.get(cur)
+
+    preserved_all = sum(1 for gid, hval in orig_groups.items() if edit_groups.get(gid) == hval)
+    modified_all = [gid for gid, hval in orig_groups.items() if gid in edit_groups and edit_groups[gid] != hval]
     added = [gid for gid in edit_groups if gid not in orig_groups]
     removed = [gid for gid in orig_groups if gid not in edit_groups]
+
+    untouched_ids = [gid for gid in orig_groups if gid not in targeted]
+    untouched_preserved = [gid for gid in untouched_ids if edit_groups.get(gid) == orig_groups[gid]]
+    collateral = [gid for gid in untouched_ids if edit_groups.get(gid) != orig_groups[gid]]
+    preservation_pct = round(100.0 * len(untouched_preserved) / len(untouched_ids), 2) if untouched_ids else 100.0
+
     return {
         "checked": True,
         "original_groups": len(orig_groups),
-        "preserved_identical_groups": preserved,
-        "modified_groups": len(modified),
+        "preserved_identical_groups": preserved_all,
+        "modified_groups": len(modified_all),
         "added_groups": len(added),
         "removed_groups": len(removed),
+        "untouched_groups_total": len(untouched_ids),
+        "untouched_groups_preserved": len(untouched_preserved),
+        "untouched_xml_preservation_pct": preservation_pct,
+        "collateral_damage_count": len(collateral),
+        "collateral_damage": len(collateral) > 0,
+        "collateral_group_ids": collateral[:15],
     }
 
 
@@ -335,6 +397,7 @@ def audit_svg_dom(
     mode: str = "create",
     audit_existing: bool = False,
     starting_svg: Optional[str] = None,
+    change_records: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     errors: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
@@ -468,16 +531,98 @@ def audit_svg_dom(
                     overlap_pairs += 1
                     add_warn("node_overlap_advisory", f"Borderline node bounding-box overlap ({ratio*100:.1f}%) between '{id1}' and '{id2}'.", f"{id1}<->{id2}")
 
+    # Non-blocking visual_craft_metrics: duplicate legend entries, edge-badge collisions, text overlaps
+    duplicate_legend_entries = 0
+    legend_group = next((el for el in root.iter() if el.attrib.get("id") == "layer-legend"), None)
+    if legend_group is not None:
+        seen_leg_labels: Set[str] = set()
+        seen_leg_icon_groups: Set[str] = set()
+        for lg in legend_group.iter():
+            if lg.tag.split("}")[-1] == "g" and (lg.attrib.get("data-legend-entity") or lg.attrib.get("data-legend-interaction")):
+                ltxt = " ".join("".join(t.itertext()).strip() for t in lg.iter() if t.tag.split("}")[-1] == "text").strip().lower()
+                et_k = lg.attrib.get("data-legend-entity", "")
+                if ltxt:
+                    if ltxt in seen_leg_labels:
+                        duplicate_legend_entries += 1
+                    seen_leg_labels.add(ltxt)
+                if et_k:
+                    ig = "receptor_grp" if et_k in ("receptor_rtk", "receptor_gpcr", "receptor_channel", "receptor") else ("prot_grp" if et_k in ("protein", "kinase") else et_k)
+                    if ig in seen_leg_icon_groups:
+                        duplicate_legend_entries += 1
+                    seen_leg_icon_groups.add(ig)
+
+    # Edge-endpoint vs floating data-badge collision count
+    badge_boxes: List[Tuple[float, float, float, float]] = []
+    for el in root.iter():
+        eid_a = el.attrib.get("id", "")
+        if el.tag.split("}")[-1] == "g" and eid_a.startswith(("databadge-", "databage-")):
+            bb = _node_bbox_from_svg_group(el)
+            if bb:
+                badge_boxes.append(bb)
+    edge_badge_collisions = 0
+    for el in root.iter():
+        if el.tag.split("}")[-1] == "g" and el.attrib.get("data-interaction"):
+            for p_el in el.iter():
+                if p_el.tag.split("}")[-1] == "path":
+                    nums = [float(v) for v in re.findall(r"[-+]?\d+(?:\.\d+)?", p_el.attrib.get("d", ""))]
+                    if len(nums) >= 4:
+                        for px, py in ((nums[0], nums[1]), (nums[-2], nums[-1])):
+                            for bx0, by0, bx1, by1 in badge_boxes:
+                                if (bx0 - 2.0) <= px <= (bx1 + 2.0) and (by0 - 2.0) <= py <= (by1 + 2.0):
+                                    edge_badge_collisions += 1
+
+    # Text label bounding-box overlap pairs (excluding transformed groups and micro-badges)
+    text_boxes: List[Tuple[float, float, float, float]] = []
+    for tel in text_elements:
+        if _has_ancestor_transform(tel) or "x" not in tel.attrib or "y" not in tel.attrib:
+            continue
+        txt = "".join(tel.itertext()).strip()
+        if len(txt) < 2:
+            continue
+        try:
+            tx = float(tel.attrib["x"])
+            ty = float(tel.attrib["y"])
+            fs = float(re.sub(r"[^0-9.]", "", tel.attrib.get("font-size", "11")) or 11)
+        except ValueError:
+            continue
+        tw = estimate_text_width(txt, fs, bold=(tel.attrib.get("font-weight") == "bold"))
+        anchor = tel.attrib.get("text-anchor", "start")
+        x0 = tx - tw / 2.0 if anchor == "middle" else (tx - tw if anchor == "end" else tx)
+        text_boxes.append((x0, ty - fs * 0.85, x0 + tw, ty + fs * 0.2))
+    text_overlap_pairs = 0
+    for i in range(len(text_boxes)):
+        x1a, y1a, x1b, y1b = text_boxes[i]
+        a1 = max(1.0, (x1b - x1a) * (y1b - y1a))
+        for j in range(i + 1, len(text_boxes)):
+            x2a, y2a, x2b, y2b = text_boxes[j]
+            ix = max(0.0, min(x1b, x2b) - max(x1a, x2a))
+            iy = max(0.0, min(y1b, y2b) - max(y1a, y2a))
+            if ix * iy > 0:
+                a2 = max(1.0, (x2b - x2a) * (y2b - y2a))
+                if (ix * iy) / min(a1, a2) > 0.25:
+                    text_overlap_pairs += 1
+
     edit_preservation = (
-        _compare_untouched_svg_groups(Path(starting_svg), svg_path)
+        _compare_untouched_svg_groups(Path(starting_svg), svg_path, change_records=change_records)
         if (starting_svg and Path(starting_svg).exists())
         else None
     )
+
+    visual_craft_metrics: Dict[str, Any] = {
+        "duplicate_legend_entries": duplicate_legend_entries,
+        "edge_badge_collisions": edge_badge_collisions,
+        "text_overlap_pairs": text_overlap_pairs,
+    }
+    if edit_preservation and edit_preservation.get("checked"):
+        visual_craft_metrics["untouched_xml_preservation_pct"] = edit_preservation["untouched_xml_preservation_pct"]
+        visual_craft_metrics["collateral_damage_count"] = edit_preservation["collateral_damage_count"]
+        visual_craft_metrics["collateral_damage"] = edit_preservation["collateral_damage"]
 
     return {
         "ok": len([e for e in errors if e["hard_blocker"]]) == 0,
         "errors": errors,
         "warnings": warnings,
+        "visual_craft_metrics": visual_craft_metrics,
         "metrics": {
             "width": w,
             "height": h,
@@ -816,6 +961,7 @@ def main() -> int:
         mode=str(build_manifest.get("mode") or spec.get("mode") or "create"),
         audit_existing=bool(build_manifest.get("audit_existing")),
         starting_svg=build_manifest.get("starting_svg") or spec.get("starting_svg"),
+        change_records=build_manifest.get("change_records") or [],
     )
     vis_audit = audit_png_and_pdf(render_meta.get("png_path"), render_meta.get("pdf_path"))
 
@@ -833,6 +979,7 @@ def main() -> int:
         "errors": all_errors,
         "warnings": all_warnings,
         "svg_metrics": dom_audit["metrics"],
+        "visual_craft_metrics": dom_audit.get("visual_craft_metrics", {}),
         "visual_metrics": vis_audit["metrics"],
         "passed": len(hard_blockers) == 0,
     }
