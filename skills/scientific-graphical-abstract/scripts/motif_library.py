@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ga_common import (
     estimate_text_width,
+    format_nice_tick,
+    nice_ticks,
     slugify,
     wcag_contrast_ratio,
     wrap_text,
@@ -176,31 +178,58 @@ def render_motif(
         col_w = (w - 24.0 - gap) / 2.0
         lx = x + 12.0
         rx_pos = lx + col_w + gap
-        inner_y = y + 10.0
-        inner_h = vh - 20.0
+        # Keep card visually balanced (avoid huge empty vertical slabs on tall 4-panel cards)
+        max_card_h = max(140.0, min(vh - 20.0, col_w * 2.15))
+        inner_y = y + (vh - max_card_h) / 2.0
+        inner_h = max_card_h
         neg = palette.get("alert_negative", "#B91C1C")
         pos = palette.get("alert_positive", "#0F766E")
         pos_bg = palette.get("accent_result_soft", "#ECFDF5")
+        hdr_h = min(32.0, inner_h * 0.22)
         parts.append(
-            f'<rect x="{lx:.1f}" y="{inner_y:.1f}" width="{col_w:.1f}" height="{inner_h:.1f}" rx="6" fill="#FEF2F2" stroke="{neg}" stroke-opacity="0.45" stroke-width="1.2"/>'
-            f'<rect x="{rx_pos:.1f}" y="{inner_y:.1f}" width="{col_w:.1f}" height="{inner_h:.1f}" rx="6" fill="{pos_bg}" stroke="{pos}" stroke-opacity="0.55" stroke-width="1.4"/>'
+            f'<rect x="{lx:.1f}" y="{inner_y:.1f}" width="{col_w:.1f}" height="{inner_h:.1f}" rx="7" fill="#FEF2F2" stroke="{neg}" stroke-opacity="0.45" stroke-width="1.3"/>'
+            f'<rect x="{lx:.1f}" y="{inner_y:.1f}" width="{col_w:.1f}" height="{hdr_h:.1f}" rx="7" fill="{neg}" fill-opacity="0.12"/>'
+            f'<rect x="{rx_pos:.1f}" y="{inner_y:.1f}" width="{col_w:.1f}" height="{inner_h:.1f}" rx="7" fill="{pos_bg}" stroke="{pos}" stroke-opacity="0.55" stroke-width="1.4"/>'
+            f'<rect x="{rx_pos:.1f}" y="{inner_y:.1f}" width="{col_w:.1f}" height="{hdr_h:.1f}" rx="7" fill="{pos}" fill-opacity="0.14"/>'
         )
         # Left red X emblem & Right green check emblem
-        em_y = inner_y + min(24.0, inner_h * 0.25)
-        r_em = min(11.0, inner_h * 0.14)
+        em_y = inner_y + hdr_h / 2.0
+        r_em = min(10.5, hdr_h * 0.36)
         parts.append(
             f'<circle cx="{lx + col_w / 2:.1f}" cy="{em_y:.1f}" r="{r_em:.1f}" fill="{neg}"/>'
-            f'<path d="M{lx + col_w / 2 - 4.5:.1f},{em_y - 4.5:.1f} L{lx + col_w / 2 + 4.5:.1f},{em_y + 4.5:.1f} '
-            f'M{lx + col_w / 2 + 4.5:.1f},{em_y - 4.5:.1f} L{lx + col_w / 2 - 4.5:.1f},{em_y + 4.5:.1f}" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>'
+            f'<path d="M{lx + col_w / 2 - 4.2:.1f},{em_y - 4.2:.1f} L{lx + col_w / 2 + 4.2:.1f},{em_y + 4.2:.1f} '
+            f'M{lx + col_w / 2 + 4.2:.1f},{em_y - 4.2:.1f} L{lx + col_w / 2 - 4.2:.1f},{em_y + 4.2:.1f}" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>'
             f'<circle cx="{rx_pos + col_w / 2:.1f}" cy="{em_y:.1f}" r="{r_em:.1f}" fill="{pos}"/>'
-            f'<path d="M{rx_pos + col_w / 2 - 5:.1f},{em_y:.1f} L{rx_pos + col_w / 2 - 1.5:.1f},{em_y + 4:.1f} L{rx_pos + col_w / 2 + 5.5:.1f},{em_y - 4:.1f}" fill="none" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
+            f'<path d="M{rx_pos + col_w / 2 - 4.6:.1f},{em_y:.1f} L{rx_pos + col_w / 2 - 1.2:.1f},{em_y + 3.8:.1f} L{rx_pos + col_w / 2 + 5.2:.1f},{em_y - 3.8:.1f}" fill="none" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
         )
-        parts.append(_pill_label(lx + col_w / 2, inner_y + inner_h * 0.56, _label(labels, 0, "Conventional"), fs, font_stack, "#FFFFFF", neg, txt_dark, col_w - 8, f"{gid}_l0", provenance, text_boxes, bold=True))
-        parts.append(_pill_label(rx_pos + col_w / 2, inner_y + inner_h * 0.56, _label(labels, 1, "This Work"), fs, font_stack, "#FFFFFF", pos, txt_dark, col_w - 8, f"{gid}_l1", provenance, text_boxes, bold=True))
+        # Subtle visual iconography when tall enough (spiking instability bars vs smooth stabilized curve)
+        if inner_h >= 165.0:
+            gy = inner_y + hdr_h + (inner_h - hdr_h) * 0.25
+            gw_i = min(col_w * 0.68, 76.0)
+            # Left: jagged instability / high-burden spike waveform
+            gx0 = lx + (col_w - gw_i) / 2.0
+            pts_bad = f"{gx0:.1f},{gy + 12:.1f} {gx0 + gw_i * 0.22:.1f},{gy - 14:.1f} {gx0 + gw_i * 0.45:.1f},{gy + 8:.1f} {gx0 + gw_i * 0.72:.1f},{gy - 18:.1f} {gx0 + gw_i:.1f},{gy - 6:.1f}"
+            parts.append(
+                f'<rect x="{gx0 - 6:.1f}" y="{gy - 22:.1f}" width="{gw_i + 12:.1f}" height="40" rx="5" fill="#FFFFFF" fill-opacity="0.72" stroke="{neg}" stroke-opacity="0.22"/>'
+                f'<polyline points="{pts_bad}" fill="none" stroke="{neg}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+            )
+            # Right: smooth stabilized attenuation curve
+            gx1 = rx_pos + (col_w - gw_i) / 2.0
+            parts.append(
+                f'<rect x="{gx1 - 6:.1f}" y="{gy - 22:.1f}" width="{gw_i + 12:.1f}" height="40" rx="5" fill="#FFFFFF" fill-opacity="0.78" stroke="{pos}" stroke-opacity="0.28"/>'
+                f'<path d="M{gx1:.1f},{gy - 12:.1f} C{gx1 + gw_i * 0.35:.1f},{gy - 10:.1f} {gx1 + gw_i * 0.55:.1f},{gy + 10:.1f} {gx1 + gw_i:.1f},{gy + 11:.1f}" fill="none" stroke="{pos}" stroke-width="2.4" stroke-linecap="round"/>'
+                f'<circle cx="{gx1 + gw_i:.1f}" cy="{gy + 11:.1f}" r="3.5" fill="{pos}"/>'
+            )
+            pill_y = inner_y + hdr_h + (inner_h - hdr_h) * 0.62
+        else:
+            pill_y = inner_y + hdr_h + (inner_h - hdr_h) * 0.46
+
+        parts.append(_pill_label(lx + col_w / 2, pill_y, _label(labels, 0, "Conventional"), fs, font_stack, "#FFFFFF", neg, txt_dark, col_w - 8, f"{gid}_l0", provenance, text_boxes, bold=True))
+        parts.append(_pill_label(rx_pos + col_w / 2, pill_y, _label(labels, 1, "This Work"), fs, font_stack, "#FFFFFF", pos, txt_dark, col_w - 8, f"{gid}_l1", provenance, text_boxes, bold=True))
         if len(labels) >= 3 and inner_h >= 96:
-            parts.append(_plain_text(lx + col_w / 2, inner_y + inner_h - 10, _label(labels, 2, ""), max(13.0, fs - 0.5), font_stack, neg, "#FEF2F2", "middle", f"{gid}_l2", "motif_sub", provenance, text_boxes, max_w=col_w - 8))
+            parts.append(_plain_text(lx + col_w / 2, inner_y + inner_h - 12, _label(labels, 2, ""), max(13.0, fs - 0.5), font_stack, neg, "#FEF2F2", "middle", f"{gid}_l2", "motif_sub", provenance, text_boxes, bold=True, max_w=col_w - 8))
         if len(labels) >= 4 and inner_h >= 96:
-            parts.append(_plain_text(rx_pos + col_w / 2, inner_y + inner_h - 10, _label(labels, 3, ""), max(13.0, fs - 0.5), font_stack, pos, pos_bg, "middle", f"{gid}_l3", "motif_sub", provenance, text_boxes, max_w=col_w - 8))
+            parts.append(_plain_text(rx_pos + col_w / 2, inner_y + inner_h - 12, _label(labels, 3, ""), max(13.0, fs - 0.5), font_stack, pos, pos_bg, "middle", f"{gid}_l3", "motif_sub", provenance, text_boxes, bold=True, max_w=col_w - 8))
 
     elif mtype == "catalyst_surface":
         # Crystalline support slab with oxygen vacancy (Ov) + single-atom active site + clean reaction arc
@@ -242,39 +271,48 @@ def render_motif(
         parts.append(_plain_text(cx, slab_y + slab_h - 6.0, _label(labels, 2, "Support Interface"), max(13.0, fs - 0.5), font_stack, txt_dark, soft, "middle", f"{gid}_l2", "motif_sub", provenance, text_boxes, bold=True, max_w=w - 36))
 
     elif mtype == "bio_signaling_cascade":
-        # BioRender-grade biological signaling diagram: bilayer receptor dimer -> kinase (P) -> causal arrow/T-bar -> nucleus
+        # BioRender-grade biological signaling diagram: full-width bilayer + receptor dimer -> kinase (P) -> causal arrow/T-bar -> framed nucleus
         five_tier = (vh >= 230.0 and len(labels) >= 5)
         mem_y = y + vh * (0.23 if five_tier else 0.28)
-        bilayer_h = min(20.0, max(12.0, vh * 0.085))
+        bilayer_h = min(22.0, max(13.0, vh * 0.085))
         nuc_top = y + vh * (0.76 if five_tier else 0.72)
 
-        # Compartment tints: cytoplasm + sculpted nuclear dome
+        # Compartment tints: cytoplasm + cleanly framed sculpted nuclear dome (zero bottom clipping!)
         parts.append(
             f'<rect x="{x + 2:.1f}" y="{mem_y:.1f}" width="{w - 4:.1f}" height="{max(10.0, y + vh - mem_y - 2):.1f}" rx="6" fill="#F8FAFC"/>'
-            f'<path d="M{x + 12:.1f},{y + vh - 3:.1f} Q{cx:.1f},{nuc_top - 14:.1f} {x + w - 12:.1f},{y + vh - 3:.1f} Z" fill="#EDE9FE" fill-opacity="0.72" stroke="#6D28D9" stroke-width="1.5" stroke-dasharray="5,3"/>'
-            f'<path d="M{x + 18:.1f},{y + vh - 3:.1f} Q{cx:.1f},{nuc_top - 8:.1f} {x + w - 18:.1f},{y + vh - 3:.1f}" fill="none" stroke="#6D28D9" stroke-opacity="0.45" stroke-width="1"/>'
+            f'<path d="M{x + 8:.1f},{y + vh - 6:.1f} Q{cx:.1f},{nuc_top - 16:.1f} {x + w - 8:.1f},{y + vh - 6:.1f} Z" fill="#EDE9FE" fill-opacity="0.76" stroke="#6D28D9" stroke-width="1.6" stroke-dasharray="6,3"/>'
+            f'<path d="M{x + 14:.1f},{y + vh - 6:.1f} Q{cx:.1f},{nuc_top - 10:.1f} {x + w - 14:.1f},{y + vh - 6:.1f}" fill="none" stroke="#6D28D9" stroke-opacity="0.45" stroke-width="1.1"/>'
         )
-        # Subtle mitochondrion accent in lower-left cytoplasm when space allows
-        if w >= 250.0 and vh >= 180.0:
-            mx, my = x + 36.0, mem_y + (nuc_top - mem_y) * 0.56
+        # Subtle compartment zone micro-tags for biological clarity
+        if w >= 240.0 and vh >= 210.0:
             parts.append(
-                f'<ellipse cx="{mx:.1f}" cy="{my:.1f}" rx="20" ry="11" transform="rotate(-18 {mx:.1f} {my:.1f})" fill="#FFEDD5" stroke="#EA580C" stroke-width="1.2"/>'
-                f'<path d="M{mx - 12:.1f},{my + 2:.1f} Q{mx - 6:.1f},{my - 5:.1f} {mx:.1f},{my + 1:.1f} T{mx + 12:.1f},{my - 2:.1f}" fill="none" stroke="#EA580C" stroke-width="1.1"/>'
+                f'<text x="{x + 10:.1f}" y="{mem_y + bilayer_h * 0.9 + 15:.1f}" font-family="{xml_escape(font_stack)}" font-size="11.5" font-weight="600" fill="#64748B" data-role="conditions">Cytoplasm</text>'
+                f'<text x="{x + 14:.1f}" y="{y + vh - 12:.1f}" font-family="{xml_escape(font_stack)}" font-size="11.5" font-weight="700" fill="#6D28D9" data-role="conditions">Nucleus</text>'
+            )
+        # Well-proportioned double-membrane mitochondrion with cristae in lower-left cytoplasm
+        if w >= 250.0 and vh >= 180.0:
+            mrx = min(32.0, w * 0.11)
+            mry = min(17.0, vh * 0.048)
+            mx, my = x + mrx + 14.0, mem_y + (nuc_top - mem_y) * 0.56
+            parts.append(
+                f'<ellipse cx="{mx:.1f}" cy="{my:.1f}" rx="{mrx:.1f}" ry="{mry:.1f}" transform="rotate(-14 {mx:.1f} {my:.1f})" fill="#FFEDD5" stroke="#EA580C" stroke-width="1.5"/>'
+                f'<ellipse cx="{mx:.1f}" cy="{my:.1f}" rx="{mrx * 0.82:.1f}" ry="{mry * 0.70:.1f}" transform="rotate(-14 {mx:.1f} {my:.1f})" fill="#FED7AA" fill-opacity="0.5" stroke="#C2410C" stroke-width="1.0"/>'
+                f'<path d="M{mx - mrx * 0.60:.1f},{my + 2:.1f} Q{mx - mrx * 0.28:.1f},{my - mry * 0.50:.1f} {mx:.1f},{my + 1:.1f} T{mx + mrx * 0.60:.1f},{my - 2:.1f}" fill="none" stroke="#C2410C" stroke-width="1.35"/>'
             )
 
-        # Phospholipid bilayer header strip
-        parts.append(f'<rect x="{x + 10:.1f}" y="{mem_y - bilayer_h / 2:.1f}" width="{w - 20:.1f}" height="{bilayer_h:.1f}" rx="3" fill="{soft}" fill-opacity="0.8"/>')
-        n_lip = max(10, int((w - 30) / 13))
-        dx_l = (w - 30) / max(1, n_lip - 1)
+        # Full-width phospholipid bilayer spanning edge-to-edge inside card
+        parts.append(f'<rect x="{x + 4:.1f}" y="{mem_y - bilayer_h / 2:.1f}" width="{w - 8:.1f}" height="{bilayer_h:.1f}" rx="3" fill="{soft}" fill-opacity="0.82"/>')
+        n_lip = max(12, int((w - 14) / 12.5))
+        dx_l = (w - 16) / max(1, n_lip - 1)
         for i in range(n_lip):
-            lx = x + 15 + i * dx_l
+            lx = x + 8 + i * dx_l
             if abs(lx - cx) < 22:
                 continue
             parts.append(
-                f'<circle cx="{lx:.1f}" cy="{mem_y - bilayer_h / 2:.1f}" r="3.6" fill="{primary}" fill-opacity="0.82"/>'
-                f'<circle cx="{lx:.1f}" cy="{mem_y + bilayer_h / 2:.1f}" r="3.6" fill="{primary}" fill-opacity="0.82"/>'
-                f'<line x1="{lx - 1.3:.1f}" y1="{mem_y - bilayer_h / 2 + 3.5:.1f}" x2="{lx - 1.3:.1f}" y2="{mem_y + bilayer_h / 2 - 3.5:.1f}" stroke="{primary}" stroke-width="0.95" stroke-opacity="0.55"/>'
-                f'<line x1="{lx + 1.3:.1f}" y1="{mem_y - bilayer_h / 2 + 3.5:.1f}" x2="{lx + 1.3:.1f}" y2="{mem_y + bilayer_h / 2 - 3.5:.1f}" stroke="{primary}" stroke-width="0.95" stroke-opacity="0.55"/>'
+                f'<circle cx="{lx:.1f}" cy="{mem_y - bilayer_h / 2:.1f}" r="3.7" fill="{primary}" fill-opacity="0.85"/>'
+                f'<circle cx="{lx:.1f}" cy="{mem_y + bilayer_h / 2:.1f}" r="3.7" fill="{primary}" fill-opacity="0.85"/>'
+                f'<line x1="{lx - 1.3:.1f}" y1="{mem_y - bilayer_h / 2 + 3.5:.1f}" x2="{lx - 1.3:.1f}" y2="{mem_y + bilayer_h / 2 - 3.5:.1f}" stroke="{primary}" stroke-width="1.0" stroke-opacity="0.55"/>'
+                f'<line x1="{lx + 1.3:.1f}" y1="{mem_y - bilayer_h / 2 + 3.5:.1f}" x2="{lx + 1.3:.1f}" y2="{mem_y + bilayer_h / 2 - 3.5:.1f}" stroke="{primary}" stroke-width="1.0" stroke-opacity="0.55"/>'
             )
 
         # Sculpted transmembrane receptor dimer + docked extracellular ligand sphere
@@ -385,50 +423,64 @@ def render_motif(
         parts.append(_pill_label(cx, y + vh * 0.84, _label(labels, 2, "Intracellular Cascade"), fs, font_stack, "#CCFBF1", ter, txt_dark, w * 0.78, f"{gid}_l2", provenance, text_boxes, bold=True))
 
     elif mtype in ("cell_organelle", "vesicle_liposome", "nanoparticle_core_shell"):
-        rad = min(w * 0.28, vh * 0.36, 56.0)
-        scx = x + w * 0.34
+        tall_narrow = (vh > w * 1.15)
+        if tall_narrow:
+            rad = min(w * 0.36, vh * 0.21, 76.0)
+            scx = cx
+            scy = y + vh * 0.33
+        else:
+            rad = min(w * 0.28, vh * 0.36, 62.0)
+            scx = x + w * 0.34
+            scy = cy
         # Outer shell / membrane
         parts.append(
-            f'<circle cx="{scx:.1f}" cy="{cy:.1f}" r="{rad:.1f}" fill="{soft}" stroke="{primary}" stroke-width="2.2"/>'
-            f'<circle cx="{scx:.1f}" cy="{cy:.1f}" r="{rad * 0.64:.1f}" fill="{primary}" fill-opacity="0.22" stroke="{primary}" stroke-width="1.3" stroke-dasharray="4,2"/>'
+            f'<circle cx="{scx:.1f}" cy="{scy:.1f}" r="{rad:.1f}" fill="{soft}" stroke="{primary}" stroke-width="2.4"/>'
+            f'<circle cx="{scx:.1f}" cy="{scy:.1f}" r="{rad * 0.72:.1f}" fill="{primary}" fill-opacity="0.16" stroke="{primary}" stroke-width="1.3" stroke-dasharray="4,2"/>'
         )
         if mtype == "cell_organelle":
-            # Sculpted nucleus (with nucleolus) + mitochondrion (with cristae wave)
+            # Sculpted nucleus (with nucleolus + chromatin wave) + mitochondrion (with cristae)
             parts.append(
-                f'<circle cx="{scx - rad * 0.15:.1f}" cy="{cy - rad * 0.08:.1f}" r="{rad * 0.36:.1f}" fill="{primary}" fill-opacity="0.68" stroke="#FFFFFF" stroke-width="1.5"/>'
-                f'<circle cx="{scx - rad * 0.22:.1f}" cy="{cy - rad * 0.12:.1f}" r="{rad * 0.12:.1f}" fill="#FFFFFF" fill-opacity="0.55"/>'
-                f'<ellipse cx="{scx + rad * 0.30:.1f}" cy="{cy + rad * 0.28:.1f}" rx="{rad * 0.24:.1f}" ry="{rad * 0.13:.1f}" fill="{sec}" stroke="#FFFFFF" stroke-width="1.2"/>'
-                f'<path d="M{scx + rad * 0.15:.1f},{cy + rad * 0.28:.1f} Q{scx + rad * 0.24:.1f},{cy + rad * 0.20:.1f} {scx + rad * 0.30:.1f},{cy + rad * 0.28:.1f} T{scx + rad * 0.45:.1f},{cy + rad * 0.28:.1f}" fill="none" stroke="#FFFFFF" stroke-width="1.1"/>'
+                f'<circle cx="{scx - rad * 0.14:.1f}" cy="{scy - rad * 0.08:.1f}" r="{rad * 0.38:.1f}" fill="{primary}" fill-opacity="0.68" stroke="#FFFFFF" stroke-width="1.6"/>'
+                f'<circle cx="{scx - rad * 0.22:.1f}" cy="{scy - rad * 0.12:.1f}" r="{rad * 0.12:.1f}" fill="#FFFFFF" fill-opacity="0.58"/>'
+                f'<ellipse cx="{scx + rad * 0.32:.1f}" cy="{scy + rad * 0.28:.1f}" rx="{rad * 0.27:.1f}" ry="{rad * 0.15:.1f}" fill="{sec}" stroke="#FFFFFF" stroke-width="1.3"/>'
+                f'<path d="M{scx + rad * 0.14:.1f},{scy + rad * 0.28:.1f} Q{scx + rad * 0.23:.1f},{scy + rad * 0.18:.1f} {scx + rad * 0.32:.1f},{scy + rad * 0.28:.1f} T{scx + rad * 0.49:.1f},{scy + rad * 0.28:.1f}" fill="none" stroke="#FFFFFF" stroke-width="1.2"/>'
             )
         else:
-            # Core cargo spheres + radial surface ligands
             for ang in range(0, 360, 45):
                 ar = math.radians(ang)
                 x1 = scx + math.cos(ar) * rad
-                y1 = cy + math.sin(ar) * rad
+                y1 = scy + math.sin(ar) * rad
                 x2 = scx + math.cos(ar) * (rad + 10)
-                y2 = cy + math.sin(ar) * (rad + 10)
+                y2 = scy + math.sin(ar) * (rad + 10)
                 parts.append(
                     f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{sec}" stroke-width="1.6"/>'
-                    f'<circle cx="{x2:.1f}" cy="{y2:.1f}" r="3.2" fill="{sec}"/>'
+                    f'<circle cx="{x2:.1f}" cy="{y2:.1f}" r="3.4" fill="{sec}"/>'
                 )
             for dx_c, dy_c in [(-0.22, -0.18), (0.20, -0.15), (0.0, 0.22), (-0.18, 0.16), (0.22, 0.18)]:
-                parts.append(f'<circle cx="{scx + dx_c * rad:.1f}" cy="{cy + dy_c * rad:.1f}" r="{max(3.5, rad * 0.11):.1f}" fill="{ter}"/>')
+                parts.append(f'<circle cx="{scx + dx_c * rad:.1f}" cy="{scy + dy_c * rad:.1f}" r="{max(3.8, rad * 0.11):.1f}" fill="{ter}"/>')
 
-        # Right callout labels pointing cleanly from cell perimeter to label pills
-        rx_lbl = x + w * 0.74
-        callout_ys = [y + vh * 0.24, y + vh * 0.52, y + vh * 0.80]
-        anchor_y_offsets = [-rad * 0.62, 0.0, rad * 0.62]
         defaults = ["Surface Shell", "Core Payload", "Target Response"] if mtype != "cell_organelle" else ["Membrane", "Nucleus", "Organelle"]
         colors_c = [sec, primary, ter]
-        for idx_c in range(min(3, max(2, len(labels)))):
-            cy_i = callout_ys[idx_c]
-            ay_start = cy + anchor_y_offsets[idx_c]
-            ax_start = scx + math.sqrt(max(1.0, rad * rad - anchor_y_offsets[idx_c] ** 2))
-            parts.append(
-                f'<line x1="{ax_start:.1f}" y1="{ay_start:.1f}" x2="{rx_lbl - w * 0.20:.1f}" y2="{cy_i:.1f}" stroke="{colors_c[idx_c]}" stroke-width="1.4" stroke-dasharray="3,2"/>'
-            )
-            parts.append(_pill_label(rx_lbl, cy_i, _label(labels, idx_c, defaults[idx_c]), max(12.0, fs - 0.5), font_stack, "#FFFFFF", colors_c[idx_c], txt_dark, w * 0.44, f"{gid}_l{idx_c}", provenance, text_boxes, bold=(idx_c == 0)))
+        n_lbl = min(3, max(2, len(labels)))
+        if tall_narrow:
+            # Stacked crisp feature pills below centered cell (zero floating empty void!)
+            stack_top = scy + rad + 26.0
+            stack_step = min(44.0, (y + vh - stack_top - 12.0) / max(1, n_lbl))
+            for idx_c in range(n_lbl):
+                py_i = stack_top + idx_c * stack_step + stack_step * 0.42
+                parts.append(_pill_label(cx, py_i, _label(labels, idx_c, defaults[idx_c]), max(13.0, fs - 0.5), font_stack, "#FFFFFF", colors_c[idx_c], txt_dark, w - 24.0, f"{gid}_l{idx_c}", provenance, text_boxes, bold=(idx_c == 0)))
+        else:
+            rx_lbl = x + w * 0.74
+            callout_ys = [y + vh * 0.24, y + vh * 0.52, y + vh * 0.80]
+            anchor_y_offsets = [-rad * 0.62, 0.0, rad * 0.62]
+            for idx_c in range(n_lbl):
+                cy_i = callout_ys[idx_c]
+                ay_start = scy + anchor_y_offsets[idx_c]
+                ax_start = scx + math.sqrt(max(1.0, rad * rad - anchor_y_offsets[idx_c] ** 2))
+                parts.append(
+                    f'<line x1="{ax_start:.1f}" y1="{ay_start:.1f}" x2="{rx_lbl - w * 0.20:.1f}" y2="{cy_i:.1f}" stroke="{colors_c[idx_c]}" stroke-width="1.4" stroke-dasharray="3,2"/>'
+                )
+                parts.append(_pill_label(rx_lbl, cy_i, _label(labels, idx_c, defaults[idx_c]), max(12.5, fs - 0.5), font_stack, "#FFFFFF", colors_c[idx_c], txt_dark, w * 0.44, f"{gid}_l{idx_c}", provenance, text_boxes, bold=(idx_c == 0)))
 
     elif mtype in ("neural_layers", "encoder_decoder"):
         # Clean layered computational/AI architecture
@@ -727,18 +779,17 @@ def render_mini_chart(
                     e = errs[vi] if vi < len(errs) else 0.0
                     all_y.extend([v - e, v + e])
         xmin, xmax = (min(all_x), max(all_x)) if all_x else (0.0, 1.0)
-        ymin, ymax = (min(0.0, min(all_y)), max(all_y) * 1.15) if all_y else (0.0, 1.0)
+        raw_ymin = min(0.0, min(all_y)) if all_y else 0.0
+        raw_ymax = (max(all_y) * 1.15) if all_y else 1.0
+        ymin, ymax, yticks = nice_ticks(raw_ymin, raw_ymax, max_ticks=5)
         if xmax == xmin:
             xmax = xmin + 1.0
-        if ymax <= ymin:
-            ymax = ymin + 1.0
 
-        # Axes + 3 subtle horizontal gridlines
-        for gi in range(3):
-            gy = py + ph - (gi / 2.0) * ph
-            gval = ymin + (gi / 2.0) * (ymax - ymin)
+        # Axes + clean rounded horizontal gridlines via nice_ticks
+        for gi, gval in enumerate(yticks):
+            gy = py + ph - ((gval - ymin) / max(1e-6, ymax - ymin)) * ph
             parts.append(f'<line x1="{px:.1f}" y1="{gy:.1f}" x2="{px + pw:.1f}" y2="{gy:.1f}" stroke="#E2E8F0" stroke-width="1"/>')
-            parts.append(_plain_text(px - 5, gy + 4, f"{gval:.0f}" if abs(gval) >= 10 else f"{gval:.1f}", fs_tick, font_stack, txt_muted, "#FFFFFF", "end", f"{gid}_yt_{gi}", "chart_axis", provenance, text_boxes))
+            parts.append(_plain_text(px - 5, gy + 4, format_nice_tick(gval), fs_tick, font_stack, txt_muted, "#FFFFFF", "end", f"{gid}_yt_{gi}", "chart_axis", provenance, text_boxes))
         parts.append(
             f'<line x1="{px:.1f}" y1="{py:.1f}" x2="{px:.1f}" y2="{py + ph:.1f}" stroke="{txt_muted}" stroke-width="1.3"/>'
             f'<line x1="{px:.1f}" y1="{py + ph:.1f}" x2="{px + pw:.1f}" y2="{py + ph:.1f}" stroke="{txt_muted}" stroke-width="1.3"/>'
@@ -788,7 +839,7 @@ def render_mini_chart(
                 parts.append(_plain_text(cx_t, py + ph + 16, cat, fs_tick, font_stack, txt_muted, "#FFFFFF", "middle", f"{gid}_xt_{ci}", "chart_axis", provenance, text_boxes, max_w=pw / max(1, len(categories))))
 
     elif series:
-        # Bar or grouped bar chart
+        # Bar or grouped bar chart with nice rounded scientific ticks and balanced vertical aspect
         n_cats = max(len(categories), max((len(s.get("values", [])) for s in series), default=0))
         if not categories:
             categories = [f"G{i + 1}" for i in range(n_cats)]
@@ -799,14 +850,18 @@ def render_mini_chart(
             for vi, v in enumerate(vals):
                 e = errs[vi] if vi < len(errs) else 0.0
                 max_v = max(max_v, v + e)
-        ymax = max_v * 1.28 if max_v > 0 else 1.0
+        _, ymax, yticks = nice_ticks(0.0, max_v * 1.24 if max_v > 0 else 1.0, max_ticks=5)
+        # Keep bar plot aspect balanced inside tall/narrow 4-panel cards
+        if ph > pw * 1.15:
+            capped_ph = max(190.0, pw * 1.08)
+            py = py + (ph - capped_ph) * 0.45
+            ph = capped_ph
 
-        # Gridlines & axes
-        for gi in range(3):
-            gy = py + ph - (gi / 2.0) * ph
-            gval = (gi / 2.0) * ymax
+        # Gridlines & axes via nice_ticks
+        for gi, gval in enumerate(yticks):
+            gy = py + ph - (gval / max(1e-6, ymax)) * ph
             parts.append(f'<line x1="{px:.1f}" y1="{gy:.1f}" x2="{px + pw:.1f}" y2="{gy:.1f}" stroke="#E2E8F0" stroke-width="1"/>')
-            parts.append(_plain_text(px - 5, gy + 4, f"{gval:.0f}" if ymax >= 10 else f"{gval:.1f}", fs_tick, font_stack, txt_muted, "#FFFFFF", "end", f"{gid}_yt_{gi}", "chart_axis", provenance, text_boxes))
+            parts.append(_plain_text(px - 5, gy + 4, format_nice_tick(gval), fs_tick, font_stack, txt_muted, "#FFFFFF", "end", f"{gid}_yt_{gi}", "chart_axis", provenance, text_boxes))
         parts.append(
             f'<line x1="{px:.1f}" y1="{py:.1f}" x2="{px:.1f}" y2="{py + ph:.1f}" stroke="{txt_muted}" stroke-width="1.3"/>'
             f'<line x1="{px:.1f}" y1="{py + ph:.1f}" x2="{px + pw:.1f}" y2="{py + ph:.1f}" stroke="{txt_muted}" stroke-width="1.3"/>'

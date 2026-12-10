@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape as _xml_escape
@@ -131,6 +133,82 @@ def xml_escape(value: Any) -> str:
     if value is None:
         return ""
     return _xml_escape(str(value), {'"': "&quot;", "'": "&apos;"})
+
+
+def nice_ticks(vmin: float, vmax: float, max_ticks: int = 5) -> Tuple[float, float, List[float]]:
+    """Compute clean human-friendly rounded scientific axis ticks (1, 2, 2.5, 5 x 10^k)."""
+    lo, hi = float(vmin), float(vmax)
+    if hi <= lo:
+        hi = lo + 1.0
+    span = hi - lo
+    raw_step = span / max(2, max_ticks - 1)
+    mag = 10.0 ** math.floor(math.log10(raw_step))
+    norm = raw_step / mag
+    if norm <= 1.0:
+        nice_step = 1.0 * mag
+    elif norm <= 2.0:
+        nice_step = 2.0 * mag
+    elif norm <= 2.5:
+        nice_step = 2.5 * mag
+    elif norm <= 5.0:
+        nice_step = 5.0 * mag
+    else:
+        nice_step = 10.0 * mag
+
+    nice_min = math.floor(lo / nice_step + 1e-9) * nice_step
+    nice_max = math.ceil(hi / nice_step - 1e-9) * nice_step
+    if nice_max <= nice_min:
+        nice_max = nice_min + nice_step
+
+    ticks: List[float] = []
+    cur = nice_min
+    limit = 0
+    while cur <= nice_max + nice_step * 1e-6 and limit < 12:
+        val = round(cur, 6)
+        if abs(val) < 1e-9:
+            val = 0.0
+        ticks.append(val)
+        cur += nice_step
+        limit += 1
+    return round(nice_min, 6), round(nice_max, 6), ticks
+
+
+def format_nice_tick(val: float) -> str:
+    """Format a nice axis tick cleanly without trailing .0 noise."""
+    if abs(val) < 1e-9:
+        return "0"
+    if abs(val - round(val)) < 1e-5:
+        return str(int(round(val)))
+    return f"{val:.1f}" if abs(val) >= 1.0 else f"{val:.2g}"
+
+
+def is_nice_tick_sequence(ticks: List[float]) -> bool:
+    """Return True if a sorted numeric tick sequence uses clean rounded intervals (1, 2, 2.5, 5 x 10^k)."""
+    if len(ticks) < 2:
+        return True
+    ordered = sorted(set(round(float(t), 6) for t in ticks))
+    if len(ordered) < 2:
+        return True
+    diffs = [round(ordered[i + 1] - ordered[i], 6) for i in range(len(ordered) - 1)]
+    step = diffs[0]
+    if step <= 0:
+        return False
+    # Allow uniform step (within 2% rounding)
+    if any(abs(d - step) > max(0.02 * step, 1e-5) for d in diffs):
+        return False
+    mag = 10.0 ** math.floor(math.log10(step))
+    norm = step / mag
+    return any(abs(norm - allowed) <= 0.06 for allowed in (1.0, 2.0, 2.5, 5.0, 10.0))
+
+
+def canonical_element_sha256(elem: ET.Element) -> str:
+    """Compute canonicalized XML (C14N) SHA-256 digest so attribute reordering never looks like a mutation."""
+    raw = ET.tostring(elem, encoding="unicode")
+    try:
+        canon = ET.canonicalize(raw, strip_text=True)
+    except Exception:
+        canon = re.sub(r"\s+", " ", raw).strip()
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
 def slugify(text: str, default: str = "item") -> str:

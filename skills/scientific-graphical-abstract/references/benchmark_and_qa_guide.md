@@ -28,12 +28,12 @@ Every scenario is evaluated against **six verifiable checkpoints** aligned to sc
 
 | Capability | Base LLM Agent (Raw Prompt) | Ad-hoc Python / Matplotlib Script | Manual Illustrator / BioRender | `scientific-graphical-abstract` Skill |
 |---|---|---|---|---|
-| **Editable Layered SVG (`<g id>` + live `<text>`)** | Unpredictable; often dumps flat PNG or unnamed inline SVG | Matplotlib SVG groups are noisy & hard to re-edit | Native manual layers (high manual effort) | Deterministic 9-layer semantic `<g>` SVG + live editable `<text>` |
+| **Editable Layered SVG (`<g id>` + live `<text>`)** | Unpredictable; often dumps flat PNG or unnamed inline SVG | Matplotlib SVG groups are noisy & hard to re-edit | Native manual layers (high manual effort) | Deterministic 8–9 layer semantic `<g>` SVG (Mode A & Mode B `ga_kit.py`) + live editable `<text>` |
 | **Zero-Dependency Runtime Stability** | N/A | Breaks on NumPy/matplotlib/font ABI conflicts | Desktop GUI / paid subscription; not automatable | Pure-Python stdlib core + 5-tier renderer fallback |
-| **Biological & Physical Mechanism Motifs** | Crude boxes/arrows; frequent overlaps | Not designed for cell membranes / receptors / catalysis | Highest artistic freedom (manual) | 20 crisp domain motifs (`bio_signaling_cascade`, `catalyst_surface`, etc.) + anti-collision layout |
-| **Direct CSV Replicate Auto-Aggregation & Provenance** | Error-prone manual mental math | Manual scripting per chart; no standard provenance map | Manual external calculation & copy-paste | Native `data_file` `mean_sd`/`mean_sem` aggregation + 1-based CSV row `provenance_map.json` |
-| **Source-Preserving Surgical SVG Edit** | Often rewrites whole file and loses untouched artwork | Not supported | Manual selection & resizing | Declarative `edit_plan` + canonical XML `svg_diff.json` & `change_records.json` |
-| **TOC Thumbnail & Grayscale Print QA** | None | None | Manual export & visual check | Automated `*_toc_thumb.png`, `*_grayscale.png`, WCAG/Deuteranopia & calibrated QA gates |
+| **Biological & Physical Mechanism Motifs** | Crude boxes/arrows; frequent overlaps | Not designed for cell membranes / receptors / catalysis | Highest artistic freedom (manual) | 20 declarative motifs + composable `ga_kit.py` (`draw_lipid_bilayer`, `draw_mitochondrion`, `draw_nucleus`, `draw_protein_node`, `draw_causal_arrow`) |
+| **Direct CSV Replicate Auto-Aggregation & Nice Ticks** | Error-prone manual mental math; ugly ticks | Manual scripting per chart; no standard provenance map | Manual external calculation & copy-paste | Native `data_file` `mean_sd`/`mean_sem` + `nice_ticks` (`0, 50, 100, 150, 200`) + 1-based CSV row `provenance_map.json` |
+| **Universal External Surgical SVG Edit (Mode C)** | Often rewrites whole file and loses untouched artwork | Not supported | Manual selection & resizing | Turn-1 `svg_inventory` + selector/`fix_polarity`/`update_style` + C14N SHA-256 `untouched_xml_preservation_pct == 100%` |
+| **TOC Thumbnail, Grayscale & Craft Diagnostics** | None | None | Manual export & visual check | Automated `*_toc_thumb.png`, `*_grayscale.png`, `qa_report.json` `visual_craft_metrics` (`empty_panel_warning`, `nice_axis_ticks_ok`, `toc_legibility_ok`) |
 
 ### Known Explicit Boundaries
 - **Best suited for**: Single-page scientific Graphical Abstracts, mechanism summaries, journal TOC graphics, grant overviews, and surgical revision/resizing of existing `.svg` figures.

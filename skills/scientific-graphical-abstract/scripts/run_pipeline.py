@@ -15,24 +15,17 @@ from typing import Any, Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_ga_svg import build_graphical_abstract  # noqa: E402
 from edit_ga_svg import apply_surgical_edits  # noqa: E402
-from ga_common import count_editorial_words, normalize_spec, read_json, write_json, write_text_lf  # noqa: E402
+from ga_common import canonical_element_sha256, count_editorial_words, normalize_spec, read_json, write_json, write_text_lf  # noqa: E402
 from render_and_audit import audit_graphical_abstract, write_gold_standard_files  # noqa: E402
 
 
-def _canonical_xml(elem: ET.Element) -> str:
-    raw = ET.tostring(elem, encoding="unicode")
-    try:
-        return ET.canonicalize(raw, strip_text=True)
-    except Exception:
-        return re.sub(r"\s+", " ", raw).strip()
-
-
 def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
-    """Extract element IDs, canonical XML, serialized text content, word count, title, and viewBox."""
+    """Extract element IDs, C14N SHA-256 digests, text content, word count, title, and viewBox."""
     tree = ET.parse(str(svg_path))
     root = tree.getroot()
     ids: Dict[str, str] = {}
-    canonical_by_id: Dict[str, str] = {}
+    sha_by_id: Dict[str, str] = {}
+    leaf_ids: set = set()
     id_texts: Dict[str, str] = {}
     prov_elements: List[Dict[str, Any]] = []
     title = ""
@@ -45,7 +38,9 @@ def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
         eid = elem.attrib.get("id", "")
         if eid:
             ids[eid] = tag
-            canonical_by_id[eid] = _canonical_xml(elem)
+            sha_by_id[eid] = canonical_element_sha256(elem)
+            if tag not in ("g", "svg", "defs"):
+                leaf_ids.add(eid)
         if tag == "text":
             txt = re.sub(r"\s+", " ", "".join(elem.itertext())).strip()
             if txt:
@@ -70,7 +65,8 @@ def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
         "title": title,
         "viewBox": vb,
         "ids": ids,
-        "canonical_by_id": canonical_by_id,
+        "sha_by_id": sha_by_id,
+        "leaf_ids": leaf_ids,
         "id_texts": id_texts,
         "word_count": words,
         "elements": prov_elements,
@@ -79,7 +75,7 @@ def _svg_snapshot(svg_path: Path) -> Dict[str, Any]:
 
 
 def compute_structural_svg_diff(starting_svg: Path, final_svg: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    """Compute structural ID/text/viewBox diff and change_records between original and bespoke-edited SVGs."""
+    """Compute structural ID/text/viewBox diff and C14N XML SHA-256 preservation metrics."""
     before = _svg_snapshot(starting_svg)
     after = _svg_snapshot(final_svg)
     orig_ids = set(before["ids"].keys())
@@ -89,12 +85,21 @@ def compute_structural_svg_diff(starting_svg: Path, final_svg: Path) -> Tuple[Di
     removed = sorted(orig_ids - after_ids)
     modified = sorted(
         eid for eid in preserved
-        if eid in before["id_texts"] and eid in after["id_texts"] and before["id_texts"][eid] != after["id_texts"][eid]
+        if eid in before["leaf_ids"] and before["sha_by_id"].get(eid) != after["sha_by_id"].get(eid)
     )
-    untouched = sorted(
+    # Also capture text-only changes if <text> wasn't in leaf_ids
+    for eid in preserved:
+        if eid not in modified and eid in before["id_texts"] and eid in after["id_texts"] and before["id_texts"][eid] != after["id_texts"][eid]:
+            modified.append(eid)
+    modified = sorted(set(modified))
+
+    untouched_groups_and_leaves = [
         eid for eid in preserved
-        if before["canonical_by_id"].get(eid) == after["canonical_by_id"].get(eid)
-    )
+        if before["sha_by_id"].get(eid) == after["sha_by_id"].get(eid)
+    ]
+    untouched_leaves = [eid for eid in preserved if eid in before["leaf_ids"] and eid not in modified]
+    untouched_leaves_exact = [eid for eid in untouched_leaves if before["sha_by_id"].get(eid) == after["sha_by_id"].get(eid)]
+    untouched_pct = round(100.0 * len(untouched_leaves_exact) / max(1, len(untouched_leaves)), 2) if untouched_leaves else 100.0
     ratio = round(len(preserved) / max(1, len(orig_ids)), 4)
 
     changes: List[Dict[str, Any]] = []
@@ -103,7 +108,12 @@ def compute_structural_svg_diff(starting_svg: Path, final_svg: Path) -> Tuple[Di
         changes.append({"seq": seq, "op": "resize_canvas", "before": before["viewBox"], "after": after["viewBox"], "status": "applied"})
         seq += 1
     for eid in modified:
-        changes.append({"seq": seq, "op": "replace_text", "target_id": eid, "before": before["id_texts"][eid], "after": after["id_texts"][eid], "status": "applied"})
+        changes.append({
+            "seq": seq, "op": "modify_element", "target_id": eid,
+            "before": before["id_texts"].get(eid, before["ids"][eid]),
+            "after": after["id_texts"].get(eid, after["ids"][eid]),
+            "status": "applied",
+        })
         seq += 1
     for eid in removed:
         changes.append({"seq": seq, "op": "remove_element", "target_id": eid, "before": before["id_texts"].get(eid, before["ids"][eid]), "after": None, "status": "applied"})
@@ -123,7 +133,9 @@ def compute_structural_svg_diff(starting_svg: Path, final_svg: Path) -> Tuple[Di
         "word_count_after": after["word_count"],
         "original_id_count": len(orig_ids),
         "preserved_id_count": len(preserved),
-        "canonical_untouched_id_count": len(untouched),
+        "canonical_untouched_id_count": len(untouched_groups_and_leaves),
+        "untouched_xml_preservation_pct": untouched_pct,
+        "collateral_damage_count": len(untouched_leaves) - len(untouched_leaves_exact),
         "preservation_ratio": ratio,
         "modified_ids": modified,
         "added_ids": added,
@@ -226,7 +238,19 @@ def assemble_result_json(
         "exported_png": deliv.get("png") or "",
         "toc_thumbnail_png": deliv.get("toc_thumb_png") or "",
         "grayscale_preview_png": deliv.get("grayscale_png") or "",
-        "artifacts": artifacts_dict,
+        "artifacts": {
+            "editable_svg": deliv.get("svg"),
+            "exported_pdf": deliv.get("pdf"),
+            "exported_png": deliv.get("png"),
+            "toc_thumbnail_png": deliv.get("toc_thumb_png"),
+            "grayscale_preview_png": deliv.get("grayscale_png"),
+            "provenance_map_json": prov_path,
+            "audit_report_json": audit_path,
+            "qa_report_json": str(out_dir / "qa_report.json"),
+            "figure_gold_standard_json": gold_json_path,
+            "figure_gold_standard_md": gold_md_path,
+        },
+        "visual_craft_metrics": audit.get("visual_craft_metrics", {}),
         "export_check": export_check,
         "qa_summary": {
             "passed": audit["passed"],
@@ -234,6 +258,7 @@ def assemble_result_json(
             "warning_count": audit["warning_count"],
             "hard_blocker_codes": audit["hard_blocker_codes"],
             "warnings": audit["warnings"],
+            "visual_craft_metrics": audit.get("visual_craft_metrics", {}),
         },
         "figure_gold_standard": gold_json_path,
         "provenance_map": prov_path,
@@ -280,7 +305,8 @@ def assemble_result_json(
         "export_check": export_check,
         "export_report": export_check,
         "export_verification": export_check,
-        "qa_report": audit_path,
+        "qa_report": str(out_dir / "qa_report.json"),
+        "visual_craft_metrics": audit.get("visual_craft_metrics", {}),
         "qa_summary": result["qa_summary"],
         "quality_checks": result["qa_summary"],
         "gold_standard": gold_json_path,
@@ -461,16 +487,20 @@ def main() -> int:
                     "status": "applied",
                 }
             ]
-        sources_list = list(extra_fields.get("sources") or spec.get("sources") or [])
+        # Auto-load ga_kit.py ProvenanceTracker export (/app/work/provenance.json) if present
+        auto_prov = work_dir / "provenance.json"
+        kit_prov: Dict[str, Any] = read_json(auto_prov) if auto_prov.is_file() else {}
+        sources_list = list(extra_fields.get("sources") or kit_prov.get("sources") or spec.get("sources") or [])
         if not sources_list:
             sources_list = [{"id": "S1", "file": src_bespoke.name, "location": "editable_svg", "claim": "Bespoke source-bound editable vector graphic", "verified": True}]
+        merged_elements = list(kit_prov.get("elements") or []) + list(snap["elements"])
         provenance_map = {
             "case_id": case_id,
             "mode": "audit-existing",
             "source_svg": str(src_bespoke),
             "sources": sources_list,
-            "uncertainty": list(extra_fields.get("uncertainty") or spec.get("uncertainty") or []),
-            "elements": snap["elements"],
+            "uncertainty": list(extra_fields.get("uncertainty") or kit_prov.get("uncertainty") or spec.get("uncertainty") or []),
+            "elements": merged_elements,
         }
         write_json(prov_path, provenance_map)
         manifest_for_audit = None
@@ -543,6 +573,7 @@ def main() -> int:
         explicit_preset_requested=explicit_preset_flag,
     )
     write_json(audit_path, audit)
+    write_json(out_dir / "qa_report.json", audit)
     write_gold_standard_files(audit, provenance_map, svg_diff, gold_json_path, gold_md_path)
 
     result_obj, gaps = assemble_result_json(

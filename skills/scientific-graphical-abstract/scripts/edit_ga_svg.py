@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ga_common import (  # noqa: E402
+    canonical_element_sha256,
     count_editorial_words,
     estimate_text_width,
     get_font_stack,
@@ -27,8 +28,12 @@ from ga_common import (  # noqa: E402
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
+INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
+SODIPODI_NS = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
 ET.register_namespace("", SVG_NS)
 ET.register_namespace("xlink", XLINK_NS)
+ET.register_namespace("inkscape", INKSCAPE_NS)
+ET.register_namespace("sodipodi", SODIPODI_NS)
 
 
 def _tag(name: str) -> str:
@@ -68,25 +73,166 @@ def _canonical_xml(elem: ET.Element) -> str:
 
 def _collect_snapshot(root: ET.Element) -> Dict[str, Any]:
     ids: Dict[str, str] = {}
-    canonical_by_id: Dict[str, str] = {}
+    sha_by_id: Dict[str, str] = {}
     words = 0
     for elem in root.iter():
         eid = elem.attrib.get("id")
         if eid:
             ids[eid] = _local(elem.tag)
-            canonical_by_id[eid] = _canonical_xml(elem)
+            sha_by_id[eid] = canonical_element_sha256(elem)
         if _local(elem.tag) == "text":
             txt = "".join(elem.itertext()).strip()
             words += count_editorial_words(txt)
     vx, vy, vw, vh = _get_viewbox(root)
     return {
         "ids": ids,
-        "canonical_by_id": canonical_by_id,
+        "sha_by_id": sha_by_id,
         "word_count": words,
         "viewBox": f"{vx:g} {vy:g} {vw:g} {vh:g}",
         "width": vw,
         "height": vh,
     }
+
+
+def _update_inline_style(elem: ET.Element, prop: str, val: str) -> None:
+    """Update a CSS property inside inline style='...' cleanly without disturbing sibling properties."""
+    style = elem.attrib.get("style", "").strip()
+    pairs: List[Tuple[str, str]] = []
+    found = False
+    for chunk in style.split(";"):
+        if ":" not in chunk:
+            continue
+        k, v = chunk.split(":", 1)
+        ks, vs = k.strip(), v.strip()
+        if not ks:
+            continue
+        if ks.lower() == prop.lower():
+            pairs.append((ks, val))
+            found = True
+        else:
+            pairs.append((ks, vs))
+    if not found:
+        pairs.append((prop, val))
+    elem.attrib["style"] = ";".join(f"{k}:{v}" for k, v in pairs)
+
+
+def _match_simple_token(elem: ET.Element, token: str) -> bool:
+    """Match a simple CSS-like selector token: tag, #id, .class, tag#id, tag.class, [attr='val']."""
+    tok = token.strip()
+    if not tok or tok == "*":
+        return True
+    # Extract [attr='val'] predicates
+    attr_preds = re.findall(r"\[\s*([A-Za-z0-9_:-]+)\s*=\s*['\"]?([^'\"\]]+)['\"]?\s*\]", tok)
+    base = re.sub(r"\[[^\]]+\]", "", tok).strip()
+    tag_part = ""
+    id_part = ""
+    cls_part = ""
+    m = re.match(r"^([A-Za-z0-9_-]*)(?:#([A-Za-z0-9_:-]+))?(?:\.([A-Za-z0-9_-]+))?$", base)
+    if m:
+        tag_part, id_part, cls_part = m.group(1) or "", m.group(2) or "", m.group(3) or ""
+    if tag_part and _local(elem.tag) != tag_part:
+        return False
+    if id_part and elem.attrib.get("id", "") != id_part:
+        return False
+    if cls_part and cls_part not in elem.attrib.get("class", "").split():
+        return False
+    for ak, av in attr_preds:
+        matched_attr = False
+        for ek, ev in elem.attrib.items():
+            if (ek == ak or ek.endswith("}" + ak.split(":")[-1])) and ev == av:
+                matched_attr = True
+                break
+        if not matched_attr and ak in ("stroke", "fill", "font-size", "marker-end"):
+            st = elem.attrib.get("style", "")
+            ms = re.search(rf"(?:^|;)\s*{re.escape(ak)}\s*:\s*([^;]+)", st)
+            if ms and ms.group(1).strip().lower() == av.lower():
+                matched_attr = True
+        if not matched_attr:
+            return False
+    return True
+
+
+def _select_elements(root: ET.Element, selector: str) -> List[ET.Element]:
+    """Support simple descendant CSS/XPath-like selectors (e.g., 'g#layer text', '.label', 'path[stroke=\"#ff0000\"]')."""
+    parts = [p for p in re.split(r"\s+", selector.strip().lstrip("/").replace("/", " ")) if p]
+    if not parts:
+        return []
+    pmap = _parent_map(root)
+    matches: List[ET.Element] = []
+    for elem in root.iter():
+        if not _match_simple_token(elem, parts[-1]):
+            continue
+        if len(parts) == 1:
+            matches.append(elem)
+            continue
+        # Verify ancestor chain matches remaining parts in reverse order
+        cur = pmap.get(elem)
+        idx = len(parts) - 2
+        while cur is not None and idx >= 0:
+            if _match_simple_token(cur, parts[idx]):
+                idx -= 1
+            cur = pmap.get(cur)
+        if idx < 0:
+            matches.append(elem)
+    return matches
+
+
+def _match_targets(root: ET.Element, op: Dict[str, Any], default_text_only: bool = False) -> List[ET.Element]:
+    """Universal matcher supporting target_id, selector, regex_text, and match_text/old_text."""
+    tid = str(op.get("target_id") or op.get("id") or "").strip()
+    if tid:
+        el = _find_by_id(root, tid)
+        return [el] if el is not None else []
+    sel = str(op.get("selector") or "").strip()
+    if sel:
+        return _select_elements(root, sel)
+    rx = str(op.get("regex_text") or "").strip()
+    if rx:
+        pat = re.compile(rx)
+        out = []
+        for elem in root.iter():
+            if _local(elem.tag) == "text" and pat.search("".join(elem.itertext()).strip()):
+                out.append(elem)
+        return out
+    mt = str(op.get("match_text") or op.get("old_text") or "").strip()
+    if mt:
+        out = []
+        for elem in root.iter():
+            if _local(elem.tag) == "text" and mt in "".join(elem.itertext()).strip():
+                out.append(elem)
+                if not op.get("match_all", False):
+                    break
+        return out
+    if default_text_only:
+        return [e for e in root.iter() if _local(e.tag) == "text"]
+    return []
+
+
+def _ensure_polarity_marker(root: ET.Element, kind: str, color: str) -> str:
+    """Inject a clean inhibition T-bar or activation arrowhead <marker> into <defs> if missing."""
+    defs = next((c for c in list(root) if _local(c.tag) == "defs"), None)
+    if defs is None:
+        defs = ET.Element(_tag("defs"), {"id": "ga-edit-defs"})
+        root.insert(0, defs)
+    mid = "ga-edit-inhibit-tbar" if kind == "inhibition" else "ga-edit-activate-arrow"
+    existing = _find_by_id(defs, mid)
+    if existing is None:
+        if kind == "inhibition":
+            mk = ET.SubElement(defs, _tag("marker"), {
+                "id": mid, "viewBox": "0 0 10 10", "refX": "8", "refY": "5",
+                "markerWidth": "7.5", "markerHeight": "7.5", "orient": "auto",
+            })
+            ET.SubElement(mk, _tag("line"), {
+                "x1": "8", "y1": "1", "x2": "8", "y2": "9",
+                "stroke": color, "stroke-width": "2.4", "stroke-linecap": "round",
+            })
+        else:
+            mk = ET.SubElement(defs, _tag("marker"), {
+                "id": mid, "viewBox": "0 0 10 10", "refX": "8", "refY": "5",
+                "markerWidth": "6.5", "markerHeight": "6.5", "orient": "auto-start-reverse",
+            })
+            ET.SubElement(mk, _tag("path"), {"d": "M 1 1.5 L 9 5 L 1 8.5 z", "fill": color})
+    return mid
 
 
 def _find_by_id(root: ET.Element, target_id: str) -> Optional[ET.Element]:
@@ -144,63 +290,60 @@ def apply_surgical_edits(source_svg: Path, edit_plan: Dict[str, Any]) -> Dict[st
         prov = str(op.get("provenance") or op.get("source") or "").strip()
 
         if kind == "replace_text":
-            tid = str(op.get("target_id") or op.get("id") or "").strip()
             old_t = str(op.get("old_text") or op.get("match_text") or "")
+            rx_t = str(op.get("regex_text") or "")
             new_t = str(op.get("new_text") or "")
-            applied = False
-            if tid:
-                elem = _find_by_id(root, tid)
-                if elem is not None:
-                    prev = "".join(elem.itertext()).strip()
-                    if old_t and old_t in prev:
-                        updated = prev.replace(old_t, new_t)
-                    else:
-                        updated = new_t
-                    _set_text_content(elem, updated)
-                    if op.get("font_size"):
-                        elem.attrib["font-size"] = str(op["font_size"])
-                    if prov:
-                        elem.attrib["data-provenance"] = prov
-                    modified_ids.append(tid)
-                    change_records.append({
-                        "seq": idx + 1, "op": kind, "target_id": tid,
-                        "before": prev, "after": updated, "reason": reason, "provenance": prov, "status": "applied",
-                    })
-                    applied = True
-            elif old_t:
-                for elem in root.iter():
-                    if _local(elem.tag) == "text":
-                        prev = "".join(elem.itertext()).strip()
-                        if old_t in prev:
-                            updated = prev.replace(old_t, new_t)
-                            _set_text_content(elem, updated)
-                            eid = elem.attrib.get("id", f"anon_text_{idx}")
-                            modified_ids.append(eid)
-                            change_records.append({
-                                "seq": idx + 1, "op": kind, "target_id": eid,
-                                "before": prev, "after": updated, "reason": reason, "provenance": prov, "status": "applied",
-                            })
-                            applied = True
-                            break
-            if not applied:
+            targets = _match_targets(root, op)
+            if not targets:
                 change_records.append({
-                    "seq": idx + 1, "op": kind, "target_id": tid or old_t,
+                    "seq": idx + 1, "op": kind, "target_id": str(op.get("target_id") or op.get("selector") or old_t or rx_t),
                     "status": "not_found", "reason": reason,
+                })
+            for elem in targets:
+                prev = "".join(elem.itertext()).strip()
+                if rx_t:
+                    updated = re.sub(rx_t, new_t, prev)
+                elif old_t and old_t in prev:
+                    updated = prev.replace(old_t, new_t)
+                else:
+                    updated = new_t
+                _set_text_content(elem, updated)
+                if op.get("font_size"):
+                    elem.attrib["font-size"] = str(op["font_size"])
+                if prov:
+                    elem.attrib["data-provenance"] = prov
+                eid = elem.attrib.get("id", f"anon_text_{idx}")
+                modified_ids.append(eid)
+                change_records.append({
+                    "seq": idx + 1, "op": kind, "target_id": eid,
+                    "before": prev, "after": updated, "reason": reason, "provenance": prov, "status": "applied",
                 })
 
         elif kind in ("remove_elements", "remove_element"):
-            targets = list(op.get("target_ids") or [])
-            if op.get("target_id"):
-                targets.append(op["target_id"])
+            targets_elems: List[ET.Element] = []
+            for tid in list(op.get("target_ids") or []):
+                el = _find_by_id(root, str(tid))
+                if el is not None:
+                    targets_elems.append(el)
+            if op.get("target_id") or op.get("selector") or op.get("match_text") or op.get("regex_text"):
+                for el in _match_targets(root, op):
+                    if el not in targets_elems:
+                        targets_elems.append(el)
             pmap = _parent_map(root)
-            for tid in targets:
-                elem = _find_by_id(root, str(tid))
-                if elem is not None and elem in pmap:
+            for elem in targets_elems:
+                if elem in pmap:
+                    eid = elem.attrib.get("id", f"removed_{idx}")
                     prev_txt = "".join(elem.itertext()).strip()[:120]
+                    parent = pmap[elem]
+                    while parent is not None:
+                        pid = parent.attrib.get("id")
+                        if pid:
+                            modified_ids.append(pid)
+                        parent = pmap.get(parent)
                     pmap[elem].remove(elem)
-                    removed_ids.append(str(tid))
+                    removed_ids.append(eid)
                     change_records.append({
-                        "seq": idx + 1, "op": "remove_element", "target_id": str(tid),
+                        "seq": idx + 1, "op": "remove_element", "target_id": eid,
                         "before": prev_txt, "after": None, "reason": reason, "provenance": prov, "status": "applied",
                     })
 
@@ -265,33 +408,95 @@ def apply_surgical_edits(source_svg: Path, edit_plan: Dict[str, Any]) -> Dict[st
                 "elements_recolored": recolored, "reason": reason, "status": "applied",
             })
 
-        elif kind in ("set_attribute", "translate_layer"):
-            tid = str(op.get("target_id") or op.get("id") or "").strip()
-            elem = _find_by_id(root, tid)
-            if elem is not None:
+        elif kind in ("set_attribute", "update_style", "translate_layer"):
+            targets = _match_targets(root, op)
+            if not targets:
+                change_records.append({
+                    "seq": idx + 1, "op": kind, "target_id": str(op.get("target_id") or op.get("selector") or ""),
+                    "status": "not_found", "reason": reason,
+                })
+            for elem in targets:
+                eid = elem.attrib.get("id", f"elem_{idx}")
                 if kind == "translate_layer":
                     dx = float(op.get("dx", 0.0))
                     dy = float(op.get("dy", 0.0))
                     prev_tr = elem.attrib.get("transform", "").strip()
                     add_tr = f"translate({dx:g}, {dy:g})"
                     elem.attrib["transform"] = f"{add_tr} {prev_tr}".strip()
-                    modified_ids.append(tid)
+                    modified_ids.append(eid)
                     change_records.append({
-                        "seq": idx + 1, "op": kind, "target_id": tid,
+                        "seq": idx + 1, "op": kind, "target_id": eid,
                         "before": prev_tr, "after": elem.attrib["transform"], "reason": reason, "status": "applied",
                     })
                 else:
-                    attrs = dict(op.get("attributes") or {})
+                    attrs = dict(op.get("attributes") or op.get("styles") or {})
                     if op.get("attribute") and "value" in op:
                         attrs[str(op["attribute"])] = str(op["value"])
                     prev_vals = {k: elem.attrib.get(k) for k in attrs}
+                    use_inline = kind == "update_style" or ("style" in elem.attrib and any(k in elem.attrib["style"] for k in attrs))
                     for k, v in attrs.items():
-                        elem.attrib[k] = str(v)
-                    modified_ids.append(tid)
+                        if use_inline and k in ("fill", "stroke", "stroke-width", "opacity", "font-size", "font-family", "marker-end", "stroke-dasharray"):
+                            _update_inline_style(elem, k, str(v))
+                        else:
+                            elem.attrib[k] = str(v)
+                    modified_ids.append(eid)
                     change_records.append({
-                        "seq": idx + 1, "op": kind, "target_id": tid,
+                        "seq": idx + 1, "op": kind, "target_id": eid,
                         "before": prev_vals, "after": attrs, "reason": reason, "status": "applied",
                     })
+
+        elif kind in ("fix_polarity", "arrow_to_tbar", "tbar_to_arrow"):
+            pol = "activation" if (kind == "tbar_to_arrow" or str(op.get("polarity", "")).lower() in ("activate", "activation", "arrow")) else "inhibition"
+            color = str(op.get("color") or ("#B91C1C" if pol == "inhibition" else "#0F4C81"))
+            mid = _ensure_polarity_marker(root, pol, color)
+            added_ids.append(mid)
+            targets = _match_targets(root, op)
+            if not targets:
+                change_records.append({
+                    "seq": idx + 1, "op": kind, "target_id": str(op.get("target_id") or op.get("selector") or ""),
+                    "status": "not_found", "reason": reason,
+                })
+            for elem in targets:
+                eid = elem.attrib.get("id", f"edge_{idx}")
+                prev_m = elem.attrib.get("marker-end") or elem.attrib.get("style", "")
+                if "style" in elem.attrib and "marker-end" in elem.attrib["style"]:
+                    _update_inline_style(elem, "marker-end", f"url(#{mid})")
+                    _update_inline_style(elem, "stroke", color)
+                else:
+                    elem.attrib["marker-end"] = f"url(#{mid})"
+                    if "style" in elem.attrib and "stroke:" in elem.attrib["style"]:
+                        _update_inline_style(elem, "stroke", color)
+                    else:
+                        elem.attrib["stroke"] = color
+                modified_ids.append(eid)
+                change_records.append({
+                    "seq": idx + 1, "op": kind, "target_id": eid, "polarity": pol,
+                    "before": prev_m, "after": f"url(#{mid})", "reason": reason, "provenance": prov, "status": "applied",
+                })
+
+        elif kind == "normalize_fonts":
+            ff = str(op.get("font_family") or get_font_stack("en", False))
+            min_fs = float(op.get("min_font_size", 0.0))
+            targets = _match_targets(root, op, default_text_only=True)
+            cnt = 0
+            for elem in targets:
+                if _local(elem.tag) != "text":
+                    continue
+                if "style" in elem.attrib and "font-family:" in elem.attrib["style"]:
+                    _update_inline_style(elem, "font-family", ff)
+                else:
+                    elem.attrib["font-family"] = ff
+                if min_fs > 0:
+                    cur_fs = _parse_dim(elem.attrib.get("font-size"))
+                    if cur_fs and cur_fs < min_fs:
+                        elem.attrib["font-size"] = f"{min_fs:g}"
+                eid = elem.attrib.get("id", "")
+                if eid:
+                    modified_ids.append(eid)
+                cnt += 1
+            change_records.append({
+                "seq": idx + 1, "op": kind, "updated_text_nodes": cnt, "font_family": ff, "reason": reason, "status": "applied",
+            })
 
         elif kind in ("resize_canvas", "adapt_journal"):
             preset = op.get("target_preset") or edit_plan.get("target_preset")
@@ -403,10 +608,28 @@ def apply_surgical_edits(source_svg: Path, edit_plan: Dict[str, Any]) -> Dict[st
     orig_ids = set(before["ids"].keys())
     after_ids = set(after["ids"].keys())
     preserved_ids = sorted(orig_ids & after_ids)
-    untouched_ids = sorted(
-        eid for eid in preserved_ids
-        if before["canonical_by_id"].get(eid) == after["canonical_by_id"].get(eid)
-    )
+
+    # Identify all ancestor IDs of modified/removed/added nodes so parent <g>/<defs> wrappers aren't miscounted as collateral damage
+    pmap_after = _parent_map(root)
+    mod_and_ancestors = set(modified_ids) | set(removed_ids) | set(added_ids)
+    for mid_item in list(modified_ids) + list(added_ids):
+        el_m = _find_by_id(root, mid_item)
+        cur = pmap_after.get(el_m) if el_m is not None else None
+        while cur is not None:
+            cid = cur.attrib.get("id")
+            if cid:
+                mod_and_ancestors.add(cid)
+            cur = pmap_after.get(cur)
+
+    untouched_expected = [eid for eid in preserved_ids if eid not in mod_and_ancestors]
+    untouched_sha_exact = [
+        eid for eid in untouched_expected
+        if before["sha_by_id"].get(eid) == after["sha_by_id"].get(eid)
+    ]
+    untouched_xml_preservation_pct = round(
+        100.0 * len(untouched_sha_exact) / max(1, len(untouched_expected)), 2
+    ) if untouched_expected else 100.0
+    collateral_damage_count = len(untouched_expected) - len(untouched_sha_exact)
     preservation_ratio = round(len(preserved_ids) / max(1, len(orig_ids)), 4)
 
     svg_str = '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
@@ -418,7 +641,10 @@ def apply_surgical_edits(source_svg: Path, edit_plan: Dict[str, Any]) -> Dict[st
         "word_count_after": after["word_count"],
         "original_id_count": len(orig_ids),
         "preserved_id_count": len(preserved_ids),
-        "canonical_untouched_id_count": len(untouched_ids),
+        "canonical_untouched_id_count": len(untouched_sha_exact),
+        "untouched_expected_count": len(untouched_expected),
+        "untouched_xml_preservation_pct": untouched_xml_preservation_pct,
+        "collateral_damage_count": collateral_damage_count,
         "preservation_ratio": preservation_ratio,
         "modified_ids": sorted(set(modified_ids)),
         "added_ids": sorted(set(added_ids)),

@@ -1,28 +1,22 @@
 ---
 name: scientific-graphical-abstract
-description: Create or surgically edit source-bound, layered editable scientific Graphical Abstracts (SVG + vector PDF + high-DPI PNG + TOC thumbnail and grayscale print previews) with journal presets, BioRender-style motifs, CSV auto-aggregation, provenance mapping, and visual QA.
+description: Dual-engine scientific Graphical Abstract toolkit (Declarative JSON, Composable ga_kit.py SVG library, and Universal Forensic Surgical SVG Editor) producing layered editable SVG, vector PDF, high-DPI PNG, TOC thumbnail & grayscale previews, provenance maps, and visual-craft QA.
 ---
 
-# Scientific Graphical Abstract Skill
+# Scientific Graphical Abstract Skill (v5.0)
 
-Build publication-grade, single-page scientific **Graphical Abstracts** (`Problem -> Method / Mechanism -> Key Quantitative Result -> Conclusion`) delivering **layered editable SVG**, **vector PDF**, **high-DPI PNG (`>= 300 DPI`)**, **TOC thumbnail & grayscale previews**, **provenance map**, **gold-standard QA**, and zero-`null` `result.json`.
+Produce publication-grade, single-page scientific **Graphical Abstracts** (`Problem -> Mechanism -> Quantitative Result -> Conclusion`) delivering **layered editable SVG**, **vector PDF**, **high-DPI PNG (`>= 300 DPI`)**, **TOC thumbnail & grayscale previews**, **provenance map**, **`qa_report.json`**, **`figure_gold_standard.{json,md}`**, and zero-`null` `result.json`.
 
-## Scope & Hard Rules
+## Hard Integrity Rules
 
-- **In scope**: Visual narrative extraction, bio/materials/AI vector motifs, CSV/source-bound mini-charts & KPIs, journal presets, colorblind/grayscale safety, and source-preserving surgical SVG editing.
-- **Out of scope**: Manuscript prose writing, statistical re-modeling, or experimental design.
-- **Rules**:
-  1. **Read real files first** (`/input/case.json`, `/input/task.md`, indexed PDFs, CSVs, `.svg`). Never invent data from labels.
-  2. **Never fabricate metrics, curves, or units.** Bind charts directly to CSVs (`data_file`) or verified source numbers; log gaps in `uncertainty`.
-  3. **No mini-poster walls.** Use crisp visual grammar and causal arrows (`activate ->`, `inhibit -|`, `convert`, `indirect -->`) preserving validity conditions (`pH`, temp, `n`, species).
-  4. **Zero `null` `output_contract` fields.** Save custom contract fields to `/app/work/extra_contract_fields.json` (auto-loaded) or `--extra-result-fields`.
-  5. **Honest `status`**: Exit `0` (`completed`) when `hard_blocker_count == 0`; set `partial` ONLY for genuine unresolvable blockers.
+1. **Inspect actual `/input` files first** (`case.json`, `task.md`, full PDF text, CSV/TSV/XLSX tables, existing `.svg` DOM). Never invent data from labels.
+2. **Source-bound numbers & causal polarity**: Every plotted bar/point/error bar/KPI must trace to `/input`; use solid arrowheads (`->`) for activation, crimson T-bars (`-|`) for inhibition, dashed arrows (`-->`) for indirect/translocation; preserve validity conditions (`pH`, temp, `n`, species).
+3. **Zero `null` `output_contract` fields**: Put custom contract keys in `/app/work/extra_contract_fields.json` (auto-loaded in all 3 modes) or `--extra-result-fields`.
+4. **Honest `status`**: Exit `0` (`completed`) when `hard_blocker_count == 0`; downgrade to `partial` ONLY for genuine unresolvable blockers (corrupt/encrypted input, unavailable renderer, unresolvable unit/edit error).
 
-## 3-Step Harbor Execution Loop (Single Golden Path)
+## Step 1: Turn-1 Forensic Inspection (Always Run First)
 
-Paths: Skill `/skills/weekly-skill`, inputs `/input`, work `/app/work`, output `/app/output`. Budget: **64 requests / 900 s** — deliver a clean verified build early, then polish.
-
-### Step 1: Inspect Inputs & Index Full PDFs (up to 100 pages)
+Paths: Skill `/skills/weekly-skill`, inputs `/input`, work `/app/work`, deliverables `/app/output`. Budget: **64 requests / 900 s**.
 
 ```bash
 python3 -B /skills/weekly-skill/scripts/inspect_case.py \
@@ -30,61 +24,71 @@ python3 -B /skills/weekly-skill/scripts/inspect_case.py \
   --emit-skeleton /app/work/draft_ga_spec.json
 ```
 
-Read `/app/work/inspection_summary.json`, `/input/task.md`, and `/app/work/<stem>_indexed_text.txt` (full page-indexed PDF text, critical for multi-page biological sources) to confirm `"create"` vs `"edit"`, journal preset, verified entities/metrics, and `output_contract`.
+Read `/app/work/inspection_summary.json`, `/input/task.md`, and:
+- `/app/work/<stem>_indexed_text.txt` (full up-to-100-page PDF text for primary papers),
+- `tabular_files` (exact `mean`, `sd`, `sem`, `median`, `n`, `unit` per column),
+- `svg_inventory` (every `<g>` layer, `<text>`/`<tspan>` `(x,y)`/font/fill, `<path>`/`<line>`/`<marker>`, `<style>` classes, `viewBox`).
 
-### Step 2: Author `/app/work/ga_spec.json` (`create` OR `edit`)
+## Step 2: Choose the Right Mode (3-Mode Routing)
 
-- **Create Mode (`"mode": "create"`)** — Turn-1 template (replace strictly from `/input`; supports 2–4 panels):
-```json
-{
-  "mode": "create", "journal_preset": "nature_banner", "palette": "cell_molecular",
-  "title": "Targeted Receptor Blockade Suppresses Inflammatory Cascade", "subtitle": "pH 7.4 · 37 °C · n = 6",
-  "conditions": ["pH 7.4", "37 °C", "n = 6"], "scale_bar": {"label": "85 nm"},
-  "legend": [{"label": "Treatment", "series_index": 0, "shape": "swatch"}, {"label": "Inhibition", "shape": "inhibit"}],
-  "panels": [
-    {"id": "p1", "role": "problem", "step_badge": "1. CHALLENGE", "title": "Chronic Activation",
-     "motif": {"type": "comparison_split", "labels": ["Control", "Decoy"]}, "bullets": ["Sustained signaling"]},
-    {"id": "p2", "role": "mechanism", "step_badge": "2. MECHANISM", "title": "Signaling Blockade",
-     "motif": {"type": "bio_signaling_cascade",
-       "labels": ["Cytokine", "Receptor", "p-IKK", "NF-kB", "IL-6 Gene"],
-       "causal_edges": [{"relation": "activate"}, {"relation": "inhibit"}, {"relation": "indirect"}]}},
-    {"id": "p3", "role": "result", "step_badge": "3. RESULT", "title": "Verified Efficacy",
-     "mini_chart": {"type": "bar", "title": "Serum IL-6", "unit": "pg/mL",
-       "data_file": "replicates.csv", "x_col": "group", "y_col": "il6_pg_ml", "aggregate": "mean_sd"},
-     "kpis": [{"value": "-83.1", "unit": "%", "label": "IL-6 Drop", "delta": "p < 0.001", "tone": "positive"}]}
-  ],
-  "sources": [{"id": "S1", "file": "paper.pdf", "location": "Fig. 3 / CSV", "claim": "Verified result", "verified": true}],
-  "uncertainty": ["Scope caveat"]
-}
-```
-  - **Motifs (20)**: `bio_signaling_cascade` (bilayer receptor dimer, `(P)` phosphorylation, `->`/`-|`/`-->`, nuclear dome & mito), `cell_membrane`, `cell_organelle`, `protein_complex`, `dna_rna_helix`, `antibody_y`, `vesicle_liposome`, `pathway_chain`, `catalyst_surface`, `nanoparticle_core_shell`, `crystal_lattice`, `benzene_molecule`, `electrode_cell`, `microfluidic_chip`, `sensor_probe`, `spectrometer_beam`, `neural_layers`, `encoder_decoder`, `database_cohort`, `comparison_split`.
-  - **Charts (5)**: `bar`, `grouped_bar`, `line_series`, `scatter`, `heatmap_grid` (inline OR CSV-bound `data_file`, `x_col`, `y_col`, `group_col`, `aggregate: "mean_sd"|"mean_sem"|"none"`).
-  - **Layouts & Palettes**: `auto`, `three_panel_horizontal`, `four_panel_horizontal`, `quadrant_square`, `vertical_flow`, `two_panel_comparison`; `nature_biomed`, `cell_molecular`, `acs_materials`, `okabe_ito_clean`, `viridis_data`.
-- **Surgical Edit Mode (`"mode": "edit"`)**: Populate `edit_plan` (`source_svg`, `target_preset`, `operations`: `replace_text`, `trim_text`, `remove_elements`, `recolor_palette`, `resize_canvas`/`adapt_journal`, `translate_layer`, `set_attribute`, `inject_badge`, `inject_scale_bar`, `inject_legend`) to preserve untouched vector layers and emit `change_records.json` + `svg_diff.json`.
-
-### Step 3: Run 1-Command Pipeline, Inspect & Close Gaps
-
+### Mode A — Declarative JSON Spec (Fast Structured Creation)
+Use when 2–4 panels map cleanly onto built-in motifs (`bio_signaling_cascade`, `cell_membrane`, `cell_organelle`, `protein_complex`, `dna_rna_helix`, `antibody_y`, `vesicle_liposome`, `pathway_chain`, `catalyst_surface`, `nanoparticle_core_shell`, `crystal_lattice`, `benzene_molecule`, `electrode_cell`, `microfluidic_chip`, `sensor_probe`, `spectrometer_beam`, `neural_layers`, `encoder_decoder`, `database_cohort`, `comparison_split`) and CSV-bound/inline mini-charts (`bar`, `grouped_bar`, `line_series`, `scatter`, `heatmap_grid`). Author `/app/work/ga_spec.json` and run:
 ```bash
 python3 -B /skills/weekly-skill/scripts/run_pipeline.py \
   --spec /app/work/ga_spec.json --case-json /input/case.json \
   --source-dir /input --out-dir /app/output --work-dir /app/work
 ```
 
-Outputs in `/app/output/`: `graphical_abstract.{svg,pdf,png}`, `graphical_abstract_toc_thumb.png`, `graphical_abstract_grayscale.png`, `provenance_map.json`, `audit_report.json`, `figure_gold_standard.{json,md}`, `result.json` (+ `change_records.json` & `svg_diff.json` in edit mode).
+### Mode B — Composable `ga_kit.py` + `--mode audit-existing` (RECOMMENDED for Primary Biology / Bespoke Storyboards)
+Use for rich primary biological papers (`figure03`) or multi-compartment mechanisms where custom spatial layout beats rigid card templates. Write a concise Python script importing `GACanvas` (auto-generates layered SVG, nice rounded ticks, colorblind palettes, and `/app/work/provenance.json`):
+```python
+import sys; sys.path.insert(0, "/skills/weekly-skill/scripts")
+from ga_kit import GACanvas
+c = GACanvas(preset="elsevier_ga", palette="cell_molecular",
+             title="CD44-Targeted Decoy-LNP Blocks NF-kB Cascade", conditions_badge="pH 7.4 | 37 °C | n=6")
+ix, iy, iw, ih = c.add_panel("p_mech", 390, c.header_bottom, 510, 392, "2. MECHANISM", "Signaling Blockade", "mechanism")
+c.draw_cell_compartment(ix, iy + 88, iw, ih - 92, "Cytoplasm", "cytoplasm")
+c.draw_lipid_bilayer(ix + 6, iy + 88, iw - 12, receptor_positions=[0.42], receptor_labels=["CD44 / IL-1R"])
+c.draw_protein_node(ix + iw*0.42, iy + 180, "p-IKK Complex", ptm_badges=["P"])
+c.draw_protein_node(ix + iw*0.42, iy + 265, "NF-kB RelA", color="#0F766E", bg="#CCFBF1")
+c.draw_causal_arrow(ix + iw*0.42, iy + 108, ix + iw*0.42, iy + 155, kind="activation")
+c.draw_causal_arrow(ix + iw*0.42, iy + 204, ix + iw*0.42, iy + 240, kind="inhibition", label="Block")
+c.draw_mitochondrion(ix + 68, iy + 220, 34, 18, "Mito")
+c.draw_nucleus(ix + iw*0.76, iy + 295, 78, 38, "IL-6 Gene")
+c.draw_mini_bar_chart(922, c.header_bottom + 72, 372, 230, "Day 7 IL-6", unit="pg/mL",
+                      data_file="/input/il6.csv", x_col="cohort", y_col="il6_pg_ml", significance="p < 0.001")
+c.add_legend([{"label": "Decoy-LNP", "shape": "swatch"}, {"label": "Inhibition", "shape": "inhibit"}], scale_bar="85 nm", conditions=["pH 7.4", "n=6"])
+c.register_provenance("p_mech", "paper.pdf", "Fig. 3", "CD44-mediated RelA inhibition")
+c.save("/app/work/custom_ga.svg", provenance_path="/app/work/provenance.json")
+```
+Then export & audit via:
+```bash
+python3 -B /skills/weekly-skill/scripts/run_pipeline.py \
+  --mode audit-existing --svg /app/work/custom_ga.svg \
+  --case-json /input/case.json --source-dir /input --out-dir /app/output --work-dir /app/work
+```
 
-1. Visually inspect `graphical_abstract.png`, `*_toc_thumb.png`, and `audit_report.json`.
-2. Close any `[CONTRACT_GAP]` via `/app/work/extra_contract_fields.json` (auto-loaded) or `--extra-result-fields '{...}'` and re-run Step 3.
-3. Fix only hard blockers (`SVG_MISSING_OR_CORRUPT`, `NON_EDITABLE_TEXT`, `UNREPLACED_PLACEHOLDER`, `PHYSICAL_UNIT_MISMATCH`, `ASPECT_RATIO_MISMATCH` >30% explicit preset, `MINI_POSTER_TEXT_OVERLOAD` >350w create-only, `TOC_MICRO_FONT_UNREADABLE` <=3.5 px, `SEVERE_OVERLAP_OR_CLIPPING` create-only >60 px, `SOURCE_EDIT_DESTRUCTIVE`, `RENDERER_UNAVAILABLE`, `EXPORT_MISSING`). Advisory `[WARN]` never downgrades `status`.
+### Mode C — Forensic Surgical Edit + `--starting-svg` (RECOMMENDED for Existing `.svg` Revision)
+Use when `/input` provides an existing `.svg` (`figure02`). Read `svg_inventory` from Step 1, then mutate ONLY targeted elements while preserving 100% of untouched XML (verified by C14N SHA-256):
+- **Declarative surgery**: Put `edit_plan` (`replace_text`, `set_attribute`, `update_style`, `fix_polarity`/`arrow_to_tbar`, `recolor_palette`, `trim_text`, `remove_elements`, `translate_layer`, `resize_canvas`, `inject_badge`/`inject_scale_bar`/`inject_legend`, `normalize_fonts`; target by `target_id`, `match_text`, `regex_text`, or CSS `selector`) in `/app/work/ga_spec.json` and run Mode A command.
+- **Direct Python XML surgery**: Edit `/input/<orig>.svg` into `/app/work/edited.svg`, then run:
+```bash
+python3 -B /skills/weekly-skill/scripts/run_pipeline.py \
+  --mode audit-existing --svg /app/work/edited.svg --starting-svg /input/<orig>.svg \
+  --case-json /input/case.json --source-dir /input --out-dir /app/output --work-dir /app/work
+```
+
+## Step 3: Mandatory 2-Pass Self-Critique Loop
+
+1. **Pass 1 (Early Verified Build)**: Run `run_pipeline.py` to produce `graphical_abstract.{svg,pdf,png}`, `*_toc_thumb.png`, `*_grayscale.png`, `qa_report.json`, `figure_gold_standard.{json,md}`, and `result.json`.
+2. **Inspect & Critique**:
+   - Check `qa_report.json` -> `visual_craft_metrics` (`empty_panel_warning`, `min_font_pt`, `toc_legibility_ok`, `nice_axis_ticks_ok`, `text_overlap_pairs`, `untouched_xml_preservation_pct`).
+   - Visually inspect `graphical_abstract.png` + `*_toc_thumb.png` and cross-check every entity name, arrow polarity, number, unit, and experimental condition against `/input`.
+3. **Pass 2 (Polish & Close Gaps)**: Fix any sparse panel, non-nice ticks, overlap, or `[CONTRACT_GAP]` (via `/app/work/extra_contract_fields.json`), then re-run `run_pipeline.py` until `hard_blocker_count == 0` and `status == "completed"`.
 
 ## Journal Presets & Resources
 
-| Preset | Px @ 300 DPI | Ratio | Layout |
-|---|---|---|---|
-| `elsevier_wide` / `elsevier_tall` | `1328x531` / `531x1328` | `2.50` / `0.40` | `three_panel_horizontal` / `vertical_flow` |
-| `acs_toc` / `rsc_toc` / `wiley_toc` | `974x526` / `945x472` / `1299x709` | `1.85` / `2.00` / `1.83` | `three_panel_horizontal` |
-| `nature_banner` / `nature_wide` / `grant_overview` | `1600x900` / `1600x800` / `1600x900` | `1.78` / `2.00` / `1.78` | `three_panel_horizontal` / `four_panel_horizontal` |
-| `cell_square` / `custom` | `1200x1200` / exact `canvas` | `1.00` / custom | `quadrant_square` / `auto` |
-
-- `scripts/`: `inspect_case.py`, `build_ga_svg.py`, `motif_library.py`, `edit_ga_svg.py`, `render_and_audit.py`, `run_pipeline.py`, `ga_common.py`, `self_check.py`.
-- `references/` & `templates/`: `journal_specs.json`, `palettes.json`, `visual_grammar.md`, `benchmark_and_qa_guide.md`, `ga_spec_schema.json`, `minimal_example_spec.json`.
+- **Presets**: `elsevier_wide`/`elsevier_ga` (`1328x531`), `elsevier_tall` (`531x1328`), `acs_toc` (`974x526`), `rsc_toc` (`945x472`), `wiley_toc` (`1299x709`), `nature_banner`/`nature_ga` (`1600x900`), `nature_wide` (`1600x800`), `cell_square`/`cell_ga` (`1200x1200`), `custom`.
+- **Scripts**: `inspect_case.py`, `ga_kit.py`, `build_ga_svg.py`, `motif_library.py`, `edit_ga_svg.py`, `render_and_audit.py`, `run_pipeline.py`, `ga_common.py`, `self_check.py`.
+- **References**: `references/journal_specs.json`, `references/palettes.json`, `references/visual_grammar.md`, `references/benchmark_and_qa_guide.md`.
 - **Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/scientific-graphical-abstract

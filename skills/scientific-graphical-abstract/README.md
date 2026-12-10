@@ -2,7 +2,7 @@
 
 **Public GitHub Repository**: https://github.com/TuoBaS/scientific-figure-and-ppt-skills/tree/main/skills/scientific-graphical-abstract
 
-A deterministic, source-bound, pure-Python Skill for generating, surgically editing, or auditing bespoke **publication-ready scientific Graphical Abstracts** with layered editable SVG sources, vector PDF & high-DPI PNG exports, journal Table-of-Contents (TOC) thumbnail legibility simulation, grayscale print verification, and full element-level provenance auditing.
+A dual-engine, source-bound, pure-Python Skill (v5.0.0) for generating, composing (`ga_kit.py`), and forensically editing **publication-ready scientific Graphical Abstracts** with layered editable SVG sources, vector PDF & high-DPI PNG exports, journal Table-of-Contents (TOC) thumbnail legibility simulation, grayscale print verification, `visual_craft_metrics`, and full element-level provenance auditing.
 
 ## Why This Skill Exists
 
@@ -31,13 +31,14 @@ submission/
 │   ├── ga_spec_schema.json            # Canonical JSON schema for Create & Surgical Edit modes
 │   └── minimal_example_spec.json      # Synthetic illustrative example spec (non-benchmark)
 └── scripts/
-    ├── ga_common.py                   # Presets, WCAG/colorblind science, CJK/Latin text wrap, normalizer
-    ├── inspect_case.py                # Up-to-100-page PDF indexer, CSV/TSV/SVG/contract inspector
-    ├── motif_library.py               # 20 domain motifs (incl. bio_signaling_cascade) + 5 mini-chart types
+    ├── ga_common.py                   # Presets, nice_ticks, C14N SHA-256, WCAG/colorblind science, normalizer
+    ├── inspect_case.py                # 100-page PDF indexer, CSV/XLSX exact stats, forensic svg_inventory
+    ├── ga_kit.py                      # Composable publication SVG library (GACanvas, motifs, nice-tick charts, ProvenanceTracker)
+    ├── motif_library.py               # 20 domain motifs (incl. bio_signaling_cascade) + 5 nice-tick mini-chart types
     ├── build_ga_svg.py                # Deterministic layered SVG builder + CSV mean_sd/mean_sem binding
-    ├── edit_ga_svg.py                 # Source-preserving surgical SVG editor + canonical XML svg_diff
-    ├── render_and_audit.py            # 5-tier PDF/PNG renderer, TOC/grayscale simulator & calibrated QA
-    ├── run_pipeline.py                # 1-command E2E pipeline & zero-null result.json assembler
+    ├── edit_ga_svg.py                 # Universal external SVG surgical editor + C14N SHA-256 preservation diff
+    ├── render_and_audit.py            # 5-tier PDF/PNG renderer, TOC/grayscale simulator & visual_craft_metrics QA
+    ├── run_pipeline.py                # 1-command E2E pipeline, qa_report.json & zero-null result.json assembler
     └── self_check.py                  # Packaging hygiene, UTF-8, LF, privacy, and syntax validator
 ```
 
@@ -108,9 +109,9 @@ Prepare an edit spec referencing an existing `.svg`:
 
 Then run `scripts/run_pipeline.py --spec ./edit_spec.json --out-dir ./edit_out --work-dir ./edit_work`. Untouched layers and element IDs remain intact, and `change_records.json` + `svg_diff.json` log exact preservation ratio and word-count delta.
 
-### 4. Run Path B (`--mode audit-existing`) for Bespoke Custom SVGs
+### 4. Run Mode B (`ga_kit.py` + `--mode audit-existing`) for Bespoke Primary-Biology Storyboards
 
-When a study requires bespoke multi-organ artwork or hand-edited vector geometry beyond built-in motifs, pass the custom SVG directly through the full 5-tier rendering, TOC/grayscale simulation, structural diff, and QA pipeline:
+When a study requires bespoke multi-compartment biological artwork or custom spatial composition beyond rigid card layouts, compose the SVG with `scripts/ga_kit.py` (`GACanvas` + `ProvenanceTracker`), then pass it through the full 5-tier rendering, TOC/grayscale simulation, `visual_craft_metrics`, and zero-`null` `result.json` pipeline:
 
 ```bash
 python3 -B scripts/run_pipeline.py \

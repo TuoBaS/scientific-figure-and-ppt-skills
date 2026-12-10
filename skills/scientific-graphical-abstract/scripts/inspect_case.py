@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -194,8 +196,9 @@ def extract_pdf_text(pdf_path: Path, max_pages: int = 100) -> Dict[str, Any]:
 
 
 def inspect_tabular_file(table_path: Path, max_rows: int = 25) -> Dict[str, Any]:
-    """Read CSV or TSV source data strictly preserving real column headers and values."""
-    delim = "\t" if table_path.suffix.lower() == ".tsv" else ","
+    """Read CSV, TSV, or XLSX source data preserving headers, rows, and exact summary stats (mean, SD, SEM, median, n, unit)."""
+    ext = table_path.suffix.lower()
+    delim = "\t" if ext == ".tsv" else ","
     result: Dict[str, Any] = {
         "file": table_path.name,
         "path": str(table_path),
@@ -207,15 +210,34 @@ def inspect_tabular_file(table_path: Path, max_rows: int = 25) -> Dict[str, Any]
         "warnings": [],
     }
     try:
-        raw = table_path.read_text(encoding="utf-8-sig", errors="replace")
-        lines = [ln for ln in raw.splitlines() if ln.strip()]
-        if not lines:
-            result["status"] = "empty"
-            result["warnings"].append("Tabular file is empty.")
-            return result
-        reader = csv.DictReader(lines, delimiter=delim)
-        headers = [h.strip() for h in (reader.fieldnames or []) if h is not None]
-        rows = list(reader)
+        headers: List[str] = []
+        rows: List[Dict[str, Any]] = []
+        if ext == ".xlsx":
+            try:
+                import openpyxl  # type: ignore
+                wb = openpyxl.load_workbook(str(table_path), data_only=True, read_only=True)
+                ws = wb.active
+                raw_rows = [list(r) for r in ws.iter_rows(values_only=True) if any(c is not None for c in r)]
+                wb.close()
+                if raw_rows:
+                    headers = [str(h or f"col_{i}").strip() for i, h in enumerate(raw_rows[0])]
+                    for rr in raw_rows[1:]:
+                        rows.append({headers[i]: ("" if i >= len(rr) or rr[i] is None else str(rr[i]).strip()) for i in range(len(headers))})
+            except ImportError:
+                result["status"] = "warning"
+                result["warnings"].append("openpyxl not installed; cannot parse .xlsx natively.")
+                return result
+        else:
+            raw = table_path.read_text(encoding="utf-8-sig", errors="replace")
+            lines = [ln for ln in raw.splitlines() if ln.strip()]
+            if not lines:
+                result["status"] = "empty"
+                result["warnings"].append("Tabular file is empty.")
+                return result
+            reader = csv.DictReader(lines, delimiter=delim)
+            headers = [h.strip() for h in (reader.fieldnames or []) if h is not None]
+            rows = list(reader)
+
         result["headers"] = headers
         result["row_count"] = len(rows)
         result["rows_preview"] = rows[:max_rows]
@@ -229,7 +251,24 @@ def inspect_tabular_file(table_path: Path, max_rows: int = 25) -> Dict[str, Any]
                 except ValueError:
                     pass
             if vals and len(vals) >= max(1, int(0.6 * len(rows))):
-                num_cols.append({"column": h, "count": len(vals), "min": min(vals), "max": max(vals)})
+                n = len(vals)
+                mean_v = sum(vals) / n
+                sd_v = statistics.stdev(vals) if n > 1 else 0.0
+                sem_v = sd_v / math.sqrt(n) if n > 1 else 0.0
+                med_v = statistics.median(vals)
+                um = re.search(r"\(([^)]+)\)", h)
+                num_cols.append({
+                    "column": h,
+                    "n": n,
+                    "count": n,
+                    "mean": round(mean_v, 4),
+                    "sd": round(sd_v, 4),
+                    "sem": round(sem_v, 4),
+                    "median": round(med_v, 4),
+                    "min": min(vals),
+                    "max": max(vals),
+                    "unit": um.group(1).strip() if um else "",
+                })
         result["numeric_columns"] = num_cols
     except Exception as exc:
         result["status"] = "error"
@@ -238,7 +277,7 @@ def inspect_tabular_file(table_path: Path, max_rows: int = 25) -> Dict[str, Any]
 
 
 def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
-    """Inspect an existing SVG file for edit mode: viewBox, layers, text nodes, fonts, and colors."""
+    """Forensic external SVG DOM inventory: viewBox, layers, style classes, fonts, markers, text coords, and paths/lines."""
     info: Dict[str, Any] = {
         "file": svg_path.name,
         "path": str(svg_path),
@@ -247,8 +286,12 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
         "height": None,
         "viewBox": None,
         "aspect_ratio": None,
+        "font_families": [],
+        "style_classes": [],
+        "markers": [],
         "layers": [],
         "text_elements": [],
+        "vector_elements": [],
         "total_words": 0,
         "font_sizes": [],
         "colors": [],
@@ -263,8 +306,12 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
         h_attr = root.attrib.get("height", "")
 
         def _num(s: str) -> Optional[float]:
-            m = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(s or ""))
+            m = re.search(r"(-?[0-9]+(?:\.[0-9]+)?)", str(s or ""))
             return float(m.group(1)) if m else None
+
+        def _css_prop(style_s: str, prop: str) -> str:
+            m = re.search(rf"(?:^|;)\s*{re.escape(prop)}\s*:\s*([^;]+)", style_s)
+            return m.group(1).strip() if m else ""
 
         w = _num(w_attr)
         h = _num(h_attr)
@@ -279,38 +326,107 @@ def inspect_svg_file(svg_path: Path) -> Dict[str, Any]:
             info["aspect_ratio"] = round(w / h, 4)
 
         colors_set = set()
+        fonts_set = set()
+        style_classes: List[str] = []
+        markers: List[str] = []
         fs_list: List[float] = []
         texts: List[Dict[str, Any]] = []
+        vectors: List[Dict[str, Any]] = []
         layers: List[Dict[str, Any]] = []
 
-        for elem in root.iter():
+        def _walk(elem: ET.Element, cur_layer: str) -> None:
             tag = elem.tag.split("}")[-1]
             eid = elem.attrib.get("id", "")
+            style_str = elem.attrib.get("style", "")
+
             for attr_k in ("fill", "stroke", "stop-color"):
                 val = elem.attrib.get(attr_k, "")
                 for hx in re.findall(r"#[0-9a-fA-F]{3,6}", val):
                     colors_set.add(hx.upper())
-            style_str = elem.attrib.get("style", "")
             for hx in re.findall(r"#[0-9a-fA-F]{3,6}", style_str):
                 colors_set.add(hx.upper())
 
-            if tag == "g" and eid:
-                layers.append({"id": eid, "child_count": len(list(elem))})
+            ff = elem.attrib.get("font-family") or _css_prop(style_str, "font-family")
+            if ff:
+                fonts_set.add(ff.strip())
+
+            next_layer = cur_layer
+            if tag == "style":
+                css_txt = "".join(elem.itertext())
+                for cls in re.findall(r"\.([A-Za-z0-9_-]+)\s*\{", css_txt):
+                    if cls not in style_classes:
+                        style_classes.append(cls)
+                for ff_m in re.findall(r"font-family\s*:\s*([^;\}]+)", css_txt):
+                    fonts_set.add(ff_m.strip())
+            elif tag == "marker" and eid:
+                markers.append(eid)
+            elif tag == "g":
+                ink_lbl = ""
+                for ak, av in elem.attrib.items():
+                    if ak.endswith("}label") or ak == "inkscape:label":
+                        ink_lbl = av
+                        break
+                if eid or ink_lbl:
+                    next_layer = eid or ink_lbl
+                    layers.append({
+                        "id": eid,
+                        "label": ink_lbl,
+                        "transform": elem.attrib.get("transform", ""),
+                        "child_count": len(list(elem)),
+                    })
             elif tag == "text":
-                txt = "".join(elem.itertext()).strip()
-                fs_raw = elem.attrib.get("font-size", "")
-                if not fs_raw and "font-size:" in style_str:
-                    m = re.search(r"font-size:\s*([0-9.]+)", style_str)
-                    if m:
-                        fs_raw = m.group(1)
+                txt = re.sub(r"\s+", " ", "".join(elem.itertext())).strip()
+                fs_raw = elem.attrib.get("font-size", "") or _css_prop(style_str, "font-size")
                 fs = _num(fs_raw)
                 if fs:
                     fs_list.append(fs)
+                fill = elem.attrib.get("fill") or _css_prop(style_str, "fill") or ""
+                tx = _num(elem.attrib.get("x", ""))
+                ty = _num(elem.attrib.get("y", ""))
+                if tx is None or ty is None:
+                    for c in elem:
+                        if c.tag.split("}")[-1] == "tspan":
+                            tx = tx if tx is not None else _num(c.attrib.get("x", ""))
+                            ty = ty if ty is not None else _num(c.attrib.get("y", ""))
+                            break
                 if txt:
-                    texts.append({"id": eid, "text": txt, "font_size": fs, "words": count_editorial_words(txt)})
+                    texts.append({
+                        "id": eid,
+                        "text": txt,
+                        "x": tx,
+                        "y": ty,
+                        "font_size": fs,
+                        "fill": fill,
+                        "class": elem.attrib.get("class", ""),
+                        "layer": cur_layer,
+                        "words": count_editorial_words(txt),
+                    })
+            elif tag in ("path", "line", "polyline"):
+                stroke = elem.attrib.get("stroke") or _css_prop(style_str, "stroke") or ""
+                fill = elem.attrib.get("fill") or _css_prop(style_str, "fill") or ""
+                mend = elem.attrib.get("marker-end") or _css_prop(style_str, "marker-end") or ""
+                if eid or mend or stroke:
+                    vectors.append({
+                        "id": eid,
+                        "tag": tag,
+                        "stroke": stroke,
+                        "fill": fill,
+                        "marker_end": mend,
+                        "class": elem.attrib.get("class", ""),
+                        "layer": cur_layer,
+                    })
 
-        info["layers"] = layers[:60]
-        info["text_elements"] = texts[:80]
+            for child in elem:
+                _walk(child, next_layer)
+
+        _walk(root, "")
+
+        info["font_families"] = sorted(fonts_set)[:20]
+        info["style_classes"] = style_classes[:40]
+        info["markers"] = markers[:25]
+        info["layers"] = layers[:80]
+        info["text_elements"] = texts[:120]
+        info["vector_elements"] = vectors[:80]
         info["total_words"] = sum(t["words"] for t in texts)
         info["font_sizes"] = sorted(set(fs_list))
         info["colors"] = sorted(colors_set)[:40]
@@ -572,12 +688,16 @@ def inspect_case(
                 if pdf_info.get("full_text"):
                     all_extracted_text.append(pdf_info["full_text"])
                 warnings.extend([f"{p.name}: {w}" for w in pdf_info.get("warnings", [])])
-            elif ext in (".csv", ".tsv"):
+            elif ext in (".csv", ".tsv", ".xlsx"):
                 tb = inspect_tabular_file(p)
                 tabular_files.append(tb)
                 warnings.extend([f"{p.name}: {w}" for w in tb.get("warnings", [])])
             elif ext == ".svg":
                 si = inspect_svg_file(p)
+                if work_dir and si.get("status") == "ok":
+                    inv_path = work_dir / f"{slugify(p.stem, 'svg')}_svg_inventory.json"
+                    write_json(inv_path, si)
+                    si["inventory_file"] = str(inv_path)
                 svg_files.append(si)
                 warnings.extend([f"{p.name}: {w}" for w in si.get("warnings", [])])
             elif ext in (".txt", ".md", ".json", ".yaml", ".yml"):
@@ -664,6 +784,7 @@ def inspect_case(
         "pdf_files": pdf_files,
         "tabular_files": tabular_files,
         "svg_files": svg_files,
+        "svg_inventory": svg_files[0] if svg_files else None,
         "text_files": text_files,
         "extracted_quantitative_claims": extract_quantitative_claims(combined),
         "warnings": warnings,

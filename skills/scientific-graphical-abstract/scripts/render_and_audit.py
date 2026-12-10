@@ -21,6 +21,7 @@ from ga_common import (  # noqa: E402
     audit_series_accessibility,
     count_editorial_words,
     estimate_text_width,
+    is_nice_tick_sequence,
     normalize_scientific_unit,
     read_json,
     resolve_journal_spec,
@@ -406,7 +407,11 @@ def _extract_svg_text_nodes(root: ET.Element) -> List[Dict[str, Any]]:
         tag = elem.tag.split("}")[-1]
         if tag in ("rect", "circle", "ellipse", "polygon"):
             fhex = _fill_hex(elem)
-            if fhex and elem.attrib.get("fill-opacity", "1") not in ("0", "0.0"):
+            try:
+                fop = float(elem.attrib.get("fill-opacity", "1"))
+            except ValueError:
+                fop = 1.0
+            if fhex and fop >= 0.35:
                 if tag == "rect":
                     rx = tx + _f(elem, "x") * sx
                     ry = ty + _f(elem, "y") * sy
@@ -917,6 +922,28 @@ def audit_graphical_abstract(
         elif ink < 0.04:
             warnings.append({"code": "WHITESPACE_SPARSE", "message": f"Non-white ink coverage is only {ink * 100:.1f}%; verify render content."})
 
+    # Non-blocking visual craft diagnostics for 2-pass self-critique
+    n_zones = max(2, min(4, int((manifest or {}).get("panel_count") or (3 if svg_w >= svg_h * 1.4 else 2))))
+    empty_diag = _compute_panel_emptiness(out_png, n_zones=n_zones) if render_info["png_ok"] else {"empty_panel_warning": False, "zone_blank_ratios": []}
+    nice_ticks_ok = _check_nice_axis_ticks(svg_nodes)
+    untouched_pct = None
+    if svg_diff:
+        if svg_diff.get("untouched_xml_preservation_pct") is not None:
+            untouched_pct = float(svg_diff["untouched_xml_preservation_pct"])
+        elif svg_diff.get("preservation_ratio") is not None:
+            untouched_pct = round(float(svg_diff["preservation_ratio"]) * 100.0, 2)
+
+    visual_craft_metrics = {
+        "empty_panel_warning": empty_diag["empty_panel_warning"],
+        "zone_blank_ratios": empty_diag["zone_blank_ratios"],
+        "min_font_pt": effective_print_min_pt,
+        "min_font_px": round(min_font_px, 2),
+        "toc_legibility_ok": bool(preview_info.get("toc_thumb_ok") and effective_toc_min_px >= 3.2),
+        "nice_axis_ticks_ok": nice_ticks_ok,
+        "text_overlap_pairs": len(severe_overlaps) + len(minor_overlaps),
+        "untouched_xml_preservation_pct": untouched_pct,
+    }
+
     metrics = {
         "svg_width_px": svg_w,
         "svg_height_px": svg_h,
@@ -940,8 +967,57 @@ def audit_graphical_abstract(
         "toc_thumb_path": str(toc_out) if preview_info.get("toc_thumb_ok") else None,
         "grayscale_preview_path": str(gray_out) if preview_info.get("grayscale_ok") else None,
         "preview_metrics": preview_info,
+        "visual_craft_metrics": visual_craft_metrics,
     }
     return _finalize_audit(svg_path, out_pdf, out_png, journal, render_info, preview_info, hard_blockers, warnings, metrics)
+
+
+def _compute_panel_emptiness(png_path: Path, n_zones: int = 3) -> Dict[str, Any]:
+    """Non-blocking visual craft diagnostic estimating blankness across horizontal panel zones."""
+    out: Dict[str, Any] = {"empty_panel_warning": False, "zone_blank_ratios": []}
+    if not png_path.exists():
+        return out
+    try:
+        from PIL import Image, ImageOps  # type: ignore
+        with Image.open(png_path) as im:
+            gray = ImageOps.grayscale(im.convert("RGB"))
+            w, h = gray.size
+            # Focus on main panel interior (skip header/footer bands)
+            y0, y1 = int(h * 0.16), int(h * 0.88)
+            if y1 <= y0 or w < 120:
+                return out
+            body = gray.crop((int(w * 0.02), y0, int(w * 0.98), y1))
+            bw, bh = body.size
+            zw = max(1, bw // max(1, n_zones))
+            ratios = []
+            for zi in range(n_zones):
+                crop = body.crop((zi * zw, 0, min(bw, (zi + 1) * zw), bh))
+                small = crop.resize((min(120, crop.width), min(120, crop.height)))
+                pxs = list(small.getdata())
+                # Count near-white / near-canvas background pixels (>= 242 luminance)
+                blank = sum(1 for p in pxs if p >= 242) / max(1, len(pxs))
+                ratios.append(round(blank, 3))
+            out["zone_blank_ratios"] = ratios
+            out["empty_panel_warning"] = any(r > 0.72 for r in ratios)
+    except Exception:
+        pass
+    return out
+
+
+def _check_nice_axis_ticks(svg_nodes: List[Dict[str, Any]]) -> bool:
+    """Verify y-axis tick groups use clean rounded intervals (1/2/2.5/5 x 10^k)."""
+    groups: Dict[str, List[float]] = {}
+    for n in svg_nodes:
+        nid = str(n.get("id") or "")
+        m = re.match(r"^(.+)_yt_\d+$", nid)
+        if m:
+            try:
+                groups.setdefault(m.group(1), []).append(float(str(n.get("text", "")).strip()))
+            except ValueError:
+                pass
+    if not groups:
+        return True
+    return all(is_nice_tick_sequence(vals) for vals in groups.values())
 
 
 def _finalize_audit(
@@ -974,6 +1050,7 @@ def _finalize_audit(
             "grayscale_png": metrics.get("grayscale_preview_path"),
         },
         "render": render_info or {"backend": "not_run", "pdf_ok": False, "png_ok": False},
+        "visual_craft_metrics": metrics.get("visual_craft_metrics", {}),
         "metrics": metrics,
     }
 
