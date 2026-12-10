@@ -27,7 +27,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from common_utils import EMU_PER_IN, extract_citations, load_json, save_json, save_text
+from common_utils import EMU_PER_IN, extract_citations, load_json, load_presentation_safe, save_json, save_text
 
 
 def _resolve_from_inspect(inspect_path: Optional[Path]) -> Dict[str, Optional[str]]:
@@ -64,9 +64,7 @@ def _synthesize_artifacts_for_existing_pptx(
     manifest_path: Path,
 ) -> None:
     """Auto-generate companion artifacts from an already-edited .pptx if absent."""
-    from pptx import Presentation  # type: ignore
-
-    prs = Presentation(str(pptx_path))
+    prs = load_presentation_safe(pptx_path)
     sw = round(float(prs.slide_width) / EMU_PER_IN, 3)
     sh = round(float(prs.slide_height) / EMU_PER_IN, 3)
     mode = "migrate" if source_deck_path else "build"

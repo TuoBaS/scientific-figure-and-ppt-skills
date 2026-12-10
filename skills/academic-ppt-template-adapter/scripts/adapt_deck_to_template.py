@@ -39,6 +39,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from common_utils import (
     EMU_PER_IN,
+    OKABE_ITO_PALETTE,
     blend_rgb,
     choose_accessible_text_color,
     contains_cjk,
@@ -54,6 +55,7 @@ from common_utils import (
     is_placeholder_junk,
     is_semantic_highlight_color,
     load_json,
+    load_presentation_safe,
     parse_hex_color,
     rect_intersection_area,
     resolve_font,
@@ -319,11 +321,10 @@ def _iter_leaf_with_boxes(shapes: Any, slide_master: Any) -> List[Tuple[Any, Opt
 
 
 def extract_source_deck_ir(source_deck_path: Path) -> Dict[str, Any]:
-    """Parse every slide of source_deck.pptx into a lossless structured IR."""
-    from pptx import Presentation  # type: ignore
+    """Parse every slide of source_deck.pptx/.potx into a lossless structured IR."""
     from pptx.enum.shapes import MSO_SHAPE_TYPE  # type: ignore
 
-    prs = Presentation(str(source_deck_path))
+    prs = load_presentation_safe(source_deck_path)
     sw = float(prs.slide_width) / EMU_PER_IN
     sh_in = float(prs.slide_height) / EMU_PER_IN
 
@@ -752,9 +753,10 @@ def _write_paragraphs_to_tf(
         def _strip_leading_bullet(s: str) -> str:
             return re.sub(r"^\s*[•▸▪●◦–—-]\s+", "", s)
 
-        # Prefix bullet cleanly ONLY when textbox is non-placeholder (native BODY placeholders render their own bullets)
+        # Prefix bullet cleanly ONLY when textbox is non-placeholder (native BODY placeholders render their own bullets).
+        # Use universal U+2022 bullet ('• ') & U+2013 ('– ') so no Linux LibreOffice font ever shows '?' tofu glyphs.
         if bullet_prefix and not p_data.get("no_bullet"):
-            lead_sym = "▸ " if lvl == 0 else "– "
+            lead_sym = "• " if lvl == 0 else "– "
             r_bul = p.add_run()
             r_bul.text = ("  " * lvl) + lead_sym
             _style_run(r_bul, policy, size_pt=chosen_pt, rgb=colors["accent_ink"], bold=True)
@@ -1214,10 +1216,10 @@ def _place_native_chart_or_fallback(
     box: Tuple[float, float, float, float],
     policy: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Recreate an editable native PPTX chart styled in target theme, or native table fallback."""
+    """Create a publication-grade editable native OOXML vector chart (Okabe-Ito palette + bold data labels)."""
     from pptx.chart.data import CategoryChartData  # type: ignore
     from pptx.dml.color import RGBColor  # type: ignore
-    from pptx.enum.chart import XL_CHART_TYPE  # type: ignore
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION  # type: ignore
     from pptx.util import Inches, Pt  # type: ignore
 
     bx, by, bw, bh = box
@@ -1226,57 +1228,144 @@ def _place_native_chart_or_fallback(
     if not cats or not series_list:
         return {"placed": False, "mode": "empty_chart"}
 
-    ct_raw = str(chart_ir.get("chart_type", "")).upper()
-    xl_type = XL_CHART_TYPE.COLUMN_CLUSTERED
-    if "BAR" in ct_raw:
-        xl_type = XL_CHART_TYPE.BAR_CLUSTERED
-    elif "LINE" in ct_raw:
-        xl_type = XL_CHART_TYPE.LINE_MARKERS
-    elif "PIE" in ct_raw:
-        xl_type = XL_CHART_TYPE.PIE
+    ct_raw = str(chart_ir.get("chart_type", "COLUMN")).upper()
+    is_bar = "BAR" in ct_raw and "COLUMN" not in ct_raw
+    is_line = "LINE" in ct_raw
+    is_pie = "PIE" in ct_raw
+    xl_type = (
+        XL_CHART_TYPE.BAR_CLUSTERED if is_bar
+        else XL_CHART_TYPE.LINE_MARKERS if is_line
+        else XL_CHART_TYPE.PIE if is_pie
+        else XL_CHART_TYPE.COLUMN_CLUSTERED
+    )
 
     try:
         data = CategoryChartData()
-        data.categories = cats
+        data.categories = [str(c) for c in cats]
+        all_numeric_vals: List[float] = []
         for s in series_list:
-            vals = s.get("values", [])
+            raw_vals = s.get("values", [])
+            vals = []
+            for v in raw_vals[: len(cats)]:
+                try:
+                    fv = float(v)
+                except Exception:
+                    fv = 0.0
+                vals.append(fv)
+                all_numeric_vals.append(fv)
             if len(vals) < len(cats):
-                vals = list(vals) + [0.0] * (len(cats) - len(vals))
-            data.add_series(s.get("name") or "Series", vals[: len(cats)])
+                vals.extend([0.0] * (len(cats) - len(vals)))
+            data.add_series(str(s.get("name") or "Series"), vals)
+
         gf = slide.shapes.add_chart(xl_type, Inches(bx), Inches(by), Inches(bw), Inches(bh), data)
         chart = gf.chart
+        colors = policy["colors"]
+        canvas_dark = is_dark_color(colors["canvas"])
+
         if chart_ir.get("title"):
             chart.has_title = True
-            chart.chart_title.text_frame.text = chart_ir["title"]
+            chart.chart_title.text_frame.text = str(chart_ir["title"])
             for p in chart.chart_title.text_frame.paragraphs:
                 for r in p.runs:
-                    _style_run(r, policy, size_pt=13.0, rgb=policy["colors"]["body"], bold=True)
-        palette = [policy["colors"]["accent1"], policy["colors"]["accent2"], policy["colors"]["accent3"], policy["colors"]["primary"]]
+                    _style_run(r, policy, size_pt=13.5, rgb=colors["body"], bold=True)
+        else:
+            chart.has_title = False
+
+        # Theme-harmonized Okabe-Ito colorblind-safe palette
+        use_okabe = bool(chart_ir.get("use_okabe_ito", True))
+        palette = list(OKABE_ITO_PALETTE) if use_okabe else [colors["accent1"], colors["accent2"], colors["accent3"], colors["primary"]]
+        plot0 = chart.plots[0]
         try:
-            for idx, s in enumerate(chart.plots[0].series):
+            for idx, s in enumerate(plot0.series):
                 col = palette[idx % len(palette)]
-                s.format.fill.solid()
-                s.format.fill.fore_color.rgb = RGBColor(int(col[0]), int(col[1]), int(col[2]))
+                if is_line:
+                    s.format.line.color.rgb = RGBColor(*col)
+                    s.format.line.width = Pt(2.25)
+                else:
+                    s.format.fill.solid()
+                    s.format.fill.fore_color.rgb = RGBColor(*col)
+                    s.format.line.fill.background()
         except Exception:
             pass
+
+        # Explicit bold bar-top / line-above data labels
+        show_labels = bool(chart_ir.get("show_data_labels", True))
+        if show_labels:
+            try:
+                plot0.has_data_labels = True
+                dl = plot0.data_labels
+                dl.show_value = True
+                dl.font.bold = True
+                dl.font.size = Pt(10.5)
+                dl.font.color.rgb = RGBColor(*colors["body"])
+                if chart_ir.get("value_format"):
+                    dl.number_format = str(chart_ir["value_format"])
+                if is_line:
+                    dl.position = XL_LABEL_POSITION.ABOVE
+                elif not is_pie:
+                    dl.position = XL_LABEL_POSITION.OUTSIDE_END
+            except Exception:
+                pass
+
+        # Crisp numeric value axis ticks, headroom for bar-top labels, and subtle gridlines
+        if not is_pie:
+            try:
+                va = chart.value_axis
+                va.visible = True
+                va.has_major_gridlines = True
+                grid_rgb = (58, 74, 96) if canvas_dark else (214, 222, 234)
+                va.major_gridlines.format.line.color.rgb = RGBColor(*grid_rgb)
+                va.major_gridlines.format.line.width = Pt(0.75)
+                va.format.line.color.rgb = RGBColor(*colors["muted"])
+                va.tick_labels.font.size = Pt(10.5)
+                va.tick_labels.font.color.rgb = RGBColor(*colors["muted"])
+                if chart_ir.get("y_min") is not None:
+                    va.minimum_scale = float(chart_ir["y_min"])
+                elif all_numeric_vals and min(all_numeric_vals) >= 0.0 and not is_line:
+                    va.minimum_scale = 0.0
+                if chart_ir.get("y_max") is not None:
+                    va.maximum_scale = float(chart_ir["y_max"])
+                elif all_numeric_vals and max(all_numeric_vals) > 0.0:
+                    # Reserve 18% headroom so bold OUTSIDE_END labels never touch top axis border
+                    va.maximum_scale = round(max(all_numeric_vals) * 1.18, 2)
+                if chart_ir.get("y_label"):
+                    va.has_title = True
+                    va.axis_title.text_frame.text = str(chart_ir["y_label"])
+                    for p in va.axis_title.text_frame.paragraphs:
+                        for r in p.runs:
+                            _style_run(r, policy, size_pt=10.5, rgb=colors["muted"], bold=True)
+            except Exception:
+                pass
+            try:
+                ca = chart.category_axis
+                ca.has_major_gridlines = False
+                ca.format.line.color.rgb = RGBColor(*colors["muted"])
+                ca.tick_labels.font.size = Pt(11.0)
+                ca.tick_labels.font.color.rgb = RGBColor(*colors["body"])
+            except Exception:
+                pass
+
         try:
             chart.font.size = Pt(11)
         except Exception:
             pass
-        if len(series_list) >= 2:
+        if len(series_list) >= 2 or chart_ir.get("show_legend"):
             try:
-                from pptx.enum.chart import XL_LEGEND_POSITION  # type: ignore
-
                 chart.has_legend = True
                 chart.legend.position = XL_LEGEND_POSITION.BOTTOM
                 chart.legend.include_in_layout = False
                 chart.legend.font.size = Pt(11)
+                chart.legend.font.color.rgb = RGBColor(*colors["body"])
+            except Exception:
+                pass
+        else:
+            try:
+                chart.has_legend = False
             except Exception:
                 pass
         return {"placed": True, "mode": "native_chart", "series_count": len(series_list)}
     except Exception:
-        # Lossless native table fallback so zero numeric chart data is ever dropped
-        headers = ["Category"] + [s.get("name") or f"S{i+1}" for i, s in enumerate(series_list)]
+        headers = ["Category"] + [str(s.get("name") or f"S{i+1}") for i, s in enumerate(series_list)]
         rows = []
         for idx, cat in enumerate(cats):
             row = [str(cat)] + [str(s["values"][idx]) if idx < len(s["values"]) else "" for s in series_list]
@@ -2132,6 +2221,10 @@ def _merge_ir_with_plan(
                 spec["columns"] = ov["columns"]
             if "table" in ov:
                 spec["tables"] = [ov["table"]]
+            if "chart" in ov and isinstance(ov["chart"], dict):
+                spec["charts"] = [ov["chart"]]
+            elif "charts" in ov and isinstance(ov["charts"], list):
+                spec["charts"] = ov["charts"]
             if "figures" in ov:
                 spec["images"] = ov["figures"]
             if "flow_steps" in ov:
@@ -2169,7 +2262,8 @@ def _merge_ir_with_plan(
 
 
 def _plan_slide_to_spec(ps: Dict[str, Any]) -> Dict[str, Any]:
-    arch = ps.get("archetype") or ps.get("layout") or "bullets"
+    explicit_arch = ps.get("archetype") or ps.get("layout")
+    arch = explicit_arch or ("chart" if (ps.get("chart") or ps.get("charts")) else "bullets")
     if arch == "two_figures":
         arch = "multi_figure"
     text_blocks = []
@@ -2188,6 +2282,12 @@ def _plan_slide_to_spec(ps: Dict[str, Any]) -> Dict[str, Any]:
     elif ps.get("figure"):
         images.append(ps["figure"])
 
+    charts = []
+    if isinstance(ps.get("charts"), list) and ps["charts"]:
+        charts.extend(ps["charts"])
+    elif isinstance(ps.get("chart"), dict):
+        charts.append(ps["chart"])
+
     return {
         "source_slide_number": ps.get("source_slide_number"),
         "archetype": arch,
@@ -2197,7 +2297,7 @@ def _plan_slide_to_spec(ps: Dict[str, Any]) -> Dict[str, Any]:
         "columns": ps.get("columns"),
         "tables": tables,
         "images": images,
-        "charts": ps.get("charts", []),
+        "charts": charts,
         "flow_steps": ps.get("flow_steps"),
         "kpis": ps.get("kpis"),
         "takeaway": ps.get("takeaway"),
@@ -2335,8 +2435,8 @@ def main() -> int:
 
     policy = _build_theme_policy(template_info, installed_fonts, deck_has_cjk, global_opts)
 
-    # Open target template as the real base presentation & strip demo slides
-    prs = Presentation(str(template_path))
+    # Open target template (.pptx or .potx) as the real base presentation & strip demo slides
+    prs = load_presentation_safe(template_path)
     demo_removed = _clear_existing_slides(prs)
 
     change_records: List[Dict[str, Any]] = []

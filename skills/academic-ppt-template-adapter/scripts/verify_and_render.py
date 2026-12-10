@@ -38,6 +38,7 @@ from common_utils import (
     EMU_PER_IN,
     canonical_font_key,
     canonicalize_unit,
+    compare_master_theme_c14n,
     contrast_ratio,
     count_words_mixed,
     detect_cli_tools,
@@ -51,9 +52,11 @@ from common_utils import (
     get_run_fonts,
     import_pymupdf,
     is_arithmetically_derived_claim,
+    is_dark_color,
     is_number_unit_in_proximity,
     is_placeholder_junk,
     load_json,
+    load_presentation_safe,
     normalize_pdf_font_name,
     parse_hex_color,
     rect_area,
@@ -507,8 +510,7 @@ def audit_deck(
     max_slides: Optional[int] = None,
     duration_minutes: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Run the 12-point template conformance, format, and content fidelity audit."""
-    from pptx import Presentation  # type: ignore
+    """Run the 12-point template conformance, C14N master/theme preservation, and content fidelity audit."""
     from pptx.enum.shapes import MSO_SHAPE_TYPE  # type: ignore
 
     errors: List[Dict[str, Any]] = []
@@ -521,7 +523,7 @@ def audit_deck(
         warnings.append({"slide": slide, "severity": "warning", "hard_blocker": False, "code": code, "detail": detail})
 
     installed_fonts = discover_system_fonts()
-    prs = Presentation(str(pptx_path))
+    prs = load_presentation_safe(pptx_path)
     slide_w = float(prs.slide_width) / EMU_PER_IN
     slide_h = float(prs.slide_height) / EMU_PER_IN
     slide_count = len(prs.slides)
@@ -530,9 +532,11 @@ def audit_deck(
     mig_map = load_json(migration_map_path) if (migration_map_path and migration_map_path.exists()) else None
     paper_gt = _load_paper_ground_truth(inspect_report_path)
 
+    c14n_check: Optional[Dict[str, Any]] = None
     template_info: Optional[Dict[str, Any]] = None
     layout_info_by_name: Dict[str, Dict[str, Any]] = {}
     if template_path and template_path.exists():
+        c14n_check = compare_master_theme_c14n(template_path, pptx_path)
         template_info = analyze_template_pptx(template_path, installed_fonts)
         if template_info.get("status") == "ok":
             tw, th = float(template_info["width_in"]), float(template_info["height_in"])
@@ -556,7 +560,7 @@ def audit_deck(
         else:
             # Build raw source text & numeric-unit index for proximity + unit_scale_mismatch checks
             try:
-                src_prs = Presentation(str(source_deck_path))
+                src_prs = load_presentation_safe(source_deck_path)
                 src_chunks: List[str] = []
                 for ssl in src_prs.slides:
                     for ssh in ssl.shapes:
@@ -603,6 +607,8 @@ def audit_deck(
     nums_verified = 0
     logo_occlusions = 0
     distorted_images_total = 0
+    slides_using_real_ph = 0
+    dark_header_contrast_ok = True
 
     ev_by_num = {}
     if ev_map and isinstance(ev_map.get("slides"), list):
@@ -648,6 +654,7 @@ def audit_deck(
         slide_has_ea_font = False
         slide_min_body_pt: Optional[float] = None
         slide_img_ratios: List[Dict[str, Any]] = []
+        slide_used_real_ph = False
 
         for sh in slide.shapes:
             box = resolve_shape_box_in(sh, master)
@@ -658,6 +665,8 @@ def audit_deck(
                     ph_type = sh.placeholder_format.type.name
                 except Exception:
                     ph_type = ""
+                if getattr(sh, "has_text_frame", False) and sh.text_frame.text.strip():
+                    slide_used_real_ph = True
 
             if ph_type in ("FOOTER", "SLIDE_NUMBER", "DATE"):
                 if getattr(sh, "has_text_frame", False) and sh.text_frame.text.strip():
@@ -850,6 +859,8 @@ def audit_deck(
                             if not is_chrome_sh and r.font.color and r.font.color.rgb is not None:
                                 fg_rgb = parse_hex_color(f"#{str(r.font.color.rgb)}")
                                 cr = contrast_ratio(fg_rgb, eff_bg_rgb)
+                                if is_title_sh and not is_cover and is_dark_color(eff_bg_rgb) and cr < 4.2:
+                                    dark_header_contrast_ok = False
                                 if cr < 2.8 and len(r.text.strip()) >= 3:
                                     add_warn(s_idx, "low_text_contrast", f"Text '{r.text[:28]}' has low contrast {cr:.2f}:1 against background.")
                                 elif cr < 4.2 and (not r.font.size or r.font.size.pt < 18.0):
@@ -861,6 +872,9 @@ def audit_deck(
                     est_h = estimate_text_height_pt(paras_str, max(0.4, box[2] - 0.12), max_run_pt, line_spacing=1.18, space_after_pt=3.5)
                     if est_h > box[3] * 72.0 * 1.24:
                         add_warn(s_idx, "text_overflow_risk", f"Text box '{sh.name}' est height {est_h:.0f}pt > box {box[3]*72:.0f}pt.")
+
+        if slide_used_real_ph:
+            slides_using_real_ph += 1
 
         if slide_has_editable and not (full_bleed_pic and len(slide_texts) == 0):
             editable_slides += 1
@@ -1140,6 +1154,15 @@ def audit_deck(
         rec["slide_pass"] = len(rec["hard_errors"]) == 0
 
     hard_errors = [e for e in errors if e.get("hard_blocker")]
+    placeholder_inh_ratio = round(slides_using_real_ph / max(slide_count, 1), 4)
+    visual_craft_metrics = {
+        "native_charts_count": total_charts,
+        "master_theme_preserved_c14n": c14n_check["master_theme_preserved_c14n"] if c14n_check else None,
+        "placeholder_inheritance_ratio": placeholder_inh_ratio,
+        "dark_header_contrast_ok": dark_header_contrast_ok,
+        "logo_occlusion_count": logo_occlusions,
+        "untouched_xml_preservation_pct": c14n_check["untouched_xml_preservation_pct"] if c14n_check else None,
+    }
     metrics = {
         "pass": len(hard_errors) == 0,
         "hard_error_count": len(hard_errors),
@@ -1154,6 +1177,8 @@ def audit_deck(
         "total_table_cells": total_table_cells,
         "total_charts": total_charts,
         "logo_occlusions": logo_occlusions,
+        "master_theme_preserved_c14n": visual_craft_metrics["master_theme_preserved_c14n"],
+        "visual_craft_metrics": visual_craft_metrics,
         "evidence_coverage_ratio": round(ev_cov_ratio, 4),
         "citations_checked": citations_checked,
         "citations_verified": citations_verified,
@@ -1172,11 +1197,13 @@ def audit_deck(
     }
 
     return {
-        "schema_version": "2.0",
+        "schema_version": "2.1",
         "pptx_path": str(pptx_path),
         "template_path": str(template_path) if template_path else None,
         "source_deck_path": str(source_deck_path) if source_deck_path else None,
         "metrics": metrics,
+        "c14n_master_theme_audit": c14n_check,
+        "visual_craft_metrics": visual_craft_metrics,
         "preservation_summary": preservation_summary,
         "render": render_info,
         "pdf_export_audit": pdf_export_audit,
@@ -1360,6 +1387,8 @@ def assemble_result_json(
         "batch_consistency": metrics.get("batch_consistency"),
         "logo_occlusions": metrics.get("logo_occlusions", 0),
         "distorted_images": metrics.get("distorted_images", 0),
+        "master_theme_preserved_c14n": metrics.get("master_theme_preserved_c14n"),
+        "visual_craft_metrics": qa_report.get("visual_craft_metrics"),
         "pass": metrics.get("pass", False),
     }
 

@@ -25,7 +25,9 @@ Outputs:
 from __future__ import annotations
 
 import argparse
+import csv
 import io
+import json
 import math
 import re
 import subprocess
@@ -41,6 +43,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from common_utils import (
     EMU_PER_IN,
     EMU_PER_PT,
+    compute_pptx_master_theme_c14n,
     contains_cjk,
     count_words_mixed,
     detect_cli_tools,
@@ -56,6 +59,7 @@ from common_utils import (
     is_dark_color,
     is_placeholder_junk,
     load_json,
+    load_presentation_safe,
     parse_hex_color,
     rect_area,
     rect_intersection_area,
@@ -290,7 +294,6 @@ def analyze_template_pptx(template_path: Path, installed_fonts: Dict[str, Any]) 
         "recommended_fonts": {},
     }
     try:
-        from pptx import Presentation  # type: ignore
         from pptx.enum.shapes import MSO_SHAPE_TYPE  # type: ignore
     except Exception as exc:
         result["status"] = "error"
@@ -298,10 +301,10 @@ def analyze_template_pptx(template_path: Path, installed_fonts: Dict[str, Any]) 
         return result
 
     try:
-        prs = Presentation(str(template_path))
+        prs = load_presentation_safe(template_path)
     except Exception as exc:
         result["status"] = "corrupted"
-        result["error"] = f"Failed to open template .pptx: {exc}"
+        result["error"] = f"Failed to open template .pptx/.potx: {exc}"
         return result
 
     w_in = float(prs.slide_width) / EMU_PER_IN
@@ -539,7 +542,6 @@ def analyze_source_deck(
         "adaptation_gaps": [],
     }
     try:
-        from pptx import Presentation  # type: ignore
         from pptx.enum.shapes import MSO_SHAPE_TYPE  # type: ignore
     except Exception as exc:
         report["status"] = "error"
@@ -547,10 +549,10 @@ def analyze_source_deck(
         return report
 
     try:
-        prs = Presentation(str(deck_path))
+        prs = load_presentation_safe(deck_path)
     except Exception as exc:
         report["status"] = "corrupted"
-        report["error"] = f"Failed to open source deck .pptx: {exc}"
+        report["error"] = f"Failed to open source deck .pptx/.potx: {exc}"
         return report
 
     w_in = float(prs.slide_width) / EMU_PER_IN
@@ -1211,6 +1213,7 @@ def _discover_inputs(
 
     _scan_dict(case_data)
 
+    tabular_paths: List[Path] = []
     # Scan input_dir ONLY when explicitly provided via --input-dir or --case-json
     if base_dir is not None and base_dir.exists() and base_dir.is_dir():
         all_pptx: List[Path] = []
@@ -1218,11 +1221,17 @@ def _discover_inputs(
             if not p.is_file():
                 continue
             suf = p.suffix.lower()
-            if suf in (".pptx", ".potx"):
+            if suf in (".pptx", ".potx", ".ppsx"):
                 all_pptx.append(p)
             elif suf == ".pdf" and p not in pdf_paths:
                 pdf_paths.append(p)
-            elif suf in (".md", ".txt", ".csv", ".tsv") and p.name.lower() not in ("task.md",):
+            elif suf in (".csv", ".tsv", ".xlsx"):
+                tabular_paths.append(p)
+                if suf in (".csv", ".tsv"):
+                    text_material_paths.append(p)
+            elif suf == ".json" and p.name.lower() not in ("case.json", "config.json", "challenge.json"):
+                tabular_paths.append(p)
+            elif suf in (".md", ".txt") and p.name.lower() not in ("task.md",):
                 text_material_paths.append(p)
             elif suf in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"):
                 image_asset_paths.append(p)
@@ -1231,7 +1240,7 @@ def _discover_inputs(
         remaining = [p for p in all_pptx if p != template_path and p != source_deck_path]
         for p in list(remaining):
             nl = p.name.lower()
-            if template_path is None and any(w in nl for w in ("template", "tpl", "master", "theme", "target", "模板")):
+            if template_path is None and (p.suffix.lower() == ".potx" or any(w in nl for w in ("template", "tpl", "master", "theme", "target", "模板"))):
                 template_path = p
                 remaining.remove(p)
             elif source_deck_path is None and any(w in nl for w in ("source", "start", "draft", "old", "orig", "input", "deck", "slides", "原稿", "初稿")):
@@ -1241,12 +1250,10 @@ def _discover_inputs(
         # If still unresolved, inspect slide count (fewer slides -> likely template, more -> likely source deck)
         if remaining and (template_path is None or source_deck_path is None):
             try:
-                from pptx import Presentation  # type: ignore
-
                 scored = []
                 for p in remaining:
                     try:
-                        n_sl = len(Presentation(str(p)).slides)
+                        n_sl = len(load_presentation_safe(p).slides)
                     except Exception:
                         n_sl = 999
                     scored.append((n_sl, p))
@@ -1269,8 +1276,205 @@ def _discover_inputs(
         "source_deck_path": source_deck_path,
         "pdf_paths": pdf_paths,
         "text_material_paths": text_material_paths,
+        "tabular_paths": tabular_paths,
         "image_asset_paths": image_asset_paths,
     }
+
+
+def _summarize_numeric_columns(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> Dict[str, Dict[str, float]]:
+    stats: Dict[str, Dict[str, float]] = {}
+    for c_idx, col_name in enumerate(headers):
+        vals: List[float] = []
+        for r in rows:
+            if c_idx >= len(r):
+                continue
+            raw = str(r[c_idx]).strip().replace(",", "").rstrip("%")
+            if not raw:
+                continue
+            try:
+                vals.append(float(raw))
+            except ValueError:
+                continue
+        if vals:
+            stats[str(col_name)] = {
+                "count": len(vals),
+                "min": round(min(vals), 4),
+                "mean": round(sum(vals) / len(vals), 4),
+                "max": round(max(vals), 4),
+            }
+    return stats
+
+
+def inspect_tabular_files(paths: Sequence[Path]) -> List[Dict[str, Any]]:
+    """Summarize CSV/TSV/JSON/XLSX tabular research files (zero NumPy)."""
+    summaries: List[Dict[str, Any]] = []
+    for p in paths:
+        if not p.exists():
+            continue
+        suf = p.suffix.lower()
+        try:
+            if suf in (".csv", ".tsv"):
+                delim = "\t" if suf == ".tsv" else ","
+                with p.open("r", encoding="utf-8", errors="replace", newline="") as f:
+                    all_rows = list(csv.reader(f, delimiter=delim))
+                if not all_rows:
+                    summaries.append({"path": str(p), "format": suf.lstrip("."), "rows": 0, "columns": []})
+                    continue
+                headers = [h.strip() for h in all_rows[0]]
+                data_rows = all_rows[1:]
+                summaries.append(
+                    {
+                        "path": str(p),
+                        "format": suf.lstrip("."),
+                        "rows": len(data_rows),
+                        "columns": headers,
+                        "numeric_stats": _summarize_numeric_columns(headers, data_rows),
+                    }
+                )
+            elif suf == ".json":
+                obj = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(obj, list) and obj and isinstance(obj[0], dict):
+                    headers = list(obj[0].keys())
+                    data_rows = [[row.get(h, "") for h in headers] for row in obj if isinstance(row, dict)]
+                    summaries.append(
+                        {
+                            "path": str(p),
+                            "format": "json_records",
+                            "rows": len(data_rows),
+                            "columns": headers,
+                            "numeric_stats": _summarize_numeric_columns(headers, data_rows),
+                        }
+                    )
+                elif isinstance(obj, dict):
+                    summaries.append({"path": str(p), "format": "json_object", "top_keys": list(obj.keys())[:30]})
+            elif suf == ".xlsx":
+                try:
+                    import openpyxl  # type: ignore
+
+                    wb = openpyxl.load_workbook(str(p), read_only=True, data_only=True)
+                    sheets_info = []
+                    for sname in wb.sheetnames[:10]:
+                        ws = wb[sname]
+                        rows_list = [list(r) for r in ws.iter_rows(values_only=True, max_row=500)]
+                        if rows_list:
+                            hdrs = [str(x or "").strip() for x in rows_list[0]]
+                            drows = rows_list[1:]
+                            sheets_info.append(
+                                {
+                                    "sheet": sname,
+                                    "rows": len(drows),
+                                    "columns": hdrs,
+                                    "numeric_stats": _summarize_numeric_columns(hdrs, drows),
+                                }
+                            )
+                    wb.close()
+                    summaries.append({"path": str(p), "format": "xlsx", "sheets": sheets_info})
+                except Exception as exc:
+                    summaries.append({"path": str(p), "format": "xlsx", "note": f"openpyxl unavailable or unreadable: {exc}"})
+        except Exception as exc:
+            summaries.append({"path": str(p), "format": suf.lstrip("."), "error": str(exc)})
+    return summaries
+
+
+def build_pptx_inventory(
+    template_path: Optional[Path],
+    template_info: Optional[Dict[str, Any]],
+    source_deck_path: Optional[Path],
+) -> Dict[str, Any]:
+    """Emit complete OOXML inventory of target template masters/layouts & source deck shapes."""
+    inv: Dict[str, Any] = {
+        "template_masters": [],
+        "template_layouts": [],
+        "template_c14n_hashes": {},
+        "source_slides": [],
+    }
+    if template_path and template_path.exists() and template_info and template_info.get("status") == "ok":
+        inv["template_c14n_hashes"] = compute_pptx_master_theme_c14n(template_path)
+        try:
+            tprs = load_presentation_safe(template_path)
+            for m_idx, master in enumerate(tprs.slide_masters):
+                th = extract_theme_from_master(master)
+                inv["template_masters"].append(
+                    {
+                        "master_index": m_idx,
+                        "name": getattr(master, "name", f"SlideMaster_{m_idx}") or f"SlideMaster_{m_idx}",
+                        "layout_count": len(master.slide_layouts),
+                        "theme_name": th.get("name"),
+                        "clrScheme": th.get("colors", {}),
+                        "fontScheme": th.get("fonts", {}),
+                    }
+                )
+        except Exception:
+            pass
+        for lay in template_info.get("layouts", []):
+            inv["template_layouts"].append(
+                {
+                    "index": lay["index"],
+                    "name": lay["name"],
+                    "role": lay["role"],
+                    "placeholders": lay["placeholders"],
+                    "branding_exclusion_zones": lay["obstacle_rects"],
+                    "title_box_in": lay["title_box_in"],
+                    "safe_content_box_in": lay["safe_content_box_in"],
+                }
+            )
+
+    if source_deck_path and source_deck_path.exists():
+        try:
+            sprs = load_presentation_safe(source_deck_path)
+            for s_idx, slide in enumerate(sprs.slides, start=1):
+                master = getattr(slide.slide_layout, "slide_master", None)
+                shapes_inv: List[Dict[str, Any]] = []
+                for sh in slide.shapes:
+                    box = resolve_shape_box_in(sh, master)
+                    entry: Dict[str, Any] = {
+                        "shape_id": int(getattr(sh, "shape_id", -1)),
+                        "name": sh.name or "",
+                        "shape_type": str(getattr(sh, "shape_type", "")),
+                        "is_placeholder": bool(getattr(sh, "is_placeholder", False)),
+                        "box_in": [round(v, 3) for v in box] if box else None,
+                    }
+                    if getattr(sh, "has_table", False):
+                        tbl = sh.table
+                        hdrs = [c.text.strip()[:40] for c in tbl.rows[0].cells] if len(tbl.rows) > 0 else []
+                        entry["table"] = {"rows": len(tbl.rows), "cols": len(tbl.columns), "header_preview": hdrs}
+                    elif getattr(sh, "has_chart", False):
+                        ch = sh.chart
+                        ct_title = ""
+                        try:
+                            if ch.has_title and ch.chart_title.has_text_frame:
+                                ct_title = ch.chart_title.text_frame.text.strip()[:80]
+                        except Exception:
+                            pass
+                        s_names = []
+                        try:
+                            if ch.plots:
+                                s_names = [str(s.name or "") for s in ch.plots[0].series]
+                        except Exception:
+                            pass
+                        entry["chart"] = {"type": str(getattr(ch, "chart_type", "")), "title": ct_title, "series": s_names}
+                    elif getattr(sh, "has_text_frame", False):
+                        txt = re.sub(r"\s+", " ", sh.text_frame.text.strip())
+                        entry["text_preview"] = txt[:140]
+                    shapes_inv.append(entry)
+                notes_prev = ""
+                try:
+                    if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
+                        notes_prev = re.sub(r"\s+", " ", slide.notes_slide.notes_text_frame.text.strip())[:180]
+                except Exception:
+                    pass
+                inv["source_slides"].append(
+                    {
+                        "slide_number": s_idx,
+                        "layout_name": getattr(slide.slide_layout, "name", "unknown"),
+                        "shape_count": len(shapes_inv),
+                        "shapes": shapes_inv,
+                        "notes_preview": notes_prev,
+                    }
+                )
+        except Exception:
+            pass
+    return inv
 
 
 def build_skeleton_plan(report: Dict[str, Any]) -> Dict[str, Any]:
@@ -1470,10 +1674,13 @@ def main() -> int:
         except Exception as exc:
             text_materials.append({"path": str(mp), "error": str(exc)})
 
+    tabular_summary = inspect_tabular_files(discovered.get("tabular_paths", []))
+    pptx_inventory = build_pptx_inventory(discovered["template_path"], template_info, discovered["source_deck_path"])
+
     recommended_mode = "migrate" if source_deck_info is not None else "build"
 
     report = {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "recommended_mode": recommended_mode,
         "case_id": discovered["case_data"].get("case_id") or discovered["case_data"].get("id"),
         "environment": {
@@ -1485,8 +1692,10 @@ def main() -> int:
         },
         "template": template_info,
         "source_deck": source_deck_info,
+        "pptx_inventory": pptx_inventory,
         "papers": papers_info,
         "text_materials": text_materials,
+        "tabular_data_summary": tabular_summary,
         "standalone_images": [str(p) for p in discovered["image_asset_paths"]],
     }
 

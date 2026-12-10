@@ -15,7 +15,9 @@ Provides:
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import io
 import json
 import math
 import os
@@ -23,6 +25,7 @@ import re
 import shutil
 import subprocess
 import unicodedata
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -1149,15 +1152,142 @@ def text_overlap_metrics(text_a: str, text_b: str) -> Dict[str, float]:
 # ---------------------------------------------------------------------------
 
 
+# Colorblind-safe Okabe-Ito categorical palette for native editable vector charts
+OKABE_ITO_PALETTE: List[Tuple[int, int, int]] = [
+    (0, 114, 178),    # Deep Blue (#0072B2)
+    (230, 159, 0),    # Orange (#E69F00)
+    (0, 158, 115),    # Bluish Green (#009E73)
+    (213, 94, 0),     # Vermilion (#D55E00)
+    (204, 121, 167),  # Reddish Purple (#CC79A7)
+    (86, 180, 233),   # Sky Blue (#56B4E9)
+]
+
+
+def load_presentation_safe(path: str | Path) -> Any:
+    """Open .pptx, .potx, .ppsx, or .potm cleanly (normalizes template content-type in memory)."""
+    from pptx import Presentation  # type: ignore
+
+    p = Path(path)
+    try:
+        return Presentation(str(p))
+    except ValueError as exc:
+        if not zipfile.is_zipfile(p):
+            raise exc
+        buf = io.BytesIO()
+        replaced = False
+        with zipfile.ZipFile(p, "r") as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "[Content_Types].xml":
+                    txt = data.decode("utf-8", errors="replace")
+                    new_txt = (
+                        txt.replace(
+                            "application/vnd.openxmlformats-officedocument.presentationml.template.main+xml",
+                            "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+                        )
+                        .replace(
+                            "application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml",
+                            "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+                        )
+                        .replace(
+                            "application/vnd.ms-powerpoint.template.macroEnabled.main+xml",
+                            "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+                        )
+                    )
+                    if new_txt != txt:
+                        replaced = True
+                        data = new_txt.encode("utf-8")
+                zout.writestr(item, data)
+        if not replaced:
+            raise exc
+        buf.seek(0)
+        return Presentation(buf)
+
+
+def compute_pptx_master_theme_c14n(path: str | Path) -> Dict[str, Dict[str, str]]:
+    """Compute canonical XML (C14N) SHA-256 hashes for slideMasters, themes, and slideLayouts."""
+    hashes: Dict[str, Dict[str, str]] = {"masters": {}, "themes": {}, "layouts": {}}
+    p = Path(path)
+    if not p.exists() or not zipfile.is_zipfile(p):
+        return hashes
+    try:
+        from lxml import etree  # type: ignore
+    except Exception:
+        etree = None  # type: ignore
+
+    def _c14n_sha256(xml_bytes: bytes) -> str:
+        if etree is not None:
+            try:
+                parser = etree.XMLParser(remove_blank_text=True)
+                root = etree.fromstring(xml_bytes, parser=parser)
+                canon = etree.tostring(root, method="c14n")
+                return hashlib.sha256(canon).hexdigest()
+            except Exception:
+                pass
+        return hashlib.sha256(xml_bytes).hexdigest()
+
+    with zipfile.ZipFile(p, "r") as zf:
+        for name in sorted(zf.namelist()):
+            if re.fullmatch(r"ppt/slideMasters/slideMaster\d+\.xml", name):
+                hashes["masters"][name] = _c14n_sha256(zf.read(name))
+            elif re.fullmatch(r"ppt/theme/theme\d+\.xml", name):
+                hashes["themes"][name] = _c14n_sha256(zf.read(name))
+            elif re.fullmatch(r"ppt/slideLayouts/slideLayout\d+\.xml", name):
+                hashes["layouts"][name] = _c14n_sha256(zf.read(name))
+    return hashes
+
+
+def compare_master_theme_c14n(template_path: str | Path, output_path: str | Path) -> Dict[str, Any]:
+    """Compare C14N XML SHA-256 hashes of masters, themes, and layouts between template and output."""
+    t_h = compute_pptx_master_theme_c14n(template_path)
+    o_h = compute_pptx_master_theme_c14n(output_path)
+
+    t_masters = set(t_h["masters"].values())
+    o_masters = set(o_h["masters"].values())
+    t_themes = set(t_h["themes"].values())
+    o_themes = set(o_h["themes"].values())
+    t_layouts = set(t_h["layouts"].values())
+    o_layouts = set(o_h["layouts"].values())
+
+    masters_ok = bool(t_masters) and t_masters.issubset(o_masters)
+    themes_ok = bool(t_themes) and t_themes.issubset(o_themes)
+    matched_parts = len(t_masters & o_masters) + len(t_themes & o_themes) + len(t_layouts & o_layouts)
+    total_parts = len(t_masters) + len(t_themes) + len(t_layouts)
+    preservation_pct = round((matched_parts / max(total_parts, 1)) * 100.0, 2) if total_parts > 0 else 0.0
+
+    return {
+        "master_theme_preserved_c14n": bool(masters_ok and themes_ok),
+        "masters_preserved_c14n": masters_ok,
+        "themes_preserved_c14n": themes_ok,
+        "matched_template_xml_parts": matched_parts,
+        "total_template_xml_parts": total_parts,
+        "untouched_xml_preservation_pct": preservation_pct,
+        "template_hashes": {
+            "masters": t_h["masters"],
+            "themes": t_h["themes"],
+        },
+        "output_hashes": {
+            "masters": o_h["masters"],
+            "themes": o_h["themes"],
+        },
+    }
+
+
 def set_run_fonts(
     run: Any,
     latin_font: Optional[str],
     ea_font: Optional[str] = None,
     cs_font: Optional[str] = None,
+    conditional_ea: bool = True,
 ) -> None:
-    """Set Latin (a:latin), East Asian (a:ea), and Complex Script (a:cs) fonts cleanly."""
+    """Set Latin (a:latin) and conditional East Asian (a:ea) fonts cleanly.
+
+    When conditional_ea=True (default), writes <a:ea> ONLY if run.text actually contains
+    CJK characters so English symbols like '±', '×', and '°C' render in the crisp Latin font.
+    """
     if latin_font:
         run.font.name = latin_font
+    use_ea = ea_font if (ea_font and (not conditional_ea or contains_cjk(getattr(run, "text", "") or ""))) else None
     try:
         from pptx.oxml.ns import qn  # type: ignore
         from lxml import etree  # type: ignore
@@ -1168,11 +1298,11 @@ def set_run_fonts(
             if el is None:
                 el = etree.SubElement(rPr, qn("a:latin"))
             el.set("typeface", latin_font)
-        if ea_font:
+        if use_ea:
             el = rPr.find(qn("a:ea"))
             if el is None:
                 el = etree.SubElement(rPr, qn("a:ea"))
-            el.set("typeface", ea_font)
+            el.set("typeface", use_ea)
         if cs_font:
             el = rPr.find(qn("a:cs"))
             if el is None:
